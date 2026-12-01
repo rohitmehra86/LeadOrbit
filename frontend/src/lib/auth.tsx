@@ -30,6 +30,11 @@ type AuthState = {
     organizationName: string;
   }) => Promise<void>;
   logout: () => void;
+  setSession: (
+    token: string,
+    user: User,
+    organizations: Membership[],
+  ) => void;
   setOrgId: (orgId: string) => void;
   refresh: () => Promise<void>;
 };
@@ -132,6 +137,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    const current = localStorage.getItem(TOKEN_KEY);
+    if (current) {
+      void api("/api/v1/auth/logout", { method: "POST", token: current }).catch(() => undefined);
+    }
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(ORG_KEY);
     setToken(null);
@@ -140,6 +149,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setOrgIdState(null);
     setSessionError(null);
   }, []);
+
+  const setSession = useCallback(
+    (nextToken: string, nextUser: User, nextOrgs: Membership[]) => {
+      const selected = applySession({
+        token: nextToken,
+        user: nextUser,
+        organizations: nextOrgs,
+      });
+      setToken(nextToken);
+      setUser(nextUser);
+      setOrganizations(nextOrgs);
+      setOrgIdState(selected);
+      setSessionError(null);
+    },
+    [],
+  );
 
   const setOrgId = useCallback((id: string) => {
     localStorage.setItem(ORG_KEY, id);
@@ -157,6 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       logout,
+      setSession,
       setOrgId,
       refresh: hydrate,
     }),
@@ -170,6 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       logout,
+      setSession,
       setOrgId,
       hydrate,
     ],

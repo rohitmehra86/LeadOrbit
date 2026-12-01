@@ -1,25 +1,24 @@
 # Incomplete features & known risks
 
-## Incomplete vs full SaaS brief (2026-12-02)
+## Production-critical status (2026-12-02)
 
-1. **Meta Insights analytics** — spend/impressions/CPL not synced; Analyst labels gaps honestly.
-2. **Instant Forms webhook** — website landing capture works; Meta leadgen webhook incomplete.
-3. **Supabase Storage media** — property/creative uploads not fully wired; image gen returns provider URL when available.
-4. **Campaign pause/resume UI** — create PAUSED on approve; lifecycle mutations incomplete.
-5. **Email delivery** — verify/reset tokens issued; no SendGrid/SES yet (dev returns URL).
-6. **Payment webhooks** — checkout sets `pending_payment` only; Razorpay/Stripe not connected.
-7. **WhatsApp / phone omnichannel** — not integrated.
-8. **Invites & Manager RBAC** — roles exist; invite acceptance + manager matrix incomplete.
-9. **Token encryption at rest** — Meta tokens still plaintext CLOB/TEXT.
-10. **Thymeleaf cutover** — legacy HTML still reachable when auth not forced.
-11. **Notifications / durable jobs** — table exists; workers incomplete.
-12. **Video generation** — scripts via copilot possible; real video provider not integrated.
+| Area | Status |
+|------|--------|
+| Meta token encryption at rest | Implemented (AES-GCM); set `TOKEN_ENCRYPTION_KEY` in prod |
+| RBAC owner/admin/manager/agent | Implemented on key APIs; expand as new endpoints land |
+| Session revoke | Implemented (`lo_sessions` + logout) |
+| Resend email | Integrated; delivery requires `RESEND_API_KEY` |
+| Razorpay/Stripe checkout + signed webhooks | Implemented; activate only after webhook; keys required |
+| Quota enforcement | Server-side for users/leads/campaigns/AI |
+| Meta Instant Form webhook | Verify + HMAC ingest + idempotency; needs Meta app webhook config |
+| Meta Insights | API wired; needs live connected ad account |
+| Supabase Storage | Upload path wired; needs service role + bucket |
+| Full E2E sandbox journey | Not executed in this environment |
 
-## Mitigations in current release
+## Still incomplete
 
-- JWT + org membership on SaaS REST APIs
-- Rate limit on public lead POST
-- Audit log + AI usage recording
-- Honest AI/billing failure modes (no fake payments or fake images)
-- Dual Render docs + CORS/JWT guidance
-- Tenant isolation automated test
+1. WhatsApp / telephony omnichannel
+2. Durable notification workers
+3. Private signed download URLs for non-public buckets
+4. Force `API_AUTH_REQUIRED=true` + retire Thymeleaf in production
+5. Live payment webhook reconciliation runbooks with sandbox receipts

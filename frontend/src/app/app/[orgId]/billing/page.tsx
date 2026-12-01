@@ -44,11 +44,30 @@ export default function BillingPage() {
     setCheckoutNote("");
     setError("");
     try {
-      const res = await api<{ note?: string; status: string }>(
-        `/api/v1/orgs/${orgId}/billing/checkout`,
-        { method: "POST", token, body: { planCode, billingCycle: "monthly" } },
+      const res = await api<{
+        note?: string;
+        status: string;
+        checkoutUrl?: string;
+        provider?: string;
+        error?: string;
+      }>(`/api/v1/orgs/${orgId}/billing/checkout`, {
+        method: "POST",
+        token,
+        body: { planCode, billingCycle: "monthly" },
+      });
+      setCheckoutNote(
+        [
+          res.note || `Status: ${res.status}`,
+          res.provider ? `Provider: ${res.provider}` : "",
+          res.checkoutUrl ? `Checkout: ${res.checkoutUrl}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
       );
-      setCheckoutNote(res.note || `Status: ${res.status}`);
+      if (res.checkoutUrl && res.provider === "stripe") {
+        window.location.href = res.checkoutUrl;
+        return;
+      }
       const refreshed = await api<NonNullable<typeof data>>(`/api/v1/orgs/${orgId}/billing`, {
         token,
       });

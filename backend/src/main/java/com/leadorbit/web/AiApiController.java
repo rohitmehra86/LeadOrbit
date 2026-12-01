@@ -3,6 +3,7 @@ package com.leadorbit.web;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.ai.OpenAiClient;
+import com.leadorbit.billing.QuotaService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.AiUsageStore;
 import com.leadorbit.store.LeadStore;
@@ -30,6 +31,7 @@ public class AiApiController {
   private final PropertyStore properties;
   private final LeadStore leads;
   private final JdbcTemplate jdbc;
+  private final QuotaService quotas;
 
   public AiApiController(
       OrgAccessService access,
@@ -39,7 +41,8 @@ public class AiApiController {
       ObjectMapper mapper,
       PropertyStore properties,
       LeadStore leads,
-      JdbcTemplate jdbc) {
+      JdbcTemplate jdbc,
+      QuotaService quotas) {
     this.access = access;
     this.users = users;
     this.usage = usage;
@@ -48,12 +51,14 @@ public class AiApiController {
     this.properties = properties;
     this.leads = leads;
     this.jdbc = jdbc;
+    this.quotas = quotas;
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/ai/campaign-copilot")
   public Map<String, Object> campaignCopilot(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
     String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
     String property = str(body.get("property"), "Property");
     String objective = str(body.get("objective"), "lead_generation");
     String location = str(body.get("location"), "India");
@@ -136,6 +141,7 @@ public class AiApiController {
   public Map<String, Object> salesCopilot(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
     String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
     String leadId = str(body.get("leadId"), "");
     Map<String, Object> leadCtx = new LinkedHashMap<>();
     if (!leadId.isBlank()) {
@@ -210,6 +216,7 @@ public class AiApiController {
       @PathVariable String orgId, @RequestBody(required = false) Map<String, Object> body)
       throws Exception {
     String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
     int leadCount = leads.listLeads(orgId).size();
     Integer campaignCountObj =
         jdbc.queryForObject(
@@ -284,6 +291,7 @@ public class AiApiController {
   public Map<String, Object> generateImage(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
     String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
     String prompt = str(body.get("prompt"), "");
     if (prompt.isBlank()) {
       throw new IllegalArgumentException("prompt is required");
