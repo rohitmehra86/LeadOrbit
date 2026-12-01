@@ -1,5 +1,6 @@
 package com.leadorbit.store;
 
+import com.leadorbit.security.TokenCrypto;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Map;
@@ -26,12 +27,15 @@ public class MetaConnectionStore {
       String pageId,
       String pixelId,
       String leadGenFormId,
-      boolean connected) {}
+      boolean connected,
+      Instant tokenExpiresAt) {}
 
   private final JdbcTemplate jdbc;
+  private final TokenCrypto crypto;
 
-  public MetaConnectionStore(JdbcTemplate jdbc) {
+  public MetaConnectionStore(JdbcTemplate jdbc, TokenCrypto crypto) {
     this.jdbc = jdbc;
+    this.crypto = crypto;
   }
 
   public void upsert(
@@ -43,6 +47,7 @@ public class MetaConnectionStore {
       String leadGenFormId,
       Instant expiresAt) {
     Timestamp expires = expiresAt == null ? null : Timestamp.from(expiresAt);
+    String sealed = crypto.encrypt(accessToken);
     int updated =
         jdbc.update(
             """
@@ -51,7 +56,7 @@ public class MetaConnectionStore {
               lead_gen_form_id = ?, token_expires_at = ?, updated_at = CURRENT_TIMESTAMP
             WHERE org_id = ?
             """,
-            accessToken,
+            sealed,
             adAccountId,
             pageId,
             pixelId,
@@ -67,7 +72,7 @@ public class MetaConnectionStore {
           VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
           """,
           orgId,
-          accessToken,
+          sealed,
           adAccountId,
           pageId,
           pixelId,
@@ -86,7 +91,7 @@ public class MetaConnectionStore {
             (rs, i) ->
                 new Connection(
                     rs.getString("org_id"),
-                    rs.getString("access_token"),
+                    crypto.decrypt(rs.getString("access_token")),
                     rs.getString("ad_account_id"),
                     rs.getString("page_id"),
                     rs.getString("pixel_id"),
@@ -109,8 +114,9 @@ public class MetaConnectionStore {
                     c.pageId(),
                     c.pixelId(),
                     c.leadGenFormId(),
-                    c.accessToken() != null && !c.accessToken().isBlank()))
-        .orElse(new PublicConnection(orgId, null, null, null, null, false));
+                    c.accessToken() != null && !c.accessToken().isBlank(),
+                    c.tokenExpiresAt()))
+        .orElse(new PublicConnection(orgId, null, null, null, null, false, null));
   }
 
   public void updateLeadAssets(String orgId, String pixelId, String leadGenFormId) {
@@ -128,6 +134,7 @@ public class MetaConnectionStore {
   }
 
   public void savePending(String nonce, String orgId, String userId, String accessToken) {
+    String sealed = crypto.encrypt(accessToken == null ? "" : accessToken);
     int updated =
         jdbc.update(
             """
@@ -137,7 +144,7 @@ public class MetaConnectionStore {
             """,
             orgId,
             userId,
-            accessToken == null ? "" : accessToken,
+            sealed,
             nonce);
     if (updated == 0) {
       jdbc.update(
@@ -148,7 +155,7 @@ public class MetaConnectionStore {
           nonce,
           orgId,
           userId,
-          accessToken == null ? "" : accessToken);
+          sealed);
     }
   }
 
@@ -165,7 +172,7 @@ public class MetaConnectionStore {
                     "userId",
                     rs.getString("user_id"),
                     "accessToken",
-                    rs.getString("access_token")),
+                    crypto.decrypt(rs.getString("access_token"))),
             nonce)
         .stream()
         .findFirst();
