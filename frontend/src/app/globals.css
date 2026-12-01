@@ -1,0 +1,92 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #e8eef2;
+  --foreground: #12171c;
+  --panel: rgba(255, 255, 255, 0.72);
+  --line: rgba(18, 23, 28, 0.1);
+  --signal: #1aa6a0;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family: var(--font-body), system-ui, sans-serif;
+}
+
+::selection {
+  background: rgba(26, 166, 160, 0.28);
+}
+
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-ink/10 bg-white/70 backdrop-blur-md shadow-panel;
+  }
+
+  .field {
+    @apply w-full rounded-xl border border-ink/15 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-signal focus:ring-2 focus:ring-signal/20;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply btn bg-ink text-white hover:bg-ink-soft;
+  }
+
+  .btn-signal {
+    @apply btn bg-signal text-white hover:bg-signal-dim;
+  }
+
+  .btn-ghost {
+    @apply btn border border-ink/15 bg-white/60 text-ink hover:bg-white;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-[0.08em] text-ink-mute;
+  }
+
+  .nav-link {
+    @apply flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-ink-mute transition hover:bg-white/70 hover:text-ink;
+  }
+
+  .nav-link-active {
+    @apply bg-ink text-white hover:bg-ink hover:text-white;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-8px);
+  }
+}
+
+.animate-rise {
+  animation: rise 0.55s ease-out both;
+}
+
+.animate-drift {
+  animation: drift 4s ease-in-out infinite alternate;
+}
