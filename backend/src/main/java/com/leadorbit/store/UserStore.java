@@ -130,4 +130,22 @@ public class UserStore {
         action,
         detail);
   }
+
+  public void updatePassword(String userId, String passwordHash) {
+    jdbc.update("UPDATE lo_users SET password_hash = ? WHERE id = ?", passwordHash, userId);
+  }
+
+  public void markEmailVerified(String userId) {
+    try {
+      jdbc.update(
+          """
+          UPDATE lo_users
+          SET email_verified = TRUE, email_verified_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+          """,
+          userId);
+    } catch (Exception ignored) {
+      // column may be missing on older DBs
+    }
+  }
 }
