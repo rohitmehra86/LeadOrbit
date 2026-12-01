@@ -1,21 +1,25 @@
 # Incomplete features & known risks
 
-## Incomplete vs full SaaS brief
+## Incomplete vs full SaaS brief (2026-12-02)
 
-1. **Meta Insights analytics** — spend, impressions, CPL not synced; Reports shows only DB-backed counts.
-2. **Instant Forms lead webhook** — website landing capture works; Meta leadgen webhook ingestion not wired.
-3. **AI image generation** — copy generation via OpenAI/templates; image gen/upload to Supabase Storage not shipped in Next UI (backend Meta image URL/hash path still works from launch payload).
-4. **Campaign pause/resume via Next** — create PAUSED on approve; status mutation UI/API incomplete.
-5. **Property ↔ campaign hard FK UI** — properties exist; associating every launch to `property_id` optional/not enforced.
-6. **Thymeleaf cutover** — legacy HTML still publicly reachable; must lock or remove before declaring production-ready.
-7. **Token encryption at rest** — Meta tokens stored as DB CLOB/TEXT.
-8. **Invite-by-email without prior account** — team add requires existing registered user.
-9. **Supabase Storage / RLS app usage** — migrations enable RLS flags; Java uses service JDBC, not end-user Supabase Auth.
+1. **Meta Insights analytics** — spend/impressions/CPL not synced; Analyst labels gaps honestly.
+2. **Instant Forms webhook** — website landing capture works; Meta leadgen webhook incomplete.
+3. **Supabase Storage media** — property/creative uploads not fully wired; image gen returns provider URL when available.
+4. **Campaign pause/resume UI** — create PAUSED on approve; lifecycle mutations incomplete.
+5. **Email delivery** — verify/reset tokens issued; no SendGrid/SES yet (dev returns URL).
+6. **Payment webhooks** — checkout sets `pending_payment` only; Razorpay/Stripe not connected.
+7. **WhatsApp / phone omnichannel** — not integrated.
+8. **Invites & Manager RBAC** — roles exist; invite acceptance + manager matrix incomplete.
+9. **Token encryption at rest** — Meta tokens still plaintext CLOB/TEXT.
+10. **Thymeleaf cutover** — legacy HTML still reachable when auth not forced.
+11. **Notifications / durable jobs** — table exists; workers incomplete.
+12. **Video generation** — scripts via copilot possible; real video provider not integrated.
 
-## Mitigations in this release
+## Mitigations in current release
 
-- JWT + org membership on REST APIs
+- JWT + org membership on SaaS REST APIs
 - Rate limit on public lead POST
-- Audit log table + writes on critical actions
-- Dual Render blueprint + CORS/JWT/FRONTEND_URL docs
+- Audit log + AI usage recording
+- Honest AI/billing failure modes (no fake payments or fake images)
+- Dual Render docs + CORS/JWT guidance
 - Tenant isolation automated test

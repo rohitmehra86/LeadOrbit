@@ -5,8 +5,11 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
   Building2,
+  CreditCard,
   LayoutDashboard,
+  LineChart,
   Megaphone,
+  MessageSquareText,
   Settings,
   Sparkles,
   Users,
@@ -14,6 +17,7 @@ import {
   Link2,
   LogOut,
   Menu,
+  Wand2,
   X,
 } from "lucide-react";
 import { useState } from "react";
@@ -24,13 +28,17 @@ const links = [
   { href: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "properties", label: "Properties", icon: Building2 },
   { href: "meta", label: "Meta Connect", icon: Link2 },
+  { href: "copilot", label: "Campaign Copilot", icon: Wand2 },
   { href: "studio", label: "Creative Studio", icon: Sparkles },
   { href: "marketing", label: "Campaign Builder", icon: Megaphone },
   { href: "campaigns", label: "Campaigns", icon: Workflow },
   { href: "leads", label: "Leads", icon: Users },
   { href: "crm", label: "CRM Pipeline", icon: Workflow },
+  { href: "sales-copilot", label: "Sales Copilot", icon: MessageSquareText },
+  { href: "analyst", label: "Marketing Analyst", icon: LineChart },
   { href: "team", label: "Team", icon: Users },
   { href: "reports", label: "Reports", icon: BarChart3 },
+  { href: "billing", label: "Billing", icon: CreditCard },
   { href: "settings", label: "Settings", icon: Settings },
 ];
 

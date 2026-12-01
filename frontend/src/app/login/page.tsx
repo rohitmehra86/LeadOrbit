@@ -74,6 +74,10 @@ function LoginForm() {
           {busy ? "Signing in…" : "Sign in"}
         </button>
         <p className="mt-4 text-center text-sm text-ink-mute">
+          <Link className="font-semibold text-signal-dim" href="/forgot-password">
+            Forgot password
+          </Link>
+          {" · "}
           New here?{" "}
           <Link className="font-semibold text-signal-dim" href="/register">
             Create account
