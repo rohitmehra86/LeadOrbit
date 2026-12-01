@@ -11,7 +11,10 @@ spring:
 
 leadorbit:
   app-url: ${APP_URL:${NEXT_PUBLIC_APP_URL:http://127.0.0.1:43127}}
-  frontend-url: ${FRONTEND_URL:http://127.0.0.1:34127}
+  # After Meta OAuth, backend redirects here for asset pick. Prefer FRONTEND_URL;
+  # otherwise fall back to APP_URL (correct for combined Render Next+Spring).
+  # Local split-dev: set FRONTEND_URL=http://127.0.0.1:34127 explicitly.
+  frontend-url: ${FRONTEND_URL:${APP_URL:${NEXT_PUBLIC_APP_URL:http://127.0.0.1:34127}}}
   # false keeps legacy Thymeleaf UI working on Render until Next.js cutover.
   # Set API_AUTH_REQUIRED=true once the Next.js frontend is the only client.
   api-auth-required: ${API_AUTH_REQUIRED:false}
