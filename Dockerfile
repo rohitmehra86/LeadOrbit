@@ -26,10 +26,16 @@ ENV NEXT_PUBLIC_API_BASE_URL=/api-proxy
 RUN npm run build \
   && test -f .next/standalone/server.js
 
-FROM node:22-bookworm-slim
+# Temurin already has Java 21. Install Node from official tarball (avoids apt
+# openjdk-21 failures on node:*-slim / mirror flakes on Render builders).
+FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
+ARG NODE_VERSION=22.14.0
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends openjdk-21-jre-headless curl \
+  && apt-get install -y --no-install-recommends curl ca-certificates xz-utils \
+  && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+    | tar -xJ -C /usr/local --strip-components=1 \
+  && node -v && npm -v \
   && rm -rf /var/lib/apt/lists/* \
   && useradd -r -u 10001 appuser
 
