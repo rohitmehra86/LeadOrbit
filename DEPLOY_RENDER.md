@@ -1,40 +1,92 @@
-# Deploy LeadOrbit on Render (recommended)
+# Deploy LeadOrbit on Render (dual service)
 
-**Choice: [Render](https://render.com)** — free Docker web service, GitHub auto-deploy, closest Vercel-like flow for Spring Boot.
+## Services
 
-## One-time setup
+| Service | Root / Docker | Runtime | Notes | Health |
+|---------|---------------|---------|-------|--------|
+| `leadorbit` (existing `leadorbit-tsaf`) | repo-root `Dockerfile` → `backend/deploy/leadorbit.jar` | Docker | Keep this service; do not change Root Directory | `/livez` |
+| `leadorbit-frontend` (optional) | `frontend/` | Node | Next.js cutover UI | `/` |
 
-1. Sign up at [https://dashboard.render.com](https://dashboard.render.com) with GitHub.
-2. Connect the repo **`rohitmehra86/LeadOrbit`** (Account → Git providers).
-3. **New → Blueprint** → select `LeadOrbit` → use root `render.yaml` → Apply.
-4. When prompted for secrets, set:
+Blueprint: repo-root [`render.yaml`](../render.yaml).
 
-| Key | Value |
-|-----|--------|
-| `APP_URL` | `https://leadorbit.onrender.com` (or the URL Render shows after first deploy) |
-| `DATABASE_URL` | `jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0` |
-| `DATABASE_USERNAME` | `postgres.kqmuxocbmtydkxdvmypy` |
-| `DATABASE_PASSWORD` | Supabase → Project Settings → Database → password |
-| `SUPABASE_ANON_KEY` | Supabase → Settings → API → `anon` / publishable key |
+### If Launch shows “Database unreachable”
 
-> Use the **pooler** URL above (not `db.*.supabase.co:5432`). Render free is IPv4-only; the direct DB host often fails with exit status 1.
-| `META_ADS_APP_ID` | Meta app id |
-| `META_ADS_APP_SECRET` | Meta app secret |
-| `META_ADS_LOGIN_CONFIG_ID` | Login for Business config id |
-| `META_ADS_OAUTH_REDIRECT_URI` | `https://<your-render-host>/api/v1/meta/oauth/callback` |
+1. Open Render → `leadorbit` → **Environment**.
+2. Confirm:
+   - `SPRING_PROFILES_ACTIVE=supabase`
+   - `DATABASE_URL=jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0`
+   - `DATABASE_USERNAME=postgres.kqmuxocbmtydkxdvmypy`
+   - `DATABASE_PASSWORD` = Supabase DB password (Dashboard → Project Settings → Database)
+3. Save → **Manual Deploy** → Clear build cache & deploy.
+4. Check `https://leadorbit-tsaf.onrender.com/api/v1/health` — expect `"db":"up"`.
 
-5. After deploy, open `https://<service>.onrender.com/api/v1/health`.
-6. In Meta App → Facebook Login → Valid OAuth Redirect URIs, add the same callback URL.
+Render free apps sleep; the first request after idle can fail until the DB pool warms. Refresh once after wake.
 
-## Notes
+### Why “no change” after the monorepo push
 
-- Free tier **sleeps after ~15 min idle**; first request can take ~1 minute.
-- Auto-deploys on every push to `main`.
-- Database is **Supabase** (already migrated); Render only runs the Java app.
+The Spring Boot app moved under `backend/`. The live service still builds from the **repo-root** `Dockerfile`. That file must exist (it copies `backend/deploy/leadorbit.jar`). If it is missing, Render keeps the last good deploy and you will not see new commits.
 
-## Local check before deploy
+## Environment variables
+
+### Frontend
+
+| Variable | Purpose |
+|----------|---------|
+| `PORT` | Render sets; default script uses `34127` locally |
+| `NEXT_PUBLIC_API_BASE_URL` | Public backend URL, e.g. `https://leadorbit-backend.onrender.com` |
+
+### Backend
+
+| Variable | Purpose |
+|----------|---------|
+| `SPRING_PROFILES_ACTIVE` | `supabase` on Render |
+| `DATABASE_URL` | Supabase **pooler** JDBC URL (IPv4) |
+| `DATABASE_USERNAME` | `postgres.<project-ref>` |
+| `DATABASE_PASSWORD` | Supabase DB password |
+| `JWT_SECRET` | ≥32 char secret |
+| `FRONTEND_URL` | Public Next.js URL (OAuth redirect target) |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins |
+| `APP_URL` | Public backend URL (Meta redirect base) |
+| `META_ADS_*` | App ID/secret, login config ID, OAuth redirect URI |
+| `OPENAI_API_KEY` | Optional — Creative Studio |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | Project metadata / future storage |
+
+**Never commit secrets.** Set sync:false values in the Render dashboard.
+
+### Meta OAuth redirect
+
+`META_ADS_OAUTH_REDIRECT_URI` must be:
+
+`https://<backend-host>/api/v1/meta/oauth/callback`
+
+and registered in the Meta app. After callback, users land on `FRONTEND_URL/app/{orgId}/meta`.
+
+## CORS
+
+Backend `leadorbit.cors.allowed-origins` must include the exact frontend origin (scheme + host + port).
+
+## Database migrations
+
+Apply SQL under `database/supabase/migrations/` in Supabase SQL editor (or CLI) before relying on SaaS auth/CRM tables in production. Local H2 applies `schema.sql` (includes SaaS tables) on startup.
+
+## Health checks
+
+- Backend: `GET /livez`, `GET /api/v1/health`, `GET /actuator/health`
+- Frontend: `GET /`
+
+## Rollback
+
+1. Render → service → **Rollback** to previous deploy.
+2. Or redeploy a known-good git SHA on `main`.
+3. Database migrations are additive — do not drop columns without a reverse plan.
+
+## Local dual-process
 
 ```bash
-mvn -q -DskipTests package
-docker build -t leadorbit .
+# terminal 1
+cd backend && mvn spring-boot:run
+
+# terminal 2
+cd frontend && npm run dev
+# http://127.0.0.1:34127  → API http://127.0.0.1:43127
 ```
