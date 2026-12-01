@@ -1,0 +1,162 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { api } from "./api";
+import type { AuthResponse, Membership, User } from "./types";
+
+const TOKEN_KEY = "lo_token";
+const ORG_KEY = "lo_org";
+
+type AuthState = {
+  token: string | null;
+  user: User | null;
+  organizations: Membership[];
+  orgId: string | null;
+  loading: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  register: (input: {
+    email: string;
+    password: string;
+    fullName: string;
+    organizationName: string;
+  }) => Promise<void>;
+  logout: () => void;
+  setOrgId: (orgId: string) => void;
+  refresh: () => Promise<void>;
+};
+
+const AuthContext = createContext<AuthState | null>(null);
+
+function applySession(data: AuthResponse, preferOrg?: string | null) {
+  localStorage.setItem(TOKEN_KEY, data.token);
+  const first = preferOrg || localStorage.getItem(ORG_KEY) || data.organizations[0]?.orgId || null;
+  if (first) localStorage.setItem(ORG_KEY, first);
+  return first;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [organizations, setOrganizations] = useState<Membership[]>([]);
+  const [orgId, setOrgIdState] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const hydrate = useCallback(async () => {
+    const saved = localStorage.getItem(TOKEN_KEY);
+    if (!saved) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const me = await api<AuthResponse>("/api/v1/auth/me", { token: saved });
+      setToken(saved);
+      setUser(me.user);
+      setOrganizations(me.organizations);
+      const selected =
+        localStorage.getItem(ORG_KEY) || me.organizations[0]?.orgId || null;
+      if (selected) localStorage.setItem(ORG_KEY, selected);
+      setOrgIdState(selected);
+    } catch {
+      localStorage.removeItem(TOKEN_KEY);
+      setToken(null);
+      setUser(null);
+      setOrganizations([]);
+      setOrgIdState(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const data = await api<AuthResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body: { email, password },
+    });
+    const selected = applySession(data);
+    setToken(data.token);
+    setUser(data.user);
+    setOrganizations(data.organizations);
+    setOrgIdState(selected);
+  }, []);
+
+  const register = useCallback(
+    async (input: {
+      email: string;
+      password: string;
+      fullName: string;
+      organizationName: string;
+    }) => {
+      const data = await api<AuthResponse>("/api/v1/auth/register", {
+        method: "POST",
+        body: input,
+      });
+      const selected = applySession(data);
+      setToken(data.token);
+      setUser(data.user);
+      setOrganizations(data.organizations);
+      setOrgIdState(selected);
+    },
+    [],
+  );
+
+  const logout = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(ORG_KEY);
+    setToken(null);
+    setUser(null);
+    setOrganizations([]);
+    setOrgIdState(null);
+  }, []);
+
+  const setOrgId = useCallback((id: string) => {
+    localStorage.setItem(ORG_KEY, id);
+    setOrgIdState(id);
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      token,
+      user,
+      organizations,
+      orgId,
+      loading,
+      login,
+      register,
+      logout,
+      setOrgId,
+      refresh: hydrate,
+    }),
+    [
+      token,
+      user,
+      organizations,
+      orgId,
+      loading,
+      login,
+      register,
+      logout,
+      setOrgId,
+      hydrate,
+    ],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used within AuthProvider");
+  return ctx;
+}
