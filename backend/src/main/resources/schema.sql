@@ -232,6 +232,40 @@ CREATE TABLE IF NOT EXISTS lo_notifications (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS lo_sessions (
+  id VARCHAR(64) PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  expires_at TIMESTAMP NOT NULL,
+  revoked_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_billing_events (
+  id VARCHAR(64) PRIMARY KEY,
+  provider VARCHAR(32) NOT NULL,
+  event_hash VARCHAR(128) NOT NULL,
+  payload CLOB,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (provider, event_hash)
+);
+
+CREATE TABLE IF NOT EXISTS lo_meta_webhook_events (
+  id VARCHAR(64) PRIMARY KEY,
+  leadgen_id VARCHAR(128) NOT NULL UNIQUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_media_assets (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  property_id VARCHAR(64),
+  path VARCHAR(1024) NOT NULL,
+  public_url VARCHAR(2048),
+  content_type VARCHAR(128),
+  created_by VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 MERGE INTO lo_plans (id, code, name, price_monthly_paise, price_yearly_paise, max_users, max_leads_month, max_campaigns, max_ai_generations_month, max_storage_mb, active)
 KEY(code)
 VALUES
