@@ -1,0 +1,94 @@
+package com.leadorbit.web;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.store.LeadStore;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+public class LeadApiController {
+
+  private final LeadStore leads;
+  private final ObjectMapper mapper;
+  private final OrgAccessService access;
+
+  public LeadApiController(LeadStore leads, ObjectMapper mapper, OrgAccessService access) {
+    this.leads = leads;
+    this.mapper = mapper;
+    this.access = access;
+  }
+
+  @GetMapping("/api/v1/orgs/{orgId}/leads")
+  public Map<String, Object> list(@PathVariable String orgId) {
+    access.requireMembership(orgId);
+    return Map.of("items", leads.listLeads(orgId));
+  }
+
+  @GetMapping("/api/v1/orgs/{orgId}/leads.csv")
+  public ResponseEntity<byte[]> exportCsv(@PathVariable String orgId) {
+    access.requireMembership(orgId);
+    StringBuilder csv = new StringBuilder("full_name,email,phone,source,stage,created_at\n");
+    for (LeadStore.Lead lead : leads.listLeads(orgId)) {
+      csv.append(csvCell(lead.fullName()))
+          .append(',')
+          .append(csvCell(lead.email()))
+          .append(',')
+          .append(csvCell(lead.phone()))
+          .append(',')
+          .append(csvCell(lead.source()))
+          .append(',')
+          .append(csvCell(lead.stage()))
+          .append(',')
+          .append(csvCell(lead.createdAt()))
+          .append('\n');
+    }
+    byte[] body = csv.toString().getBytes(StandardCharsets.UTF_8);
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"leads-" + orgId + ".csv\"")
+        .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+        .body(body);
+  }
+
+  private static String csvCell(String value) {
+    String v = value == null ? "" : value;
+    if (v.contains(",") || v.contains("\"") || v.contains("\n")) {
+      return "\"" + v.replace("\"", "\"\"") + "\"";
+    }
+    return v;
+  }
+
+  @PostMapping("/api/v1/public/forms/{orgId}/submit")
+  public ResponseEntity<Map<String, Object>> submit(
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String fullName = str(body.get("fullName"));
+    String email = str(body.get("email"));
+    String phone = str(body.get("phone"));
+    if (fullName == null || email == null) {
+      throw new IllegalArgumentException("fullName and email are required");
+    }
+    String campaignId = str(body.get("campaignId"));
+    String pageId = str(body.get("pageId"));
+    var lead =
+        leads.createLead(
+            orgId, campaignId, pageId, fullName, email, phone, mapper.writeValueAsString(body));
+    return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("item", lead));
+  }
+
+  private static String str(Object value) {
+    if (value == null) {
+      return null;
+    }
+    String s = String.valueOf(value).trim();
+    return s.isBlank() ? null : s;
+  }
+}
