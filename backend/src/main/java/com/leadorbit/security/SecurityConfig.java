@@ -26,6 +26,9 @@ public class SecurityConfig {
   @Value("${leadorbit.cors.allowed-origins:http://127.0.0.1:34127,http://localhost:34127}")
   private String allowedOrigins;
 
+  @Value("${leadorbit.cors.allowed-origin-patterns:https://*.vercel.app,http://127.0.0.1:*,http://localhost:*}")
+  private String allowedOriginPatterns;
+
   @Value("${leadorbit.api-auth-required:false}")
   private boolean apiAuthRequired;
 
@@ -101,11 +104,17 @@ public class SecurityConfig {
   @Bean
   CorsConfigurationSource corsConfigurationSource() {
     CorsConfiguration config = new CorsConfiguration();
-    config.setAllowedOrigins(
-        java.util.Arrays.stream(allowedOrigins.split(","))
-            .map(String::trim)
-            .filter(s -> !s.isEmpty())
-            .toList());
+    // Use origin patterns only (Spring forbids mixing with setAllowedOrigins).
+    java.util.LinkedHashSet<String> patterns = new java.util.LinkedHashSet<>();
+    java.util.Arrays.stream(allowedOrigins.split(","))
+        .map(String::trim)
+        .filter(s -> !s.isEmpty())
+        .forEach(patterns::add);
+    java.util.Arrays.stream(allowedOriginPatterns.split(","))
+        .map(String::trim)
+        .filter(s -> !s.isEmpty())
+        .forEach(patterns::add);
+    config.setAllowedOriginPatterns(List.copyOf(patterns));
     config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
     config.setAllowedHeaders(List.of("*"));
     config.setAllowCredentials(true);
