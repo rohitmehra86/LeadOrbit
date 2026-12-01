@@ -135,4 +135,88 @@ public class BillingStore {
         "note",
         "Payment provider webhook required — subscription is NOT active until verified");
   }
+
+  public int planAmountPaise(String planCode, String cycle) {
+    try {
+      return jdbc
+          .query(
+              """
+              SELECT price_monthly_paise, price_yearly_paise FROM lo_plans WHERE code = ?
+              """,
+              (rs, i) ->
+                  "yearly".equalsIgnoreCase(cycle)
+                      ? rs.getInt("price_yearly_paise")
+                      : rs.getInt("price_monthly_paise"),
+              planCode)
+          .stream()
+          .findFirst()
+          .orElseThrow(() -> new IllegalArgumentException("Unknown plan"));
+    } catch (IllegalArgumentException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalArgumentException("Unknown plan");
+    }
+  }
+
+  public void activatePaid(
+      String orgId, String planCode, String cycle, String provider, String providerSubscriptionId) {
+    ensureTrial(orgId);
+    String planId =
+        jdbc
+            .query("SELECT id FROM lo_plans WHERE code = ?", (rs, i) -> rs.getString("id"), planCode)
+            .stream()
+            .findFirst()
+            .orElse("plan_growth");
+    java.sql.Timestamp periodEnd =
+        java.sql.Timestamp.from(
+            java.time.Instant.now()
+                .plus(
+                    "yearly".equalsIgnoreCase(cycle) ? 365 : 30,
+                    java.time.temporal.ChronoUnit.DAYS));
+    jdbc.update(
+        """
+        UPDATE lo_subscriptions
+        SET plan_id = ?, billing_cycle = ?, status = 'active', provider = ?,
+            provider_subscription_id = ?, current_period_end = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ?
+        """,
+        planId,
+        cycle == null ? "monthly" : cycle,
+        provider,
+        providerSubscriptionId,
+        periodEnd,
+        orgId);
+  }
+
+  public void markPastDue(String orgId) {
+    jdbc.update(
+        """
+        UPDATE lo_subscriptions SET status = 'past_due', updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ?
+        """,
+        orgId);
+  }
+
+  public void cancel(String orgId) {
+    jdbc.update(
+        """
+        UPDATE lo_subscriptions SET status = 'canceled', updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ?
+        """,
+        orgId);
+  }
+
+  public void markPending(
+      String orgId, String planCode, String cycle, String provider, String providerSessionId) {
+    beginCheckout(orgId, planCode, cycle);
+    jdbc.update(
+        """
+        UPDATE lo_subscriptions
+        SET provider = ?, provider_subscription_id = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ?
+        """,
+        provider,
+        providerSessionId,
+        orgId);
+  }
 }

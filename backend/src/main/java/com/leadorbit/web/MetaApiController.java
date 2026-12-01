@@ -1,5 +1,6 @@
 package com.leadorbit.web;
 
+import com.leadorbit.billing.QuotaService;
 import com.leadorbit.meta.CreativeTemplates;
 import com.leadorbit.meta.MetaGraphClient;
 import com.leadorbit.meta.MetaLaunchService;
@@ -31,6 +32,7 @@ public class MetaApiController {
   private final MetaLaunchService launch;
   private final OrgAccessService access;
   private final UserStore users;
+  private final QuotaService quotas;
   private final String frontendUrl;
 
   public MetaApiController(
@@ -40,6 +42,7 @@ public class MetaApiController {
       MetaLaunchService launch,
       OrgAccessService access,
       UserStore users,
+      QuotaService quotas,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl) {
     this.oauth = oauth;
     this.graph = graph;
@@ -47,6 +50,7 @@ public class MetaApiController {
     this.launch = launch;
     this.access = access;
     this.users = users;
+    this.quotas = quotas;
     this.frontendUrl = frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
   }
 
@@ -221,7 +225,7 @@ public class MetaApiController {
   @PostMapping("/api/v1/orgs/{orgId}/meta/launch")
   public ResponseEntity<Map<String, Object>> launch(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
-    String userId = access.requireRole(orgId, "owner", "admin", "agent");
+    String userId = access.requireRole(orgId, "owner", "admin", "manager");
     String action = String.valueOf(body.getOrDefault("action", "prepare"));
     if ("prepare".equals(action)) {
       Map<String, Object> plan = launch.prepare(orgId, body);
@@ -229,6 +233,7 @@ public class MetaApiController {
       return ResponseEntity.ok(Map.of("item", Map.of("status", "prepared", "plan", plan)));
     }
     if ("approve".equals(action)) {
+      quotas.assertCanLaunchCampaign(orgId);
       @SuppressWarnings("unchecked")
       Map<String, Object> plan =
           body.get("plan") instanceof Map<?, ?> m
@@ -240,6 +245,83 @@ public class MetaApiController {
       return ResponseEntity.ok(result);
     }
     throw new IllegalArgumentException("action must be prepare or approve");
+  }
+
+  @GetMapping("/api/v1/orgs/{orgId}/meta/insights")
+  public Map<String, Object> insights(
+      @PathVariable String orgId, @RequestParam(required = false) String datePreset)
+      throws Exception {
+    access.requireMembership(orgId);
+    var conn =
+        connections
+            .findSecrets(orgId)
+            .orElseThrow(() -> new IllegalArgumentException("Meta not connected"));
+    if (conn.adAccountId() == null || conn.adAccountId().isBlank()) {
+      throw new IllegalArgumentException("Ad account not selected");
+    }
+    var root = graph.getInsights(conn.accessToken(), conn.adAccountId(), datePreset);
+    java.util.List<Map<String, Object>> items = new java.util.ArrayList<>();
+    for (var n : root.path("data")) {
+      Map<String, Object> row = new java.util.LinkedHashMap<>();
+      row.put("campaignId", n.path("campaign_id").asText());
+      row.put("campaignName", n.path("campaign_name").asText());
+      row.put("spend", n.path("spend").asText("0"));
+      row.put("impressions", n.path("impressions").asText("0"));
+      row.put("clicks", n.path("clicks").asText("0"));
+      row.put("ctr", n.path("ctr").asText("0"));
+      row.put("cpc", n.path("cpc").asText("0"));
+      String leads = "0";
+      String cpl = null;
+      for (var a : n.path("actions")) {
+        if ("lead".equals(a.path("action_type").asText())
+            || "onsite_conversion.lead_grouped".equals(a.path("action_type").asText())) {
+          leads = a.path("value").asText("0");
+        }
+      }
+      for (var a : n.path("cost_per_action_type")) {
+        if ("lead".equals(a.path("action_type").asText())
+            || "onsite_conversion.lead_grouped".equals(a.path("action_type").asText())) {
+          cpl = a.path("value").asText(null);
+        }
+      }
+      row.put("leads", leads);
+      row.put("cpl", cpl);
+      row.put("source", "meta_insights");
+      items.add(row);
+    }
+    users.audit(orgId, access.requireUser().id(), "meta.insights.fetch", "n=" + items.size());
+    return Map.of("items", items, "datePreset", datePreset == null ? "last_30d" : datePreset);
+  }
+
+  @PostMapping("/api/v1/orgs/{orgId}/meta/token/refresh")
+  public Map<String, Object> refreshToken(@PathVariable String orgId) {
+    String userId = access.requireRole(orgId, "owner", "admin");
+    var conn =
+        connections
+            .findSecrets(orgId)
+            .orElseThrow(() -> new IllegalArgumentException("Meta not connected"));
+    var exchanged = oauth.exchangeLongLived(conn.accessToken());
+    if (!exchanged.ok()) {
+      return Map.of(
+          "ok",
+          false,
+          "error",
+          exchanged.error() == null ? "Token refresh failed" : exchanged.error());
+    }
+    java.time.Instant expires =
+        exchanged.expiresIn() == null
+            ? conn.tokenExpiresAt()
+            : java.time.Instant.now().plusSeconds(exchanged.expiresIn());
+    connections.upsert(
+        orgId,
+        exchanged.accessToken(),
+        conn.adAccountId(),
+        conn.pageId(),
+        conn.pixelId(),
+        conn.leadGenFormId(),
+        expires);
+    users.audit(orgId, userId, "meta.token.refresh", "ok");
+    return Map.of("ok", true, "tokenExpiresAt", expires == null ? null : expires.toString());
   }
 
   private String resolveToken(String orgId, String nonce) {

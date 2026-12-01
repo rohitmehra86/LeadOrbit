@@ -211,6 +211,38 @@ public class MetaGraphClient {
     return sb.toString();
   }
 
+  public JsonNode getInsights(String accessToken, String adAccountId, String datePreset)
+      throws Exception {
+    String act = MetaIds.normalizeActId(adAccountId);
+    String preset = datePreset == null || datePreset.isBlank() ? "last_30d" : datePreset;
+    return get(
+        GRAPH
+            + "/"
+            + act
+            + "/insights?fields=campaign_name,campaign_id,spend,impressions,clicks,ctr,cpc,actions,cost_per_action_type&level=campaign&date_preset="
+            + enc(preset)
+            + "&limit=50&access_token="
+            + enc(accessToken));
+  }
+
+  public JsonNode getLeadById(String accessToken, String leadgenId) throws Exception {
+    return get(
+        GRAPH
+            + "/"
+            + leadgenId
+            + "?fields=id,created_time,ad_id,ad_name,adset_id,campaign_id,form_id,field_data&access_token="
+            + enc(accessToken));
+  }
+
+  public JsonNode debugToken(String appId, String appSecret, String inputToken) throws Exception {
+    return get(
+        GRAPH
+            + "/debug_token?input_token="
+            + enc(inputToken)
+            + "&access_token="
+            + enc(appId + "|" + appSecret));
+  }
+
   private TokenExchange tokenGet(String url) {
     try {
       JsonNode root = get(url);
