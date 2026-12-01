@@ -5,16 +5,31 @@ target/
 .settings/
 *.class
 *.jar
+!/deploy/
+!/deploy/**
+!/deploy/*.jar
+!backend/deploy/
+!backend/deploy/**
+!backend/deploy/*.jar
 *.war
 *.iml
 .idea/
 .vscode/*
 !.vscode/extensions.json
 
+# Node / Next
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+.next/
+dist/
+
 # env
 .env
 .env.*
 !.env.example
+!frontend/.env.example
 
 # logs / OS
 *.log
@@ -22,10 +37,10 @@ target/
 
 # local data
 .data/
+backend/.data/
 *.db
 database.db
 
 # misc
 agent-tools
 *.pem
-.data/

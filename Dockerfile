@@ -1,11 +1,10 @@
-# Render / hosts that can reach a Maven Central mirror (Google GCS).
-# Avoids HTTP 429 from repo.maven.apache.org on shared builder IPs.
+# Render (repo-root context). Builds the Spring Boot app from backend/.
+# Uses Google's Maven Central mirror to avoid HTTP 429 on shared builder IPs.
 FROM maven:3.9.9-eclipse-temurin-21 AS build
 WORKDIR /app
-COPY .mvn/settings.xml /root/.m2/settings.xml
-COPY pom.xml .
-COPY src ./src
-# Retries: Central mirrors occasionally 429 / flake on free builders
+COPY backend/.mvn/settings.xml /root/.m2/settings.xml
+COPY backend/pom.xml .
+COPY backend/src ./src
 RUN set -eux; \
   ok=0; \
   for i in 1 2 3 4 5; do \
