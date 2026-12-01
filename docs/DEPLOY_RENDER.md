@@ -1,0 +1,92 @@
+# Deploy LeadOrbit on Render (dual service)
+
+## Services
+
+| Service | Root / Docker | Runtime | Notes | Health |
+|---------|---------------|---------|-------|--------|
+| `leadorbit` (existing `leadorbit-tsaf`) | repo-root `Dockerfile` → `backend/deploy/leadorbit.jar` | Docker | Keep this service; do not change Root Directory | `/livez` |
+| `leadorbit-frontend` (optional) | `frontend/` | Node | Next.js cutover UI | `/` |
+
+Blueprint: repo-root [`render.yaml`](../render.yaml).
+
+### If Launch shows “Database unreachable”
+
+1. Open Render → `leadorbit` → **Environment**.
+2. Confirm:
+   - `SPRING_PROFILES_ACTIVE=supabase`
+   - `DATABASE_URL=jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0`
+   - `DATABASE_USERNAME=postgres.kqmuxocbmtydkxdvmypy`
+   - `DATABASE_PASSWORD` = Supabase DB password (Dashboard → Project Settings → Database)
+3. Save → **Manual Deploy** → Clear build cache & deploy.
+4. Check `https://leadorbit-tsaf.onrender.com/api/v1/health` — expect `"db":"up"`.
+
+Render free apps sleep; the first request after idle can fail until the DB pool warms. Refresh once after wake.
+
+### Why “no change” after the monorepo push
+
+The Spring Boot app moved under `backend/`. The live service still builds from the **repo-root** `Dockerfile`. That file must exist (it copies `backend/deploy/leadorbit.jar`). If it is missing, Render keeps the last good deploy and you will not see new commits.
+
+## Environment variables
+
+### Frontend
+
+| Variable | Purpose |
+|----------|---------|
+| `PORT` | Render sets; default script uses `34127` locally |
+| `NEXT_PUBLIC_API_BASE_URL` | Public backend URL, e.g. `https://leadorbit-backend.onrender.com` |
+
+### Backend
+
+| Variable | Purpose |
+|----------|---------|
+| `SPRING_PROFILES_ACTIVE` | `supabase` on Render |
+| `DATABASE_URL` | Supabase **pooler** JDBC URL (IPv4) |
+| `DATABASE_USERNAME` | `postgres.<project-ref>` |
+| `DATABASE_PASSWORD` | Supabase DB password |
+| `JWT_SECRET` | ≥32 char secret |
+| `FRONTEND_URL` | Public Next.js URL (OAuth redirect target) |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins |
+| `APP_URL` | Public backend URL (Meta redirect base) |
+| `META_ADS_*` | App ID/secret, login config ID, OAuth redirect URI |
+| `OPENAI_API_KEY` | Optional — Creative Studio |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | Project metadata / future storage |
+
+**Never commit secrets.** Set sync:false values in the Render dashboard.
+
+### Meta OAuth redirect
+
+`META_ADS_OAUTH_REDIRECT_URI` must be:
+
+`https://<backend-host>/api/v1/meta/oauth/callback`
+
+and registered in the Meta app. After callback, users land on `FRONTEND_URL/app/{orgId}/meta`.
+
+## CORS
+
+Backend `leadorbit.cors.allowed-origins` must include the exact frontend origin (scheme + host + port).
+
+## Database migrations
+
+Apply SQL under `database/supabase/migrations/` in Supabase SQL editor (or CLI) before relying on SaaS auth/CRM tables in production. Local H2 applies `schema.sql` (includes SaaS tables) on startup.
+
+## Health checks
+
+- Backend: `GET /livez`, `GET /api/v1/health`, `GET /actuator/health`
+- Frontend: `GET /`
+
+## Rollback
+
+1. Render → service → **Rollback** to previous deploy.
+2. Or redeploy a known-good git SHA on `main`.
+3. Database migrations are additive — do not drop columns without a reverse plan.
+
+## Local dual-process
+
+```bash
+# terminal 1
+cd backend && mvn spring-boot:run
+
+# terminal 2
+cd frontend && npm run dev
+# http://127.0.0.1:34127  → API http://127.0.0.1:43127
+```
