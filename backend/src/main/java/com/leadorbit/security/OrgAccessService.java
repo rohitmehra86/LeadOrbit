@@ -27,7 +27,6 @@ public class OrgAccessService {
       return principal;
     }
     if (!apiAuthRequired) {
-      // Legacy Thymeleaf / open-API mode (cutover).
       return new UserPrincipal("legacy-local", "legacy@local", "Legacy");
     }
     throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
@@ -44,10 +43,10 @@ public class OrgAccessService {
     return user.id();
   }
 
-  public String requireRole(String orgId, String... roles) {
+  public OrgRole requireOrgRole(String orgId) {
     UserPrincipal user = requireUser();
     if ("legacy-local".equals(user.id())) {
-      return user.id();
+      return OrgRole.OWNER;
     }
     String role =
         users
@@ -56,11 +55,32 @@ public class OrgAccessService {
                 () ->
                     new ResponseStatusException(
                         HttpStatus.FORBIDDEN, "Not a member of this organization"));
+    return OrgRole.parse(role);
+  }
+
+  public String requireRole(String orgId, String... roles) {
+    UserPrincipal user = requireUser();
+    if ("legacy-local".equals(user.id())) {
+      return user.id();
+    }
+    OrgRole actual = requireOrgRole(orgId);
     for (String allowed : roles) {
-      if (allowed.equalsIgnoreCase(role)) {
+      if (allowed.equalsIgnoreCase(actual.name())) {
         return user.id();
       }
     }
     throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Insufficient role");
+  }
+
+  public String requireMinRole(String orgId, OrgRole min) {
+    UserPrincipal user = requireUser();
+    if ("legacy-local".equals(user.id())) {
+      return user.id();
+    }
+    OrgRole actual = requireOrgRole(orgId);
+    if (!actual.isAtLeast(min)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Insufficient role");
+    }
+    return user.id();
   }
 }
