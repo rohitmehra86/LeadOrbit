@@ -4,11 +4,14 @@ import com.leadorbit.meta.CreativeTemplates;
 import com.leadorbit.meta.MetaGraphClient;
 import com.leadorbit.meta.MetaLaunchService;
 import com.leadorbit.meta.MetaOAuthService;
+import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.MetaConnectionStore;
+import com.leadorbit.store.UserStore;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,20 +29,30 @@ public class MetaApiController {
   private final MetaGraphClient graph;
   private final MetaConnectionStore connections;
   private final MetaLaunchService launch;
+  private final OrgAccessService access;
+  private final UserStore users;
+  private final String frontendUrl;
 
   public MetaApiController(
       MetaOAuthService oauth,
       MetaGraphClient graph,
       MetaConnectionStore connections,
-      MetaLaunchService launch) {
+      MetaLaunchService launch,
+      OrgAccessService access,
+      UserStore users,
+      @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl) {
     this.oauth = oauth;
     this.graph = graph;
     this.connections = connections;
     this.launch = launch;
+    this.access = access;
+    this.users = users;
+    this.frontendUrl = frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/meta/status")
   public Map<String, Object> status(@PathVariable String orgId) {
+    access.requireMembership(orgId);
     var pub = connections.toPublic(orgId);
     return Map.of(
         "item",
@@ -54,10 +67,11 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/start")
   public Map<String, Object> start(@PathVariable String orgId) {
+    String userId = access.requireRole(orgId, "owner", "admin");
     String nonce = MetaConnectionStore.newNonce();
     String state = orgId + "." + nonce;
-    // store empty pending marker until callback fills token
-    connections.savePending(nonce, orgId, "local-user", "");
+    connections.savePending(nonce, orgId, userId, "");
+    users.audit(orgId, userId, "meta.oauth.start", "nonce=" + nonce);
     return oauth.buildStartUrl(state);
   }
 
@@ -69,36 +83,35 @@ public class MetaApiController {
       @RequestParam(name = "error_description", required = false) String errorDescription)
       throws Exception {
     if (state == null || !state.contains(".")) {
-      return new RedirectView("/?error=invalid_state");
+      return new RedirectView(frontendUrl + "/login?error=invalid_state");
     }
     String[] parts = state.split("\\.", 2);
     String orgId = parts[0];
     String nonce = parts[1];
+    String base = frontendUrl + "/app/" + orgId + "/meta";
     if (error != null) {
       return new RedirectView(
-          "/app/orgs/"
-              + orgId
-              + "/settings/meta-connect?error="
+          base
+              + "?error="
               + java.net.URLEncoder.encode(
                   errorDescription == null ? error : errorDescription,
                   java.nio.charset.StandardCharsets.UTF_8));
     }
     if (code == null || code.isBlank()) {
-      return new RedirectView("/app/orgs/" + orgId + "/settings/meta-connect?error=missing_code");
+      return new RedirectView(base + "?error=missing_code");
     }
     var shortLived = oauth.exchangeCode(code);
     if (!shortLived.ok()) {
       return new RedirectView(
-          "/app/orgs/"
-              + orgId
-              + "/settings/meta-connect?error="
-              + java.net.URLEncoder.encode(shortLived.error(), java.nio.charset.StandardCharsets.UTF_8));
+          base
+              + "?error="
+              + java.net.URLEncoder.encode(
+                  shortLived.error(), java.nio.charset.StandardCharsets.UTF_8));
     }
     var longLived = oauth.exchangeLongLived(shortLived.accessToken());
     String token = longLived.ok() ? longLived.accessToken() : shortLived.accessToken();
-    connections.savePending(nonce, orgId, "local-user", token);
-    return new RedirectView(
-        "/app/orgs/" + orgId + "/settings/meta-connect?step=pick&nonce=" + nonce);
+    connections.savePending(nonce, orgId, "oauth", token);
+    return new RedirectView(base + "?step=pick&nonce=" + nonce);
   }
 
   @GetMapping({
@@ -111,6 +124,7 @@ public class MetaApiController {
       @RequestParam(required = false) String adAccountId,
       @RequestParam(required = false) String pageId)
       throws Exception {
+    access.requireMembership(orgId);
     String token = resolveToken(orgId, nonce);
     if (adAccountId != null || pageId != null) {
       String formToken = token;
@@ -158,6 +172,7 @@ public class MetaApiController {
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/complete")
   public Map<String, Object> complete(
       @PathVariable String orgId, @RequestBody Map<String, String> body) {
+    String userId = access.requireRole(orgId, "owner", "admin");
     String nonce = body.get("nonce");
     String adAccountId = body.get("adAccountId");
     String pageId = body.get("pageId");
@@ -177,19 +192,24 @@ public class MetaApiController {
     connections.upsert(
         orgId, token, adAccountId, pageId, pixelId, leadGenFormId, Instant.now().plusSeconds(60L * 60 * 24 * 55));
     connections.clearPending(orgId);
+    users.audit(orgId, userId, "meta.oauth.complete", "adAccount=" + adAccountId);
     return Map.of("item", connections.toPublic(orgId));
   }
 
   @PatchMapping("/api/v1/orgs/{orgId}/meta/connection")
   public Map<String, Object> patchConnection(
       @PathVariable String orgId, @RequestBody Map<String, String> body) {
+    String userId = access.requireRole(orgId, "owner", "admin");
     connections.updateLeadAssets(orgId, body.get("pixelId"), body.get("leadGenFormId"));
+    users.audit(orgId, userId, "meta.connection.patch", "pixel/form update");
     return Map.of("item", connections.toPublic(orgId));
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/disconnect")
   public Map<String, Object> disconnect(@PathVariable String orgId) {
+    String userId = access.requireRole(orgId, "owner", "admin");
     connections.disconnect(orgId);
+    users.audit(orgId, userId, "meta.oauth.disconnect", "disconnected");
     return Map.of("ok", true);
   }
 
@@ -201,9 +221,11 @@ public class MetaApiController {
   @PostMapping("/api/v1/orgs/{orgId}/meta/launch")
   public ResponseEntity<Map<String, Object>> launch(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String userId = access.requireRole(orgId, "owner", "admin", "agent");
     String action = String.valueOf(body.getOrDefault("action", "prepare"));
     if ("prepare".equals(action)) {
       Map<String, Object> plan = launch.prepare(orgId, body);
+      users.audit(orgId, userId, "meta.launch.prepare", String.valueOf(plan.get("name")));
       return ResponseEntity.ok(Map.of("item", Map.of("status", "prepared", "plan", plan)));
     }
     if ("approve".equals(action)) {
@@ -214,6 +236,7 @@ public class MetaApiController {
               : Map.of();
       Map<String, Object> result = launch.approve(orgId, new HashMap<>(plan));
       result.put("item", result);
+      users.audit(orgId, userId, "meta.launch.approve", String.valueOf(result.get("metaCampaignId")));
       return ResponseEntity.ok(result);
     }
     throw new IllegalArgumentException("action must be prepare or approve");
