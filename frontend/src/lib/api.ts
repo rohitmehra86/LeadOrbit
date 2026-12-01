@@ -1,6 +1,7 @@
+// Prefer same-origin /api-proxy (Next rewrite → Spring) so deployed UI
+// works without updating Render CORS. Override with absolute URL when needed.
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ||
-  "http://127.0.0.1:43127";
+  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "/api-proxy";
 
 export class ApiError extends Error {
   status: number;
