@@ -1,6 +1,7 @@
 package com.leadorbit.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.LeadStore;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -19,20 +20,24 @@ public class LeadApiController {
 
   private final LeadStore leads;
   private final ObjectMapper mapper;
+  private final OrgAccessService access;
 
-  public LeadApiController(LeadStore leads, ObjectMapper mapper) {
+  public LeadApiController(LeadStore leads, ObjectMapper mapper, OrgAccessService access) {
     this.leads = leads;
     this.mapper = mapper;
+    this.access = access;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/leads")
   public Map<String, Object> list(@PathVariable String orgId) {
+    access.requireMembership(orgId);
     return Map.of("items", leads.listLeads(orgId));
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/leads.csv")
   public ResponseEntity<byte[]> exportCsv(@PathVariable String orgId) {
-    StringBuilder csv = new StringBuilder("full_name,email,phone,source,created_at\n");
+    access.requireMembership(orgId);
+    StringBuilder csv = new StringBuilder("full_name,email,phone,source,stage,created_at\n");
     for (LeadStore.Lead lead : leads.listLeads(orgId)) {
       csv.append(csvCell(lead.fullName()))
           .append(',')
@@ -41,6 +46,8 @@ public class LeadApiController {
           .append(csvCell(lead.phone()))
           .append(',')
           .append(csvCell(lead.source()))
+          .append(',')
+          .append(csvCell(lead.stage()))
           .append(',')
           .append(csvCell(lead.createdAt()))
           .append('\n');

@@ -19,6 +19,11 @@ public class LeadStore {
       String email,
       String phone,
       String source,
+      String stage,
+      String assignedUserId,
+      String propertyId,
+      String notes,
+      String nextFollowUp,
       String createdAt) {}
 
   public record LandingPage(
@@ -147,21 +152,134 @@ public class LeadStore {
     return jdbc.query(
         """
         SELECT id, org_id, campaign_id, page_id, full_name, email, phone, source,
+               COALESCE(stage, 'new') AS stage, assigned_user_id, property_id, notes,
+               CAST(next_follow_up AS VARCHAR) AS next_follow_up,
                CAST(created_at AS VARCHAR) AS created_at
         FROM lo_leads WHERE org_id = ? ORDER BY created_at DESC
         """,
-        (rs, i) ->
-            new Lead(
-                rs.getString("id"),
-                rs.getString("org_id"),
-                rs.getString("campaign_id"),
-                rs.getString("page_id"),
-                rs.getString("full_name"),
-                rs.getString("email"),
-                rs.getString("phone"),
-                rs.getString("source"),
-                rs.getString("created_at")),
+        (rs, i) -> mapLead(rs),
         orgId);
+  }
+
+  public Optional<Lead> findLead(String orgId, String leadId) {
+    return jdbc
+        .query(
+            """
+            SELECT id, org_id, campaign_id, page_id, full_name, email, phone, source,
+                   COALESCE(stage, 'new') AS stage, assigned_user_id, property_id, notes,
+                   CAST(next_follow_up AS VARCHAR) AS next_follow_up,
+                   CAST(created_at AS VARCHAR) AS created_at
+            FROM lo_leads WHERE org_id = ? AND id = ?
+            """,
+            (rs, i) -> mapLead(rs),
+            orgId,
+            leadId)
+        .stream()
+        .findFirst();
+  }
+
+  private static Lead mapLead(java.sql.ResultSet rs) throws java.sql.SQLException {
+    return new Lead(
+        rs.getString("id"),
+        rs.getString("org_id"),
+        rs.getString("campaign_id"),
+        rs.getString("page_id"),
+        rs.getString("full_name"),
+        rs.getString("email"),
+        rs.getString("phone"),
+        rs.getString("source"),
+        rs.getString("stage"),
+        rs.getString("assigned_user_id"),
+        rs.getString("property_id"),
+        rs.getString("notes"),
+        rs.getString("next_follow_up"),
+        rs.getString("created_at"));
+  }
+
+  public Lead updateCrm(
+      String orgId,
+      String leadId,
+      String stage,
+      String assignedUserId,
+      String propertyId,
+      String notes,
+      String nextFollowUp) {
+    jdbc.update(
+        """
+        UPDATE lo_leads
+        SET stage = COALESCE(?, stage),
+            assigned_user_id = ?,
+            property_id = ?,
+            notes = ?,
+            next_follow_up = ?
+        WHERE org_id = ? AND id = ?
+        """,
+        stage,
+        assignedUserId,
+        propertyId,
+        notes,
+        nextFollowUp,
+        orgId,
+        leadId);
+    return findLead(orgId, leadId).orElseThrow();
+  }
+
+  public void addActivity(
+      String orgId, String leadId, String userId, String activityType, String body) {
+    jdbc.update(
+        """
+        INSERT INTO lo_lead_activities (id, org_id, lead_id, user_id, activity_type, body)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        UUID.randomUUID().toString(),
+        orgId,
+        leadId,
+        userId,
+        activityType,
+        body);
+  }
+
+  public List<Map<String, Object>> listActivities(String orgId, String leadId) {
+    return jdbc.query(
+        """
+        SELECT id, org_id, lead_id, user_id, activity_type, body,
+               CAST(created_at AS VARCHAR) AS created_at
+        FROM lo_lead_activities
+        WHERE org_id = ? AND lead_id = ?
+        ORDER BY created_at DESC
+        """,
+        (rs, i) -> {
+          Map<String, Object> row = new java.util.LinkedHashMap<>();
+          row.put("id", rs.getString("id"));
+          row.put("orgId", rs.getString("org_id"));
+          row.put("leadId", rs.getString("lead_id"));
+          row.put("userId", rs.getString("user_id"));
+          row.put("activityType", rs.getString("activity_type"));
+          row.put("body", rs.getString("body"));
+          row.put("createdAt", rs.getString("created_at"));
+          return row;
+        },
+        orgId,
+        leadId);
+  }
+
+  public Map<String, Integer> pipelineCounts(String orgId) {
+    Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+    for (String stage :
+        List.of(
+            "new", "contacted", "qualified", "site_visit", "negotiation", "won", "lost")) {
+      counts.put(stage, 0);
+    }
+    jdbc.query(
+        """
+        SELECT COALESCE(stage, 'new') AS stage, COUNT(*) AS c
+        FROM lo_leads WHERE org_id = ? GROUP BY COALESCE(stage, 'new')
+        """,
+        rs -> {
+          counts.put(rs.getString("stage"), rs.getInt("c"));
+        },
+        orgId);
+    return counts;
   }
 
   public record LaunchPlan(

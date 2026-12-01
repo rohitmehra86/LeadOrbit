@@ -3,14 +3,38 @@ package com.leadorbit.web;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /** JSON problem responses for REST APIs only — HTML (@Controller) pages keep Thymeleaf errors. */
 @RestControllerAdvice(annotations = RestController.class)
 public class ApiExceptionHandler {
+
+  @ExceptionHandler(ResponseStatusException.class)
+  public ResponseEntity<Map<String, Object>> status(ResponseStatusException ex) {
+    HttpStatus status = HttpStatus.valueOf(ex.getStatusCode().value());
+    return problem(status, status.getReasonPhrase(), ex.getReason());
+  }
+
+  @ExceptionHandler(AccessDeniedException.class)
+  public ResponseEntity<Map<String, Object>> denied(AccessDeniedException ex) {
+    return problem(HttpStatus.FORBIDDEN, "Forbidden", ex.getMessage());
+  }
+
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  public ResponseEntity<Map<String, Object>> validation(MethodArgumentNotValidException ex) {
+    String detail =
+        ex.getBindingResult().getFieldErrors().stream()
+            .map(err -> err.getField() + ": " + err.getDefaultMessage())
+            .findFirst()
+            .orElse("Validation failed");
+    return problem(HttpStatus.BAD_REQUEST, "Validation Error", detail);
+  }
 
   @ExceptionHandler(IllegalStateException.class)
   public ResponseEntity<Map<String, Object>> illegalState(IllegalStateException ex) {
