@@ -28,7 +28,8 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
       <div className="mx-auto max-w-lg bg-orbit p-8">
         <ErrorBanner message={sessionError} />
         <p className="mt-3 text-sm text-ink-mute">
-          Meta OAuth uses the Render API. Point the Next proxy at that backend, then sign in again.
+          Could not restore your session. Sign in again to continue — Meta asset pick after OAuth does
+          not require this gate.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <button className="btn-ghost" type="button" onClick={() => void refresh()}>

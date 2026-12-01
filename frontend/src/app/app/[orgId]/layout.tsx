@@ -1,21 +1,56 @@
 "use client";
 
+import { Suspense, useMemo } from "react";
 import { AppShell } from "@/components/AppShell";
 import { RequireAuth } from "@/components/RequireAuth";
 import { useAuth } from "@/lib/auth";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 import { ErrorBanner, LoadingBlock } from "@/components/ui";
 
+/**
+ * Meta OAuth return (?step=pick&nonce=) must work like the old Thymeleaf flow:
+ * same-tab redirect after Facebook, asset pick via nonce — no JWT gate.
+ */
 export default function OrgLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<LoadingBlock label="Loading…" />}>
+      <OrgLayoutInner>{children}</OrgLayoutInner>
+    </Suspense>
+  );
+}
+
+function OrgLayoutInner({ children }: { children: React.ReactNode }) {
   const params = useParams<{ orgId: string }>();
   const orgId = params.orgId;
+  const search = useSearchParams();
   const { organizations, loading, setOrgId } = useAuth();
   const router = useRouter();
+
+  const metaOAuthReturn = useMemo(() => {
+    const step = search.get("step");
+    const nonce = search.get("nonce");
+    return step === "pick" && Boolean(nonce);
+  }, [search]);
 
   useEffect(() => {
     if (!loading && orgId) setOrgId(orgId);
   }, [loading, orgId, setOrgId]);
+
+  // Restore pre-Next Meta callback UX: show picker immediately after OAuth.
+  if (metaOAuthReturn) {
+    return (
+      <div className="min-h-screen bg-orbit">
+        <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
+          <p className="font-display text-xl font-bold tracking-tight">
+            Lead<span className="text-signal">Orbit</span>
+          </p>
+          <p className="text-sm text-ink-mute">Finish Meta connection</p>
+        </header>
+        <main className="mx-auto max-w-6xl px-6 pb-16">{children}</main>
+      </div>
+    );
+  }
 
   const allowed = organizations.some((o) => o.orgId === orgId);
 
