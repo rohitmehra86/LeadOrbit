@@ -1,54 +1,77 @@
 # LeadOrbit product readiness (honest assessment)
 
 **Date:** 2026-12-02 (Asia/Calcutta)  
-**Branch tip (Origin):** see latest `main` commit after platform expansion push.
+**Branch:** `main` (see latest commit after production-gaps push)
 
 ## Readiness classification
 
 | Gate | Status |
 |------|--------|
-| Development complete | **No** — core SaaS slice expanded; many commercial modules incomplete |
-| Staging deployed | **Partial** — Render backend live; Next UI may share Docker image / local preview |
-| Staging acceptance tests passed | **No** — full E2E journey not automated end-to-end |
-| Security validated | **Partial** — JWT/org checks + tenant test; token encryption / email provider / RLS policies incomplete |
-| Production deployment verified | **Partial** — API health `db:up`; dual Next UI on Render still operationally fragile |
+| Development complete | **No** — production-critical foundations expanded; live provider credentials still required |
+| Staging deployed | **Partial** — Render API/container + linked Supabase migrations applied |
+| Staging acceptance tests passed | **Partial** — automated unit/API security tests pass; full customer journey not sandbox-verified end-to-end |
+| Security validated | **Partial** — token encryption, session revoke, RBAC matrix, signed webhook verifiers + regression tests; RLS still deny-by-default without JWT claims policies for PostgREST |
+| Production deployment verified | **No** |
 | Commercial launch ready | **No** |
 
-## Implemented in this expansion
+## Verified in this cut (evidence)
 
-1. **Auth:** register/login/me; password forgot/reset tokens; email verify tokens (dev returns URL — email provider not wired).
-2. **Billing foundation:** plans (starter/growth/scale), trial subscription, usage snapshot, checkout **intent only** (`pending_payment` — never fakes payment success).
-3. **AI engine:** shared `OpenAiClient`; Campaign Copilot; Sales Copilot; Marketing Analyst; image generation with honest failure.
-4. **Frontend:** forgot/reset/verify pages; billing; copilot; sales-copilot; analyst; studio image panel; nav updates.
-5. **Database:** `20261202010000_lo_saas_platform_expand.sql` (+ H2 `schema.sql`).
+### Security
+- Meta + OAuth pending tokens encrypted at rest with AES-GCM (`enc:v1:`) via `TokenCrypto` (`TOKEN_ENCRYPTION_KEY`).
+- JWT sessions recorded with `jti`; `/api/v1/auth/logout` revokes; password reset revokes all sessions.
+- Org roles: owner / admin / manager / agent with `OrgRole` helpers; property/meta/billing/assign hardened.
+- Tenant isolation test + new RBAC/session regression test.
+- `mvn test` green including `TokenCryptoTest`, `PaymentProvidersSignatureTest`, `RbacAndSessionTest`, `AuthTenantIsolationTest`.
 
-## Existing (pre-expansion) modules still in repo
+### Email
+- Resend transactional provider integrated (`RESEND_API_KEY`).
+- Verify / reset / invite attempt real delivery; responses report `delivered=false` + error when provider missing — never fake success.
+- Accept-invite flow + `/accept-invite` page.
 
-- Meta OAuth + paused launch, properties CRUD (basic), CRM pipeline stages, creative copy generation, public lead form, dashboard/reports slice, Next monorepo screens.
+### Billing
+- Razorpay order create + Stripe Checkout Session create when credentials present.
+- Checkout leaves subscription `pending_payment`.
+- Signed Razorpay (`X-Razorpay-Signature`) and Stripe (`Stripe-Signature`) webhooks required to activate.
+- Cancel / past_due / renew period end fields; server-side `QuotaService` on AI, leads, campaigns, seats.
+- Without provider keys, checkout returns service unavailable (tested).
 
-## External credentials / approvals still required
+### Meta
+- Instant Form webhook verify (hub challenge) + HMAC `X-Hub-Signature-256` ingestion with idempotent `leadgen_id`.
+- Insights endpoint pulls campaign spend/impressions/clicks/leads/CPL from Meta when connected.
+- Token refresh via long-lived exchange.
 
-- `OPENAI_API_KEY` (+ image model access)
-- Meta Ads app credentials + housing policy compliance review
-- Email delivery (SendGrid/SES/etc.) for verify/reset
-- Razorpay and/or Stripe keys + webhooks for real billing
-- Supabase Storage for durable media
-- WhatsApp Business / telephony providers for omnichannel
+### Media
+- Supabase Storage upload API with content-type/size validation; fails honestly without `SUPABASE_SERVICE_ROLE_KEY`.
 
-## Known limitations (not launch-ready)
+### Frontend / build
+- `npm run typecheck` pass; `npm run build` pass (includes accept-invite).
 
-- Meta Insights sync / true CPL analytics missing
-- Instant Form webhook ingestion incomplete
-- Property media gallery / Supabase Storage uploads incomplete
-- Invite-by-email acceptance UX incomplete
-- Manager role not fully differentiated in all endpoints
-- Payment webhooks not implemented
-- Notifications / durable workers incomplete
-- Full e2e acceptance journey (#22) not fully automated
-- Combined Render Docker (Next+Spring) may need ops confirmation
+### Database
+- Migration `lo_security_billing_meta_media` applied to linked Supabase project `kqmuxocbmtydkxdvmypy` (app staging DB). Review before any separate production project.
 
-## Test evidence (this slice)
+## External credentials still required (bind in Cursor secrets / Render env)
 
-- `cd backend && mvn test` — pass (existing suites including tenant isolation)
-- `cd frontend && npm run typecheck` — pass
-- `cd frontend && npm run build` — pass
+| Secret | Purpose |
+|--------|---------|
+| `TOKEN_ENCRYPTION_KEY` | Encrypt Meta tokens at rest |
+| `RESEND_API_KEY` / `EMAIL_FROM` | Transactional email |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | India checkout + webhooks |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Stripe checkout + webhooks |
+| `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_STORAGE_BUCKET` | Media uploads |
+| `META_WEBHOOK_VERIFY_TOKEN` | Meta hub verify |
+| `OPENAI_API_KEY` | AI copilots / images |
+| `JWT_SECRET` | Production JWT signing |
+
+## Remaining blockers (not launch-ready)
+
+1. No sandbox payment webhook round-trip verified in this environment (keys not bound yet).
+2. No live Meta leadgen + Insights sandbox exercise in this run.
+3. Supabase Storage bucket policies / private signed downloads not fully productized.
+4. Email domain / Resend production from-address not configured.
+5. Full §22 E2E customer journey not executed against staging with real Meta/Razorpay/Stripe sandboxes.
+6. Durable notification workers / WhatsApp still incomplete.
+7. Spring `api-auth-required` still default false for legacy Thymeleaf cutover — force `true` in production.
+
+## Honest bottom line
+
+**Not commercial launch ready.** Security/billing/email/meta/media foundations are implemented with honest failure modes and automated regression coverage. Activate only after staging credentials are bound and the acceptance journey is run against sandboxes.
