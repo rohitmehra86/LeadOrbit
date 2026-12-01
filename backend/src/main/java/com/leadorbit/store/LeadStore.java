@@ -130,12 +130,25 @@ public class LeadStore {
       String email,
       String phone,
       String payloadJson) {
+    return createLead(
+        orgId, campaignId, pageId, fullName, email, phone, "landing_page", payloadJson);
+  }
+
+  public Lead createLead(
+      String orgId,
+      String campaignId,
+      String pageId,
+      String fullName,
+      String email,
+      String phone,
+      String source,
+      String payloadJson) {
     String id = UUID.randomUUID().toString();
     jdbc.update(
         """
         INSERT INTO lo_leads
           (id, org_id, campaign_id, page_id, full_name, email, phone, source, payload)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'landing_page', ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         id,
         orgId,
@@ -144,6 +157,7 @@ public class LeadStore {
         fullName,
         email,
         phone,
+        source == null || source.isBlank() ? "landing_page" : source,
         payloadJson == null ? "{}" : payloadJson);
     return listLeads(orgId).stream().filter(l -> l.id().equals(id)).findFirst().orElseThrow();
   }

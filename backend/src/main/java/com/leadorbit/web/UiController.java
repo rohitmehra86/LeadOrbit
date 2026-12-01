@@ -68,7 +68,7 @@ public class UiController {
     } catch (DataAccessException ex) {
       model.addAttribute(
           "connection",
-          new MetaConnectionStore.PublicConnection(orgId, null, null, null, null, false));
+          new MetaConnectionStore.PublicConnection(orgId, null, null, null, null, false, null));
       model.addAttribute("error", error != null ? error : "db_unavailable");
       model.addAttribute("dbHint", DB_HINT);
     }
@@ -83,7 +83,7 @@ public class UiController {
     } catch (DataAccessException ex) {
       model.addAttribute(
           "connection",
-          new MetaConnectionStore.PublicConnection(orgId, null, null, null, null, false));
+          new MetaConnectionStore.PublicConnection(orgId, null, null, null, null, false, null));
       model.addAttribute("dbHint", DB_HINT);
     }
     return "marketing";
@@ -134,7 +134,7 @@ public class UiController {
     } catch (DataAccessException ex) {
       model.addAttribute(
           "connection",
-          new MetaConnectionStore.PublicConnection(orgId, null, null, null, null, false));
+          new MetaConnectionStore.PublicConnection(orgId, null, null, null, null, false, null));
       model.addAttribute("leadCount", 0);
       model.addAttribute("launchCount", 0);
       model.addAttribute("recentCampaigns", List.of());
