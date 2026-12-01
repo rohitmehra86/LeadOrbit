@@ -6,21 +6,21 @@ WORKDIR /app
 COPY backend/.mvn/settings.xml /root/.m2/settings.xml
 COPY backend/pom.xml .
 COPY backend/src ./src
-# Fail fast on compile errors. Retry only transient dependency fetch failures.
-RUN set -eux; \
-  set -o pipefail; \
+# Use bash: /bin/sh (dash) rejects `set -o pipefail` with exit 2 on Render.
+# Fail fast on compile errors; retry only transient dependency fetch failures.
+RUN bash -euo pipefail -c '\
   ok=0; \
   for i in 1 2 3 4 5; do \
     if mvn -B -U -DskipTests package 2>&1 | tee /tmp/mvn.log; then ok=1; break; fi; \
-    if grep -E 'COMPILATION ERROR|cannot find symbol|package .+ does not exist' /tmp/mvn.log >/dev/null; then \
-      echo 'Maven compile failed — not retrying'; \
+    if grep -E "COMPILATION ERROR|cannot find symbol|package .+ does not exist" /tmp/mvn.log >/dev/null; then \
+      echo "Maven compile failed — not retrying"; \
       exit 1; \
     fi; \
     echo "Maven attempt $i failed (likely dependency fetch); sleeping $((i * 20))s"; \
     sleep $((i * 20)); \
   done; \
   test "$ok" -eq 1; \
-  test -f target/leadorbit-0.1.0-SNAPSHOT.jar
+  test -f target/leadorbit-0.1.0-SNAPSHOT.jar'
 
 FROM node:22-bookworm-slim AS frontend-build
 WORKDIR /frontend
