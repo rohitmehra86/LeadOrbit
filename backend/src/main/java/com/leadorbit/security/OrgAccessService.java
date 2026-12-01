@@ -1,0 +1,66 @@
+package com.leadorbit.security;
+
+import com.leadorbit.store.UserStore;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class OrgAccessService {
+
+  private final UserStore users;
+  private final boolean apiAuthRequired;
+
+  public OrgAccessService(
+      UserStore users,
+      @Value("${leadorbit.api-auth-required:false}") boolean apiAuthRequired) {
+    this.users = users;
+    this.apiAuthRequired = apiAuthRequired;
+  }
+
+  public UserPrincipal requireUser() {
+    Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+    if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal) {
+      return principal;
+    }
+    if (!apiAuthRequired) {
+      // Legacy Thymeleaf / open-API mode (cutover).
+      return new UserPrincipal("legacy-local", "legacy@local", "Legacy");
+    }
+    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+  }
+
+  public String requireMembership(String orgId) {
+    UserPrincipal user = requireUser();
+    if ("legacy-local".equals(user.id())) {
+      return user.id();
+    }
+    if (!users.isMember(orgId, user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
+    }
+    return user.id();
+  }
+
+  public String requireRole(String orgId, String... roles) {
+    UserPrincipal user = requireUser();
+    if ("legacy-local".equals(user.id())) {
+      return user.id();
+    }
+    String role =
+        users
+            .roleInOrg(orgId, user.id())
+            .orElseThrow(
+                () ->
+                    new ResponseStatusException(
+                        HttpStatus.FORBIDDEN, "Not a member of this organization"));
+    for (String allowed : roles) {
+      if (allowed.equalsIgnoreCase(role)) {
+        return user.id();
+      }
+    }
+    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Insufficient role");
+  }
+}
