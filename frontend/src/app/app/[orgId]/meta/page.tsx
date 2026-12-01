@@ -28,11 +28,28 @@ function MetaPageInner() {
   const step = search.get("step") || (nonce ? "pick" : "status");
   const [accounts, setAccounts] = useState<Named[]>([]);
   const [pages, setPages] = useState<Named[]>([]);
+  const [pixels, setPixels] = useState<Named[]>([]);
+  const [forms, setForms] = useState<Named[]>([]);
+  const [pixelError, setPixelError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [adAccountId, setAdAccountId] = useState("");
+  const [pageId, setPageId] = useState("");
   const [busy, setBusy] = useState(false);
   const [assetsLoading, setAssetsLoading] = useState(false);
+  const [dependentLoading, setDependentLoading] = useState(false);
 
   // Same as Thymeleaf: nonce alone is enough for asset APIs during OAuth return.
   const authToken = token || undefined;
+
+  function assetsQuery(extra: Record<string, string> = {}) {
+    const q = new URLSearchParams();
+    if (nonce) q.set("nonce", nonce);
+    for (const [k, v] of Object.entries(extra)) {
+      if (v) q.set(k, v);
+    }
+    const qs = q.toString();
+    return `/api/v1/orgs/${orgId}/meta/oauth/assets${qs ? `?${qs}` : ""}`;
+  }
 
   async function loadStatus() {
     if (!token) {
@@ -64,7 +81,7 @@ function MetaPageInner() {
     if (step !== "pick" || !nonce) return;
     setAssetsLoading(true);
     api<{ adAccounts: Named[]; pages: Named[] }>(
-      `/api/v1/orgs/${orgId}/meta/oauth/assets?nonce=${encodeURIComponent(nonce)}`,
+      assetsQuery(),
       authToken ? { token: authToken } : {},
     )
       .then((r) => {
@@ -75,7 +92,47 @@ function MetaPageInner() {
         setError(e instanceof ApiError ? e.message : "Failed to load Meta assets"),
       )
       .finally(() => setAssetsLoading(false));
-  }, [orgId, token, step, nonce, authToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, step, nonce]);
+
+  useEffect(() => {
+    if (step !== "pick" || !nonce) return;
+    if (!adAccountId && !pageId) {
+      setPixels([]);
+      setForms([]);
+      setPixelError("");
+      setFormError("");
+      return;
+    }
+    setDependentLoading(true);
+    setPixelError("");
+    setFormError("");
+    api<{
+      pixels?: Named[];
+      leadForms?: Named[];
+      pixelError?: string | null;
+      leadFormError?: string | null;
+    }>(
+      assetsQuery({
+        adAccountId,
+        pageId,
+      }),
+      authToken ? { token: authToken } : {},
+    )
+      .then((r) => {
+        setPixels(r.pixels || []);
+        setForms(r.leadForms || []);
+        setPixelError(r.pixelError || "");
+        setFormError(r.leadFormError || "");
+      })
+      .catch((e) =>
+        setError(
+          e instanceof ApiError ? e.message : "Failed to load Pixels / Instant Forms",
+        ),
+      )
+      .finally(() => setDependentLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, step, nonce, adAccountId, pageId]);
 
   async function startOAuth() {
     if (!token) {
@@ -110,7 +167,6 @@ function MetaPageInner() {
     setError("");
     const fd = new FormData(e.currentTarget);
     try {
-      // Thymeleaf posted complete with nonce only; keep that working.
       await api(`/api/v1/orgs/${orgId}/meta/oauth/complete`, {
         method: "POST",
         token: authToken,
@@ -157,12 +213,20 @@ function MetaPageInner() {
         <form onSubmit={complete} className="panel mt-2 grid gap-4 p-6 md:grid-cols-2">
           <h2 className="font-display text-xl font-semibold md:col-span-2">Select assets</h2>
           <p className="md:col-span-2 text-sm text-ink-mute">
-            Same step as before: pick the ad account and Page from your Meta authorization.
+            Choose ad account and Page first — Pixel and Instant Form lists load from Meta for those
+            selections.
           </p>
           {assetsLoading ? <LoadingBlock label="Loading Meta assets…" /> : null}
           <div>
             <label className="label">Ad account</label>
-            <select className="field" name="adAccountId" required disabled={assetsLoading}>
+            <select
+              className="field"
+              name="adAccountId"
+              required
+              disabled={assetsLoading}
+              value={adAccountId}
+              onChange={(e) => setAdAccountId(e.target.value)}
+            >
               <option value="">Select…</option>
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -173,7 +237,14 @@ function MetaPageInner() {
           </div>
           <div>
             <label className="label">Page</label>
-            <select className="field" name="pageId" required disabled={assetsLoading}>
+            <select
+              className="field"
+              name="pageId"
+              required
+              disabled={assetsLoading}
+              value={pageId}
+              onChange={(e) => setPageId(e.target.value)}
+            >
               <option value="">Select…</option>
               {pages.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -183,12 +254,62 @@ function MetaPageInner() {
             </select>
           </div>
           <div>
-            <label className="label">Pixel ID</label>
-            <input className="field" name="pixelId" placeholder="Optional — paste if list empty" />
+            <label className="label">Pixel</label>
+            {pixels.length > 0 ? (
+              <select className="field" name="pixelId" disabled={dependentLoading}>
+                <option value="">Optional — select Pixel</option>
+                {pixels.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.id})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                className="field"
+                name="pixelId"
+                placeholder={
+                  !adAccountId
+                    ? "Select an ad account first"
+                    : dependentLoading
+                      ? "Loading Pixels…"
+                      : "Optional — paste Pixel ID if list empty"
+                }
+                disabled={!adAccountId || dependentLoading}
+              />
+            )}
+            {pixelError && adAccountId && !dependentLoading ? (
+              <p className="mt-1 text-xs text-ink-mute">{pixelError}</p>
+            ) : null}
           </div>
           <div>
-            <label className="label">Instant Form ID</label>
-            <input className="field" name="leadGenFormId" placeholder="Optional" />
+            <label className="label">Instant Form</label>
+            {forms.length > 0 ? (
+              <select className="field" name="leadGenFormId" disabled={dependentLoading}>
+                <option value="">Optional — select Instant Form</option>
+                {forms.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} ({f.id})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                className="field"
+                name="leadGenFormId"
+                placeholder={
+                  !pageId
+                    ? "Select a Page first"
+                    : dependentLoading
+                      ? "Loading Instant Forms…"
+                      : "Optional — paste Form ID if list empty"
+                }
+                disabled={!pageId || dependentLoading}
+              />
+            )}
+            {formError && pageId && !dependentLoading ? (
+              <p className="mt-1 text-xs text-ink-mute">{formError}</p>
+            ) : null}
           </div>
           <button className="btn-primary md:col-span-2 md:w-fit" disabled={busy || assetsLoading}>
             {busy ? "Saving…" : "Save connection"}

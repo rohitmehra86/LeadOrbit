@@ -128,7 +128,15 @@ public class MetaApiController {
       @RequestParam(required = false) String adAccountId,
       @RequestParam(required = false) String pageId)
       throws Exception {
-    access.requireMembership(orgId);
+    // OAuth return may land without JWT; a matching pending nonce authorizes asset listing.
+    if (nonce != null && !nonce.isBlank()) {
+      connections
+          .loadPending(nonce)
+          .filter(p -> orgId.equals(p.get("orgId")))
+          .orElseThrow(() -> new IllegalArgumentException("OAuth session expired"));
+    } else {
+      access.requireMembership(orgId);
+    }
     String token = resolveToken(orgId, nonce);
     if (adAccountId != null || pageId != null) {
       String formToken = token;
