@@ -1,6 +1,7 @@
-# Render (repo-root context). Builds the Spring Boot app from backend/.
-# Uses Google's Maven Central mirror to avoid HTTP 429 on shared builder IPs.
-FROM maven:3.9.9-eclipse-temurin-21 AS build
+# Render (repo-root context): Spring Boot API + Next.js UI in one service.
+# Public PORT serves Next; /api-proxy/* and /livez rewrite to local Spring.
+
+FROM maven:3.9.9-eclipse-temurin-21 AS backend-build
 WORKDIR /app
 COPY backend/.mvn/settings.xml /root/.m2/settings.xml
 COPY backend/pom.xml .
@@ -15,13 +16,36 @@ RUN set -eux; \
   test "$ok" -eq 1; \
   test -f target/leadorbit-0.1.0-SNAPSHOT.jar
 
-FROM eclipse-temurin:21-jre-jammy
+FROM node:22-bookworm-slim AS frontend-build
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+ENV API_PROXY_TARGET=http://127.0.0.1:8081
+ENV NEXT_PUBLIC_API_BASE_URL=/api-proxy
+RUN npm run build \
+  && test -f .next/standalone/server.js
+
+FROM node:22-bookworm-slim
 WORKDIR /app
-RUN useradd -r -u 10001 appuser
-COPY --from=build /app/target/leadorbit-0.1.0-SNAPSHOT.jar /app/app.jar
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends openjdk-21-jre-headless curl \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd -r -u 10001 appuser
+
+COPY --from=backend-build /app/target/leadorbit-0.1.0-SNAPSHOT.jar /app/app.jar
+COPY --from=frontend-build /frontend/.next/standalone /app/frontend
+COPY --from=frontend-build /frontend/.next/static /app/frontend/.next/static
+COPY --from=frontend-build /frontend/public /app/frontend/public
+COPY scripts/render-start.sh /app/render-start.sh
+RUN chmod +x /app/render-start.sh && chown -R appuser:appuser /app
+
 USER appuser
 ENV PORT=8080
+ENV SPRING_PORT=8081
 ENV SPRING_PROFILES_ACTIVE=supabase
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=65.0 -XX:+UseContainerSupport -Xms64m"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=55.0 -XX:+UseContainerSupport -Xms64m"
+ENV NEXT_PUBLIC_API_BASE_URL=/api-proxy
+ENV API_PROXY_TARGET=http://127.0.0.1:8081
 EXPOSE 8080
-ENTRYPOINT ["sh","-c","exec java $JAVA_TOOL_OPTIONS -jar /app/app.jar --server.port=${PORT:-8080}"]
+ENTRYPOINT ["/app/render-start.sh"]

@@ -7,12 +7,12 @@ services:
     plan: free
     region: singapore
     branch: main
-    rootDir: backend
-    # Maven multi-stage (not Dockerfile.prebuilt — that needs a committed JAR)
+    # Repo-root Dockerfile serves Next UI on PORT and Spring API on 8081.
+    rootDir: .
     dockerfilePath: ./Dockerfile
     dockerContext: .
     autoDeployTrigger: commit
-    healthCheckPath: /livez
+    healthCheckPath: /
     envVars:
       - key: SPRING_PROFILES_ACTIVE
         value: supabase

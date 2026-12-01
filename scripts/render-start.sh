@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+
+# Spring listens privately; Next owns the public PORT and proxies API/health.
+SPRING_PORT="${SPRING_PORT:-8081}"
+PUBLIC_PORT="${PORT:-8080}"
+
+export API_PROXY_TARGET="${API_PROXY_TARGET:-http://127.0.0.1:${SPRING_PORT}}"
+export NEXT_PUBLIC_API_BASE_URL="${NEXT_PUBLIC_API_BASE_URL:-/api-proxy}"
+export SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-supabase}"
+
+echo "Starting Spring Boot on ${SPRING_PORT}"
+java $JAVA_TOOL_OPTIONS -jar /app/app.jar --server.port="${SPRING_PORT}" &
+SPRING_PID=$!
+
+i=0
+while [ "$i" -lt 90 ]; do
+  if curl -fsS "http://127.0.0.1:${SPRING_PORT}/livez" >/dev/null 2>&1; then
+    echo "Spring is ready"
+    break
+  fi
+  i=$((i + 1))
+  sleep 1
+done
+
+echo "Starting Next.js on ${PUBLIC_PORT} (API proxy → ${API_PROXY_TARGET})"
+cd /app/frontend
+HOSTNAME=0.0.0.0 PORT="${PUBLIC_PORT}" node server.js &
+NEXT_PID=$!
+
+term() {
+  kill "$NEXT_PID" "$SPRING_PID" 2>/dev/null || true
+}
+trap term INT TERM
+
+while kill -0 "$SPRING_PID" 2>/dev/null && kill -0 "$NEXT_PID" 2>/dev/null; do
+  sleep 2
+done
+term
+wait || true
+exit 1
