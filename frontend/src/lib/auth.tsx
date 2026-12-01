@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import type { AuthResponse, Membership, User } from "./types";
 
 const TOKEN_KEY = "lo_token";
@@ -21,6 +21,7 @@ type AuthState = {
   organizations: Membership[];
   orgId: string | null;
   loading: boolean;
+  sessionError: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (input: {
     email: string;
@@ -42,34 +43,51 @@ function applySession(data: AuthResponse, preferOrg?: string | null) {
   return first;
 }
 
+type MeResponse = {
+  user: User;
+  organizations: Membership[];
+};
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [organizations, setOrganizations] = useState<Membership[]>([]);
   const [orgId, setOrgIdState] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
 
   const hydrate = useCallback(async () => {
-    const saved = localStorage.getItem(TOKEN_KEY);
+    setSessionError(null);
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(TOKEN_KEY);
+    } catch {
+      setSessionError("Browser blocked local storage for this session.");
+      setLoading(false);
+      return;
+    }
     if (!saved) {
       setLoading(false);
       return;
     }
     try {
-      const me = await api<AuthResponse>("/api/v1/auth/me", { token: saved });
+      const me = await api<MeResponse>("/api/v1/auth/me", { token: saved });
       setToken(saved);
       setUser(me.user);
-      setOrganizations(me.organizations);
+      setOrganizations(me.organizations || []);
       const selected =
-        localStorage.getItem(ORG_KEY) || me.organizations[0]?.orgId || null;
+        localStorage.getItem(ORG_KEY) || me.organizations?.[0]?.orgId || null;
       if (selected) localStorage.setItem(ORG_KEY, selected);
       setOrgIdState(selected);
-    } catch {
+    } catch (err) {
       localStorage.removeItem(TOKEN_KEY);
       setToken(null);
       setUser(null);
       setOrganizations([]);
       setOrgIdState(null);
+      if (err instanceof ApiError && (err.status === 0 || err.status === 408)) {
+        setSessionError(err.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -89,6 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data.user);
     setOrganizations(data.organizations);
     setOrgIdState(selected);
+    setSessionError(null);
   }, []);
 
   const register = useCallback(
@@ -107,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(data.user);
       setOrganizations(data.organizations);
       setOrgIdState(selected);
+      setSessionError(null);
     },
     [],
   );
@@ -118,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setOrganizations([]);
     setOrgIdState(null);
+    setSessionError(null);
   }, []);
 
   const setOrgId = useCallback((id: string) => {
@@ -132,6 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       organizations,
       orgId,
       loading,
+      sessionError,
       login,
       register,
       logout,
@@ -144,6 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       organizations,
       orgId,
       loading,
+      sessionError,
       login,
       register,
       logout,

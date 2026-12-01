@@ -3,6 +3,8 @@
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "/api-proxy";
 
+const DEFAULT_TIMEOUT_MS = 15000;
+
 export class ApiError extends Error {
   status: number;
   title: string;
@@ -19,6 +21,7 @@ type RequestOptions = {
   token?: string | null;
   body?: unknown;
   formData?: FormData;
+  timeoutMs?: number;
 };
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -34,12 +37,27 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     body = JSON.stringify(options.body);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: options.method || "GET",
-    headers,
-    body,
-    cache: "no-store",
-  });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: options.method || "GET",
+      headers,
+      body,
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError(408, "Timeout", "API request timed out — is the backend reachable?");
+    }
+    throw new ApiError(0, "Network error", "Could not reach the API. Check API_PROXY_TARGET / backend.");
+  } finally {
+    clearTimeout(timer);
+  }
 
   const text = await res.text();
   let data: unknown = null;
