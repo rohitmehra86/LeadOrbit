@@ -8,6 +8,7 @@ services:
     region: singapore
     branch: main
     rootDir: backend
+    # Maven multi-stage (not Dockerfile.prebuilt — that needs a committed JAR)
     dockerfilePath: ./Dockerfile
     dockerContext: .
     autoDeployTrigger: commit

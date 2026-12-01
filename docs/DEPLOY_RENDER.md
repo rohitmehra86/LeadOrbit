@@ -4,10 +4,12 @@
 
 | Service | Root / Docker | Runtime | Notes | Health |
 |---------|---------------|---------|-------|--------|
-| `leadorbit` (existing `leadorbit-tsaf`) | repo-root `Dockerfile` → `backend/deploy/leadorbit.jar` | Docker | Keep this service; do not change Root Directory | `/livez` |
+| `leadorbit` (existing `leadorbit-tsaf`) | repo-root `Dockerfile` **or** `backend/` + `Dockerfile` (Maven multi-stage) | Docker | Builds from source; does **not** need `deploy/leadorbit.jar` | `/livez` |
 | `leadorbit-frontend` (optional) | `frontend/` | Node | Next.js cutover UI | `/` |
 
-Blueprint: repo-root [`render.yaml`](../render.yaml).
+Blueprint: repo-root [`render.yaml`](../render.yaml) (`rootDir: backend`, `dockerfilePath: ./Dockerfile`).
+
+**Do not** point Render at `backend/Dockerfile.prebuilt` unless `backend/deploy/leadorbit.jar` is committed and refreshed — that path fails with `"/deploy/leadorbit.jar": not found`.
 
 ### If Launch shows “Database unreachable”
 
@@ -22,9 +24,11 @@ Blueprint: repo-root [`render.yaml`](../render.yaml).
 
 Render free apps sleep; the first request after idle can fail until the DB pool warms. Refresh once after wake.
 
-### Why “no change” after the monorepo push
+### Why “no change” or Docker COPY failures after the monorepo push
 
-The Spring Boot app moved under `backend/`. The live service still builds from the **repo-root** `Dockerfile`. That file must exist (it copies `backend/deploy/leadorbit.jar`). If it is missing, Render keeps the last good deploy and you will not see new commits.
+- Render deploys from **GitHub**, not Cursor Origin. Monorepo files must exist on `github.com/.../LeadOrbit` `main`.
+- Preferred Dockerfiles (`/` or `backend/Dockerfile`) run **Maven** and need `backend/.mvn/settings.xml`.
+- The old prebuilt path (`COPY deploy/leadorbit.jar`) is only in `backend/Dockerfile.prebuilt` and must not be the active Render Dockerfile.
 
 ## Environment variables
 
