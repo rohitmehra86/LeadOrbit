@@ -1,6 +1,5 @@
-# LeadOrbit on Render
-# Existing backend service name: leadorbit (leadorbit-tsaf.onrender.com)
-# New optional frontend service for Next.js cutover.
+# LeadOrbit monorepo — dual Render services
+# Backend keeps existing service name when connected to this blueprint.
 services:
   - type: web
     name: leadorbit
@@ -8,10 +7,10 @@ services:
     plan: free
     region: singapore
     branch: main
-    autoDeployTrigger: commit
-    # Repo-root Dockerfile copies backend/deploy/leadorbit.jar
+    rootDir: backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
+    autoDeployTrigger: commit
     healthCheckPath: /livez
     envVars:
       - key: SPRING_PROFILES_ACTIVE
@@ -69,3 +68,6 @@ services:
         value: "34127"
       - key: NEXT_PUBLIC_API_BASE_URL
         sync: false
+
+# Note: Existing Render service leadorbit-tsaf may still use repo-root Docker.
+# Root Dockerfile builds from backend/ for that path. Prefer rootDir=backend going forward.
