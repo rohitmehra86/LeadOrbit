@@ -1,6 +1,7 @@
 package com.leadorbit.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leadorbit.billing.QuotaService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.LeadStore;
 import java.nio.charset.StandardCharsets;
@@ -21,11 +22,14 @@ public class LeadApiController {
   private final LeadStore leads;
   private final ObjectMapper mapper;
   private final OrgAccessService access;
+  private final QuotaService quotas;
 
-  public LeadApiController(LeadStore leads, ObjectMapper mapper, OrgAccessService access) {
+  public LeadApiController(
+      LeadStore leads, ObjectMapper mapper, OrgAccessService access, QuotaService quotas) {
     this.leads = leads;
     this.mapper = mapper;
     this.access = access;
+    this.quotas = quotas;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/leads")
@@ -70,6 +74,7 @@ public class LeadApiController {
   @PostMapping("/api/v1/public/forms/{orgId}/submit")
   public ResponseEntity<Map<String, Object>> submit(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    quotas.assertCanAddLead(orgId);
     String fullName = str(body.get("fullName"));
     String email = str(body.get("email"));
     String phone = str(body.get("phone"));

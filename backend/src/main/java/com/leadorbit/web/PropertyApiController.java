@@ -48,7 +48,7 @@ public class PropertyApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/properties")
   public Map<String, Object> create(@PathVariable String orgId, @RequestBody PropertyRequest body) {
-    String userId = access.requireRole(orgId, "owner", "admin", "agent");
+    String userId = access.requireRole(orgId, "owner", "admin", "manager");
     var item =
         properties.create(
             orgId,
@@ -66,7 +66,7 @@ public class PropertyApiController {
       @PathVariable String orgId,
       @PathVariable String propertyId,
       @RequestBody PropertyRequest body) {
-    String userId = access.requireRole(orgId, "owner", "admin", "agent");
+    String userId = access.requireRole(orgId, "owner", "admin", "manager");
     properties
         .find(orgId, propertyId)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found"));

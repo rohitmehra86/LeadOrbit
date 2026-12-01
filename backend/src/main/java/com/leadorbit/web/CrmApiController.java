@@ -67,10 +67,11 @@ public class CrmApiController {
     if (body.stage() != null && !STAGES.contains(body.stage())) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid stage");
     }
-    if (body.assignedUserId() != null
-        && !body.assignedUserId().isBlank()
-        && !users.isMember(orgId, body.assignedUserId())) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assignee must be an org member");
+    if (body.assignedUserId() != null && !body.assignedUserId().isBlank()) {
+      access.requireRole(orgId, "owner", "admin", "manager");
+      if (!users.isMember(orgId, body.assignedUserId())) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assignee must be an org member");
+      }
     }
     var updated =
         leads.updateCrm(
