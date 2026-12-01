@@ -30,6 +30,15 @@ const nextConfig: NextConfig = {
         source: "/actuator/:path*",
         destination: `${apiProxyTarget}/actuator/:path*`,
       },
+      // Legacy Thymeleaf privacy + any unmatched Spring HTML (landing is now a Next route).
+      {
+        source: "/privacy",
+        destination: `${apiProxyTarget}/privacy`,
+      },
+      {
+        source: "/privacy-policy",
+        destination: `${apiProxyTarget}/privacy-policy`,
+      },
     ];
   },
 };

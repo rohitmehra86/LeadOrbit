@@ -71,6 +71,29 @@ public class LeadApiController {
     return v;
   }
 
+  @GetMapping("/api/v1/public/pages/{orgId}/{slug}")
+  public Map<String, Object> publicLanding(
+      @PathVariable String orgId, @PathVariable String slug) {
+    var page =
+        leads
+            .findLandingPage(orgId, slug)
+            .orElseThrow(
+                () ->
+                    new org.springframework.web.server.ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Landing page not found"));
+    return Map.of(
+        "item",
+        Map.of(
+            "id", page.id(),
+            "orgId", page.orgId(),
+            "campaignId", page.campaignId() == null ? "" : page.campaignId(),
+            "slug", page.slug(),
+            "title", page.title(),
+            "headline", page.headline() == null ? "" : page.headline(),
+            "bodyText", page.bodyText() == null ? "" : page.bodyText(),
+            "status", page.status()));
+  }
+
   @PostMapping("/api/v1/public/forms/{orgId}/submit")
   public ResponseEntity<Map<String, Object>> submit(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
