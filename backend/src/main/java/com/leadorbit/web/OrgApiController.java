@@ -1,13 +1,20 @@
 package com.leadorbit.web;
 
+import com.leadorbit.billing.QuotaService;
+import com.leadorbit.email.EmailService;
 import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.security.OrgRole;
 import com.leadorbit.security.UserPrincipal;
+import com.leadorbit.store.AuthTokenStore;
+import com.leadorbit.store.BillingStore;
 import com.leadorbit.store.LeadStore;
 import com.leadorbit.store.MetaConnectionStore;
 import com.leadorbit.store.PropertyStore;
 import com.leadorbit.store.UserStore;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -33,18 +40,30 @@ public class OrgApiController {
   private final LeadStore leads;
   private final PropertyStore properties;
   private final MetaConnectionStore connections;
+  private final AuthTokenStore tokens;
+  private final EmailService email;
+  private final QuotaService quotas;
+  private final BillingStore billing;
 
   public OrgApiController(
       OrgAccessService access,
       UserStore users,
       LeadStore leads,
       PropertyStore properties,
-      MetaConnectionStore connections) {
+      MetaConnectionStore connections,
+      AuthTokenStore tokens,
+      EmailService email,
+      QuotaService quotas,
+      BillingStore billing) {
     this.access = access;
     this.users = users;
     this.leads = leads;
     this.properties = properties;
     this.connections = connections;
+    this.tokens = tokens;
+    this.email = email;
+    this.quotas = quotas;
+    this.billing = billing;
   }
 
   @PostMapping("/api/v1/orgs")
@@ -52,6 +71,7 @@ public class OrgApiController {
     UserPrincipal principal = access.requireUser();
     String orgId = users.createOrg(body.name());
     users.addMember(orgId, principal.id(), "owner");
+    billing.ensureTrial(orgId);
     users.audit(orgId, principal.id(), "org.create", body.name());
     return Map.of("id", orgId, "name", body.name(), "role", "owner");
   }
@@ -91,25 +111,59 @@ public class OrgApiController {
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/members")
-  public Map<String, Object> invite(@PathVariable String orgId, @RequestBody InviteMemberRequest body) {
-    access.requireRole(orgId, "owner", "admin");
+  public Map<String, Object> invite(
+      @PathVariable String orgId, @RequestBody InviteMemberRequest body) {
+    String actorId = access.requireRole(orgId, "owner", "admin");
+    quotas.assertCanAddUser(orgId);
     String role = body.role().toLowerCase();
-    if (!role.equals("admin") && !role.equals("agent")) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "role must be admin or agent");
+    if (!OrgRole.ASSIGNABLE.contains(role)) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "role must be admin, manager, or agent");
     }
-    var user =
-        users
-            .findByEmail(body.email())
-            .orElseThrow(
-                () ->
-                    new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "User must register before being added"));
-    if (users.isMember(orgId, user.id())) {
+    String emailAddr = body.email().trim().toLowerCase();
+    var existing = users.findByEmail(emailAddr);
+    if (existing.isPresent() && users.isMember(orgId, existing.get().id())) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Already a member");
     }
-    users.addMember(orgId, user.id(), role);
-    users.audit(orgId, access.requireUser().id(), "org.invite", user.email() + " as " + role);
-    return Map.of("ok", true, "userId", user.id(), "role", role);
+
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("emailConfigured", email.configured());
+
+    if (existing.isPresent()) {
+      users.addMember(orgId, existing.get().id(), role);
+      users.audit(orgId, actorId, "org.invite", existing.get().email() + " as " + role);
+      out.put("ok", true);
+      out.put("userId", existing.get().id());
+      out.put("role", role);
+      out.put("status", "added");
+      return out;
+    }
+
+    // Pending invite for unregistered email — store token keyed to inviting user.
+    String inviteRaw =
+        tokens.issue(
+            actorId,
+            "invite",
+            Instant.now().plus(7, ChronoUnit.DAYS),
+            orgId,
+            role,
+            emailAddr);
+    String acceptUrl = email.frontendUrl() + "/accept-invite?token=" + inviteRaw;
+    var send = email.sendInvite(emailAddr, "LeadOrbit organization", role, acceptUrl);
+    out.put("ok", true);
+    out.put("status", "invited");
+    out.put("role", role);
+    out.put("delivered", send.sent());
+    out.put("provider", send.provider());
+    if (!send.sent()) {
+      out.put("deliveryError", send.error());
+      out.put("acceptUrl", acceptUrl);
+      out.put(
+          "note",
+          "Invite email not delivered — configure RESEND_API_KEY or share acceptUrl manually");
+    }
+    users.audit(orgId, actorId, "org.invite_pending", emailAddr + " as " + role);
+    return out;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/settings")

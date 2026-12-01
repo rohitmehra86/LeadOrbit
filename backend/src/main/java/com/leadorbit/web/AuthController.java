@@ -1,11 +1,14 @@
 package com.leadorbit.web;
 
+import com.leadorbit.email.EmailService;
 import com.leadorbit.security.JwtService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.UserPrincipal;
 import com.leadorbit.store.AuthTokenStore;
 import com.leadorbit.store.BillingStore;
 import com.leadorbit.store.UserStore;
+import io.jsonwebtoken.Claims;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -14,6 +17,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.validation.annotation.Validated;
@@ -42,12 +46,18 @@ public class AuthController {
 
   public record VerifyEmailRequest(@NotBlank String token) {}
 
+  public record AcceptInviteRequest(
+      @NotBlank String token,
+      @NotBlank @Size(min = 8, max = 128) String password,
+      @NotBlank @Size(min = 2, max = 120) String fullName) {}
+
   private final UserStore users;
   private final PasswordEncoder encoder;
   private final JwtService jwt;
   private final OrgAccessService access;
   private final AuthTokenStore tokens;
   private final BillingStore billing;
+  private final EmailService email;
   private final String frontendUrl;
 
   public AuthController(
@@ -57,6 +67,7 @@ public class AuthController {
       OrgAccessService access,
       AuthTokenStore tokens,
       BillingStore billing,
+      EmailService email,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl) {
     this.users = users;
     this.encoder = encoder;
@@ -64,6 +75,7 @@ public class AuthController {
     this.access = access;
     this.tokens = tokens;
     this.billing = billing;
+    this.email = email;
     this.frontendUrl =
         frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
   }
@@ -77,11 +89,10 @@ public class AuthController {
     String orgId = users.createOrg(body.organizationName());
     users.addMember(orgId, user.id(), "owner");
     billing.ensureTrial(orgId);
+
     Map<String, Object> emailVerification = new LinkedHashMap<>();
     emailVerification.put("required", true);
-    emailVerification.put(
-        "note",
-        "Email delivery provider not wired — use verifyUrl from API response in development");
+    emailVerification.put("emailConfigured", email.configured());
     try {
       String verifyRaw =
           tokens.issue(
@@ -91,12 +102,22 @@ public class AuthController {
               orgId,
               "owner",
               user.email());
-      emailVerification.put("verifyPath", "/verify-email?token=" + verifyRaw);
-      emailVerification.put("verifyUrl", frontendUrl + "/verify-email?token=" + verifyRaw);
+      String verifyUrl = frontendUrl + "/verify-email?token=" + verifyRaw;
+      emailVerification.put("verifyUrl", verifyUrl);
+      var send = email.sendVerifyEmail(user.email(), verifyUrl);
+      emailVerification.put("delivered", send.sent());
+      emailVerification.put("provider", send.provider());
+      if (!send.sent()) {
+        emailVerification.put("deliveryError", send.error());
+        emailVerification.put(
+            "note",
+            "Email not delivered — use verifyUrl in development or configure RESEND_API_KEY");
+      }
     } catch (Exception e) {
       emailVerification.put("issued", false);
       emailVerification.put("error", "auth token table unavailable");
     }
+
     users.audit(orgId, user.id(), "auth.register", "Created org " + body.organizationName());
     String token = jwt.issue(user.id(), user.email(), user.fullName());
     Map<String, Object> out = new LinkedHashMap<>();
@@ -139,13 +160,26 @@ public class AuthController {
         users.listMemberships(principal.id()));
   }
 
+  @PostMapping("/api/v1/auth/logout")
+  public Map<String, Object> logout(HttpServletRequest request) {
+    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+    if (header != null && header.startsWith("Bearer ")) {
+      try {
+        Claims claims = jwt.parse(header.substring(7).trim());
+        jwt.revoke(claims);
+      } catch (Exception ignored) {
+      }
+    }
+    return Map.of("ok", true);
+  }
+
   @PostMapping("/api/v1/auth/password/forgot")
   public Map<String, Object> forgotPassword(@RequestBody EmailRequest body) {
-    // Always return generic response to avoid account enumeration.
-    var user = users.findByEmail(body.email());
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("ok", true);
-    out.put("message", "If an account exists, a reset link was issued");
+    out.put("message", "If an account exists, a reset email was attempted");
+    out.put("emailConfigured", email.configured());
+    var user = users.findByEmail(body.email());
     if (user.isPresent()) {
       try {
         String raw =
@@ -156,11 +190,17 @@ public class AuthController {
                 null,
                 null,
                 user.get().email());
-        out.put("resetPath", "/reset-password?token=" + raw);
-        out.put("resetUrl", frontendUrl + "/reset-password?token=" + raw);
-        out.put(
-            "note",
-            "Email delivery provider not wired — use resetUrl from API response in development");
+        String resetUrl = frontendUrl + "/reset-password?token=" + raw;
+        var send = email.sendPasswordReset(user.get().email(), resetUrl);
+        out.put("delivered", send.sent());
+        out.put("provider", send.provider());
+        if (!send.sent()) {
+          out.put("deliveryError", send.error());
+          out.put("resetUrl", resetUrl);
+          out.put(
+              "note",
+              "Email not delivered — configure RESEND_API_KEY or use resetUrl in development");
+        }
       } catch (Exception e) {
         out.put("note", "Password reset token storage unavailable on this database");
       }
@@ -177,6 +217,7 @@ public class AuthController {
             .orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired token"));
     users.updatePassword(token.userId(), encoder.encode(body.password()));
+    jwt.revokeAll(token.userId());
     users.audit(null, token.userId(), "auth.password_reset", "Password updated");
     return Map.of("ok", true);
   }
@@ -191,5 +232,41 @@ public class AuthController {
     users.markEmailVerified(token.userId());
     users.audit(token.orgId(), token.userId(), "auth.email_verified", token.email());
     return Map.of("ok", true);
+  }
+
+  @PostMapping("/api/v1/auth/invite/accept")
+  public Map<String, Object> acceptInvite(@RequestBody AcceptInviteRequest body) {
+    var token =
+        tokens
+            .consume(body.token(), "invite")
+            .orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired invite"));
+    if (token.orgId() == null || token.email() == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invite incomplete");
+    }
+    var existing = users.findByEmail(token.email());
+    String userId;
+    if (existing.isPresent()) {
+      userId = existing.get().id();
+    } else {
+      userId =
+          users
+              .create(token.email(), encoder.encode(body.password()), body.fullName())
+              .id();
+    }
+    if (!users.isMember(token.orgId(), userId)) {
+      users.addMember(token.orgId(), userId, token.role() == null ? "agent" : token.role());
+    }
+    users.markEmailVerified(userId);
+    users.audit(token.orgId(), userId, "auth.invite_accepted", token.email());
+    var user = users.findById(userId).orElseThrow();
+    String jwtToken = jwt.issue(user.id(), user.email(), user.fullName());
+    return Map.of(
+        "token",
+        jwtToken,
+        "user",
+        Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()),
+        "organizations",
+        users.listMemberships(user.id()));
   }
 }
