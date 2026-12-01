@@ -15,6 +15,37 @@ export default function StudioPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Creative | null>(null);
+  const [imageNote, setImageNote] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+
+  async function generateImage(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setImageNote("");
+    setImageUrl("");
+    const fd = new FormData(e.currentTarget);
+    try {
+      const res = await api<{ ok: boolean; url?: string; error?: string; openaiConfigured?: boolean }>(
+        `/api/v1/orgs/${orgId}/ai/images/generate`,
+        {
+          method: "POST",
+          token,
+          body: { prompt: String(fd.get("prompt")), size: "1024x1024" },
+        },
+      );
+      if (!res.ok) {
+        setImageNote(res.error || "Image generation unavailable");
+      } else {
+        setImageUrl(res.url || "");
+        setImageNote("Provider returned a real image URL");
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Image generation failed");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function generate(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -91,6 +122,28 @@ export default function StudioPage() {
       </form>
 
       {note ? <p className="mt-3 text-xs text-ink-mute">{note}</p> : null}
+
+      <form onSubmit={generateImage} className="panel mt-6 grid gap-3 p-5">
+        <h2 className="font-display text-lg font-semibold">AI image generation</h2>
+        <p className="text-sm text-ink-mute">
+          Calls the configured image provider. Failures are reported honestly — no fake assets.
+        </p>
+        <label className="label">Prompt</label>
+        <textarea
+          className="field min-h-[88px]"
+          name="prompt"
+          required
+          placeholder="Photoreal exterior of a modern residential tower at golden hour, no text overlay"
+        />
+        <button className="btn-ghost w-fit" disabled={busy}>
+          {busy ? "Requesting…" : "Generate image"}
+        </button>
+        {imageNote ? <p className="text-sm text-ink-mute">{imageNote}</p> : null}
+        {imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={imageUrl} alt="Generated creative" className="mt-2 max-h-80 rounded-2xl object-cover" />
+        ) : null}
+      </form>
 
       {items.length === 0 ? (
         <div className="mt-6">
