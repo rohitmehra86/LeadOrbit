@@ -4,12 +4,14 @@
 
 | Service | Root / Docker | Runtime | Notes | Health |
 |---------|---------------|---------|-------|--------|
-| `leadorbit` (existing `leadorbit-tsaf`) | repo-root `Dockerfile` **or** `backend/` + `Dockerfile` (Maven multi-stage) | Docker | Builds from source; does **not** need `deploy/leadorbit.jar` | `/livez` |
-| `leadorbit-frontend` (optional) | `frontend/` | Node | Next.js cutover UI | `/` |
+| `leadorbit` (existing `leadorbit-tsaf`) | **repo root** `Dockerfile` | Docker | Combined Next.js UI + Spring API (Next on `$PORT`, Spring on 8081, `/api-proxy`) | `/` or `/livez` via proxy |
+| `leadorbit-frontend` (optional split) | `frontend/` | Node | Only if you prefer two services | `/` |
 
-Blueprint: repo-root [`render.yaml`](../render.yaml) (`rootDir: backend`, `dockerfilePath: ./Dockerfile`).
+Blueprint: repo-root [`render.yaml`](../render.yaml) (`rootDir: .`, `dockerfilePath: ./Dockerfile`).
 
-**Do not** point Render at `backend/Dockerfile.prebuilt` unless `backend/deploy/leadorbit.jar` is committed and refreshed — that path fails with `"/deploy/leadorbit.jar": not found`.
+**Render dashboard:** set **Root Directory** to blank / `.` (not `backend`). The combined image needs `frontend/` + `backend/` in the Docker context.
+
+**Do not** point the live service at `backend/Dockerfile.prebuilt` (needs a committed JAR) or `backend/Dockerfile` alone if you want the new Next UI on the same host.
 
 ### If Launch shows “Database unreachable”
 
