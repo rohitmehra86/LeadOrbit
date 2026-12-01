@@ -1,91 +1,60 @@
-# LeadOrbit (Java)
+# LeadOrbit
 
-AI Lead & Revenue Cloud — **Spring Boot 3 / Java 21**.
+Multi-tenant real estate marketing SaaS: **Meta ads → landing leads → CRM**.
 
-- **Connect Meta** (OAuth, Pixel save)
-- **Marketing launch** → PAUSED Meta website lead campaigns
-- **Public landing** `/p/{orgId}/{slug}` → leads in DB
-- **Supabase Postgres** (production) or **H2** (local)
+| Layer | Stack |
+|-------|--------|
+| Frontend | Next.js 16 + TypeScript + Tailwind (`frontend/`) |
+| Backend | Java 21 + Spring Boot 3.4 (`backend/`) |
+| Database | Supabase PostgreSQL (`database/supabase/migrations/`) |
+| Deploy | Render dual services (`render.yaml`) |
 
-## Supabase (configured)
+## Quick start
 
-Project: **LeadOrbit** (`kqmuxocbmtydkxdvmypy`)  
-API: `https://kqmuxocbmtydkxdvmypy.supabase.co`  
-Region: `ap-northeast-1`
-
-Java tables (already migrated): `lo_orgs`, `lo_meta_connections`, `lo_meta_oauth_pending`, `lo_landing_pages`, `lo_leads`, `lo_meta_launch_plans`  
-SQL also lives in `supabase/migrations/`.
-
-### Connect Spring to Supabase
-
-1. Supabase Dashboard → **Project Settings → Database**
-2. Copy the **database password** and build JDBC URL:
+### Backend (H2)
 
 ```bash
-export SPRING_PROFILES_ACTIVE=supabase
-export DATABASE_URL='jdbc:postgresql://db.kqmuxocbmtydkxdvmypy.supabase.co:5432/postgres?sslmode=require'
-export DATABASE_USERNAME=postgres
-export DATABASE_PASSWORD='YOUR_DB_PASSWORD'
-export SUPABASE_URL=https://kqmuxocbmtydkxdvmypy.supabase.co
-export SUPABASE_ANON_KEY='your-anon-or-publishable-key'
-export APP_URL='https://your-public-host'
-mvn spring-boot:run
-```
-
-> Use the **direct** DB host (`db.<ref>.supabase.co:5432`), not the pooler, unless you set the pooler username form `postgres.<ref>`.
-
-## Run locally (H2)
-
-```bash
+cd backend
 mvn spring-boot:run
 # http://127.0.0.1:43127
 ```
 
-## Recommended host: **Northflank** (Hobby — your account)
-
-Vercel does **not** run Spring Boot. You signed into **Northflank Hobby** — use that:
-
-- Step-by-step: [`DEPLOY_NORTHFLANK.md`](./DEPLOY_NORTHFLANK.md)
-- Repo already has a root [`Dockerfile`](./Dockerfile) for a **combined service**
-- Database: existing **Supabase** project (not Northflank Postgres)
-
-Also present (optional): [`render.yaml`](./render.yaml) / [`DEPLOY_RENDER.md`](./DEPLOY_RENDER.md), [`fly.toml`](./fly.toml).
-
-## Build / test
+### Frontend
 
 ```bash
-mvn -q test
-mvn -q -DskipTests package
-java -jar target/leadorbit-0.1.0-SNAPSHOT.jar
+cd frontend
+cp .env.example .env.local   # optional
+npm install
+npm run dev
+# http://127.0.0.1:34127
 ```
 
-Docker / Cursor publish uses the prebuilt fat JAR at `deploy/leadorbit.jar` (Maven Central is often unreachable in those builders). After code changes:
+1. Open the Next app → **Start free** → register org.
+2. Connect Meta → Creative Studio → Campaign Builder → Leads / CRM.
+
+Legacy Thymeleaf UI remains on the backend (`/app/orgs/...`) during migration.
+
+## Environment
+
+See [`.env.example`](./.env.example), [`docs/DEPLOY_RENDER.md`](./docs/DEPLOY_RENDER.md), and [`docs/SECURITY.md`](./docs/SECURITY.md).
+
+Key vars: `JWT_SECRET`, `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, `NEXT_PUBLIC_API_BASE_URL`, `DATABASE_*`, `META_ADS_*`, optional `OPENAI_API_KEY`.
+
+## Docs
+
+- [`docs/ARCHITECTURE_AUDIT.md`](./docs/ARCHITECTURE_AUDIT.md) — baseline audit
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — target monorepo architecture
+- [`docs/DEPLOY_RENDER.md`](./docs/DEPLOY_RENDER.md) — dual Render deploy
+- [`docs/SECURITY.md`](./docs/SECURITY.md) — controls and residual risks
+- [`docs/GAPS.md`](./docs/GAPS.md) — incomplete features
+
+## Test / build
 
 ```bash
-./scripts/refresh-deploy-jar.sh
+cd backend && mvn test && mvn -DskipTests package
+cd frontend && npm run lint && npm run build
 ```
 
-Health: `/api/v1/health` and `/actuator/health`
+## Supabase
 
-## Demo org
-
-`33333333-3333-4333-8333-333333333333`
-
-- Home / dashboard → `/` or `/app/orgs/<orgId>`
-- Connect Meta → `/app/orgs/<orgId>/settings/meta-connect`
-- Launch → `/app/orgs/<orgId>/marketing`
-- Campaigns → `/app/orgs/<orgId>/campaigns`
-- Leads (+ CSV) → `/app/orgs/<orgId>/leads`
-
-## How to test (Render)
-
-Live site: `https://leadorbit-tsaf.onrender.com`
-
-1. Open `/api/v1/health` — expect `"db":"up"`.
-2. **Connect** → Connect with Meta → pick ad account + Page → save Pixel.
-3. **Launch (Create ad)** → pick a trend template → upload a real photo (or image URL) → edit copy → Prepare → Approve.
-4. In **Ads Manager**, filter Off/PAUSED — campaign appears with photo creative.
-5. Open the **landing page** URL → submit a lead → **Leads** + Export CSV.
-6. **Campaigns** → Copy landing / Ads Manager links.
-
-Local H2: `mvn spring-boot:run` then http://127.0.0.1:43127 (Meta OAuth still needs public `APP_URL` + redirect URI).
+Project ref `kqmuxocbmtydkxdvmypy`. Apply migrations in `database/supabase/migrations/` for production SaaS tables. Render must use the **pooler** JDBC host (IPv4).

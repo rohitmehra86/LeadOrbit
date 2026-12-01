@@ -1,6 +1,6 @@
-# Render Blueprint — recommended free host for LeadOrbit (Java / Spring Boot)
-# Dashboard: https://dashboard.render.com → New → Blueprint → this repo
-# Spec: https://render.com/docs/blueprint-spec
+# LeadOrbit on Render
+# Existing backend service name: leadorbit (leadorbit-tsaf.onrender.com)
+# New optional frontend service for Next.js cutover.
 services:
   - type: web
     name: leadorbit
@@ -9,6 +9,7 @@ services:
     region: singapore
     branch: main
     autoDeployTrigger: commit
+    # Repo-root Dockerfile copies backend/deploy/leadorbit.jar
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /livez
@@ -19,17 +20,23 @@ services:
         value: "8080"
       - key: JAVA_TOOL_OPTIONS
         value: "-XX:MaxRAMPercentage=75.0"
+      - key: API_AUTH_REQUIRED
+        value: "false"
       - key: SUPABASE_URL
         value: https://kqmuxocbmtydkxdvmypy.supabase.co
       - key: SUPABASE_PROJECT_REF
         value: kqmuxocbmtydkxdvmypy
-      # Pooler user (IPv4). Override only if Supabase shows a different pooler host.
       - key: DATABASE_USERNAME
         value: postgres.kqmuxocbmtydkxdvmypy
       - key: DATABASE_URL
         value: jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0
-      # Set these in the Render Dashboard (Blueprint "sync: false" secrets)
       - key: APP_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: JWT_SECRET
         sync: false
       - key: DATABASE_PASSWORD
         sync: false
@@ -42,4 +49,23 @@ services:
       - key: META_ADS_LOGIN_CONFIG_ID
         sync: false
       - key: META_ADS_OAUTH_REDIRECT_URI
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+
+  - type: web
+    name: leadorbit-frontend
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    autoDeployTrigger: commit
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: "34127"
+      - key: NEXT_PUBLIC_API_BASE_URL
         sync: false
