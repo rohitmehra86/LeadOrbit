@@ -119,6 +119,125 @@ ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS assigned_user_id VARCHAR(64);
 ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS property_id VARCHAR(64);
 ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS notes CLOB;
 ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS next_follow_up TIMESTAMP;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS priority VARCHAR(32) DEFAULT 'medium';
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS budget_label VARCHAR(128);
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS preferred_location VARCHAR(255);
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS requirements CLOB;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS quality_score INT;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS last_contacted_at TIMESTAMP;
+
+ALTER TABLE lo_users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;
+ALTER TABLE lo_users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP;
+
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS category VARCHAR(64) DEFAULT 'residential';
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS builder_name VARCHAR(255);
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS address_line VARCHAR(512);
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS bedrooms INT;
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS bathrooms INT;
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS area_label VARCHAR(128);
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS amenities CLOB;
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS project_status VARCHAR(64) DEFAULT 'upcoming';
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS brochure_url VARCHAR(1024);
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS video_url VARCHAR(1024);
+
+CREATE TABLE IF NOT EXISTS lo_auth_tokens (
+  id VARCHAR(64) PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  token_hash VARCHAR(128) NOT NULL UNIQUE,
+  purpose VARCHAR(64) NOT NULL,
+  org_id VARCHAR(64),
+  role VARCHAR(32),
+  email VARCHAR(255),
+  expires_at TIMESTAMP NOT NULL,
+  consumed_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_ai_usage (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64),
+  operation VARCHAR(64) NOT NULL,
+  model VARCHAR(128),
+  prompt_tokens INT DEFAULT 0,
+  completion_tokens INT DEFAULT 0,
+  success BOOLEAN DEFAULT TRUE,
+  detail CLOB,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_creatives (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  property_id VARCHAR(64),
+  name VARCHAR(255) NOT NULL,
+  placement VARCHAR(64),
+  primary_text CLOB,
+  headline VARCHAR(512),
+  description CLOB,
+  call_to_action VARCHAR(64),
+  image_url VARCHAR(1024),
+  source VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_campaign_proposals (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  property_id VARCHAR(64),
+  status VARCHAR(32) NOT NULL DEFAULT 'draft',
+  input_json CLOB NOT NULL,
+  proposal_json CLOB NOT NULL,
+  created_by VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_plans (
+  id VARCHAR(64) PRIMARY KEY,
+  code VARCHAR(64) NOT NULL UNIQUE,
+  name VARCHAR(128) NOT NULL,
+  price_monthly_paise INT NOT NULL DEFAULT 0,
+  price_yearly_paise INT NOT NULL DEFAULT 0,
+  max_users INT NOT NULL DEFAULT 3,
+  max_leads_month INT NOT NULL DEFAULT 100,
+  max_campaigns INT NOT NULL DEFAULT 3,
+  max_ai_generations_month INT NOT NULL DEFAULT 50,
+  max_storage_mb INT NOT NULL DEFAULT 500,
+  active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS lo_subscriptions (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  plan_id VARCHAR(64) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'trialing',
+  billing_cycle VARCHAR(32) NOT NULL DEFAULT 'monthly',
+  trial_ends_at TIMESTAMP,
+  current_period_end TIMESTAMP,
+  provider VARCHAR(32),
+  provider_customer_id VARCHAR(128),
+  provider_subscription_id VARCHAR(128),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_notifications (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64),
+  title VARCHAR(255) NOT NULL,
+  body CLOB,
+  kind VARCHAR(64) NOT NULL DEFAULT 'info',
+  read_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+MERGE INTO lo_plans (id, code, name, price_monthly_paise, price_yearly_paise, max_users, max_leads_month, max_campaigns, max_ai_generations_month, max_storage_mb, active)
+KEY(code)
+VALUES
+  ('plan_starter', 'starter', 'Starter', 0, 0, 3, 100, 3, 50, 500, TRUE),
+  ('plan_growth', 'growth', 'Growth', 499900, 4999000, 10, 1000, 20, 500, 5000, TRUE),
+  ('plan_scale', 'scale', 'Scale', 1499900, 14999000, 50, 10000, 100, 5000, 50000, TRUE);
 
 INSERT INTO lo_orgs (id, name)
 SELECT '33333333-3333-4333-8333-333333333333', 'Demo Org'
