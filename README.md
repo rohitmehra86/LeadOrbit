@@ -38,10 +38,13 @@ Legacy Thymeleaf UI remains on the backend (`/app/orgs/...`) during migration.
 
 See [`.env.example`](./.env.example), [`docs/DEPLOY_RENDER.md`](./docs/DEPLOY_RENDER.md), and [`docs/SECURITY.md`](./docs/SECURITY.md).
 
-Key vars: `JWT_SECRET`, `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, `NEXT_PUBLIC_API_BASE_URL`, `DATABASE_*`, `META_ADS_*`, optional `OPENAI_API_KEY`.
+Key vars: `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, `NEXT_PUBLIC_API_BASE_URL`, `DATABASE_*`, platform `META_ADS_*` (never exposed to the browser), optional `OPENAI_API_KEY`.
+
+**Meta model:** LeadOrbit owns one Meta Developer App; each customer connects their own Ad Account (Meta bills them). See [`docs/META_INTEGRATION.md`](./docs/META_INTEGRATION.md).
 
 ## Docs
 
+- [`docs/META_INTEGRATION.md`](./docs/META_INTEGRATION.md) — customer-owned Meta setup
 - [`docs/ARCHITECTURE_AUDIT.md`](./docs/ARCHITECTURE_AUDIT.md) — baseline audit
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — target monorepo architecture
 - [`docs/DEPLOY_RENDER.md`](./docs/DEPLOY_RENDER.md) — dual Render deploy

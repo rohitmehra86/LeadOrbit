@@ -53,8 +53,16 @@ Render free apps sleep; the first request after idle can fail until the DB pool 
 | `FRONTEND_URL` | Public Next.js URL (OAuth redirect target) |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins |
 | `APP_URL` | Public backend URL (Meta redirect base) |
-| `META_ADS_*` | App ID/secret, login config ID, OAuth redirect URI |
+| `META_ADS_APP_ID` / `META_ADS_APP_SECRET` / `META_ADS_LOGIN_CONFIG_ID` | Platform Meta App (required in production) |
+| `META_ADS_OAUTH_REDIRECT_URI` | `https://<host>/api/v1/meta/oauth/callback` |
+| `META_ADS_DEMO_MODE` | Must be `false` on Render |
+| `META_ADS_ALLOW_ENV_FALLBACK` | Must be `false` on Render |
+| `TOKEN_ENCRYPTION_KEY` | Required — Meta token AES-GCM key (not JWT secret) |
+| `META_WEBHOOK_VERIFY_TOKEN` | Leadgen hub verify |
+| `META_GRAPH_API_VERSION` | Optional (default `v21.0`) |
 | `OPENAI_API_KEY` | Optional — Creative Studio |
+
+See [`docs/META_INTEGRATION.md`](./META_INTEGRATION.md) for the customer-owned Ad Account model.
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | Project metadata / future storage |
 
 **Never commit secrets.** Set sync:false values in the Render dashboard.
