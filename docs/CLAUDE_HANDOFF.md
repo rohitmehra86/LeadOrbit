@@ -70,9 +70,11 @@ Required for staging DB:
   NEXT_PUBLIC_API_BASE_URL=/api-proxy   # same-origin proxy in combined image
 
 Meta:
-  META_ADS_APP_ID / META_ADS_APP_SECRET / META_ADS_LOGIN_CONFIG_ID
+  META_ADS_DEMO_MODE=true (default) — local Connect Meta works without app secrets (demo assets)
+  Real OAuth: META_ADS_APP_ID / META_ADS_APP_SECRET / META_ADS_LOGIN_CONFIG_ID
   META_ADS_OAUTH_REDIRECT_URI=https://leadorbit-tsaf.onrender.com/api/v1/meta/oauth/callback
   META_WEBHOOK_VERIFY_TOKEN
+  When real APP_ID+SECRET are set, demo auto-disables
 
 Optional / production-hardening:
   TOKEN_ENCRYPTION_KEY
