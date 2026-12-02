@@ -139,6 +139,7 @@ public class MetaLaunchService {
     }
 
     if (MetaDemoSupport.isDemoToken(conn.accessToken())) {
+      // Isolated local/demo only — production validator forbids demo mode + tokens.
       String name = String.valueOf(plan.get("name"));
       String landing = String.valueOf(plan.get("landingPageUrl"));
       String campaignId = "demo_camp_" + System.currentTimeMillis();
@@ -166,10 +167,14 @@ public class MetaLaunchService {
       result.put("name", name);
       result.put(
           "detail",
-          "Demo Meta connection — no live ads were created. Set META_ADS_APP_ID/SECRET for production.");
+          "Demo only — no live Meta ads. Customer production uses their own Ad Account (Meta bills them).");
+      result.put(
+          "billingNotice",
+          "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
       return result;
     }
 
+    // Always the org's connected customer Ad Account — never a global LeadOrbit act_*.
     String act = MetaIds.normalizeActId(conn.adAccountId());
     String name = String.valueOf(plan.get("name"));
     String geo = String.valueOf(plan.getOrDefault("geo", "IN"));

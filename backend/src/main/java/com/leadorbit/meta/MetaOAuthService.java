@@ -70,8 +70,7 @@ public class MetaOAuthService {
           "setupHints",
           setupHints());
     }
-    String configId = meta.loginConfigId();
-    if (configId == null || configId.isBlank() || !configId.matches("\\d{5,32}")) {
+    if (!meta.loginConfigReady()) {
       return Map.of(
           "status",
           "pending_configuration",
@@ -82,17 +81,32 @@ public class MetaOAuthService {
           "setupHints",
           setupHints());
     }
+    String redirect = redirectUri();
+    if (!redirect.startsWith("https://") && !redirect.startsWith("http://127.0.0.1")
+        && !redirect.startsWith("http://localhost")) {
+      return Map.of(
+          "status",
+          "pending_configuration",
+          "detail",
+          "META_ADS_OAUTH_REDIRECT_URI must be https (or localhost for development)",
+          "url",
+          "",
+          "setupHints",
+          setupHints());
+    }
     String url =
-        "https://www.facebook.com/v21.0/dialog/oauth"
+        "https://www.facebook.com/"
+            + meta.graphVersion()
+            + "/dialog/oauth"
             + "?client_id="
             + enc(meta.appId())
             + "&redirect_uri="
-            + enc(redirectUri())
+            + enc(redirect)
             + "&state="
             + enc(state)
             + "&response_type=code"
             + "&config_id="
-            + enc(configId);
+            + enc(meta.loginConfigId());
     return Map.of(
         "status",
         "ready",
@@ -100,6 +114,8 @@ public class MetaOAuthService {
         "Facebook Login for Business OAuth start URL ready",
         "url",
         url,
+        "redirectUri",
+        redirect,
         "setupHints",
         setupHints());
   }

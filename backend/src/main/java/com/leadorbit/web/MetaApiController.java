@@ -56,7 +56,8 @@ public class MetaApiController {
     this.users = users;
     this.quotas = quotas;
     this.metaProps = metaProps;
-    this.frontendUrl = frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
+    this.frontendUrl =
+        frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/meta/status")
@@ -74,9 +75,12 @@ public class MetaApiController {
     item.put("setupHints", oauth.setupHints());
     item.put("connected", pub.connected());
     item.put("demoMode", demo);
+    item.put("demoModeAvailable", metaProps.demoConnectEnabled());
     item.put(
-        "demoModeAvailable",
-        metaProps.demoConnectEnabled() && !metaProps.platformAppReady());
+        "billingNotice",
+        "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
+    item.put("platformAppReady", metaProps.platformAppReady());
+    item.put("optional", true);
     return Map.of("item", item);
   }
 
@@ -85,14 +89,15 @@ public class MetaApiController {
     String userId = access.requireRole(orgId, "owner", "admin");
     String nonce = MetaConnectionStore.newNonce();
     if (metaProps.demoConnectEnabled()) {
-      connections.savePending(nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN);
+      connections.createPendingWithToken(
+          nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN, "demo");
       users.audit(orgId, userId, "meta.oauth.start.demo", "nonce=" + nonce);
       String pickUrl = frontendUrl + "/app/" + orgId + "/meta?step=pick&nonce=" + nonce;
       return Map.of(
           "status",
           "demo",
           "detail",
-          "Meta app credentials not set — using local demo connect (no Facebook login).",
+          "Meta app credentials not set — using isolated demo connect (no Facebook login).",
           "url",
           pickUrl,
           "nonce",
@@ -103,7 +108,7 @@ public class MetaApiController {
           oauth.setupHints());
     }
     String state = orgId + "." + nonce;
-    connections.savePending(nonce, orgId, userId, "");
+    connections.createPending(nonce, orgId, userId);
     users.audit(orgId, userId, "meta.oauth.start", "nonce=" + nonce);
     return oauth.buildStartUrl(state);
   }
@@ -123,27 +128,47 @@ public class MetaApiController {
     String nonce = parts[1];
     String base = frontendUrl + "/app/" + orgId + "/meta";
     if (error != null) {
-      return new RedirectView(
-          base
-              + "?error="
-              + java.net.URLEncoder.encode(
-                  errorDescription == null ? error : errorDescription,
-                  java.nio.charset.StandardCharsets.UTF_8));
+      return redirectError(base, errorDescription == null ? error : errorDescription);
     }
     if (code == null || code.isBlank()) {
-      return new RedirectView(base + "?error=missing_code");
+      return redirectError(base, "missing_code");
     }
+
+    MetaConnectionStore.PendingOAuth pending;
+    try {
+      pending = connections.requireValidPending(nonce, orgId);
+    } catch (IllegalArgumentException ex) {
+      return redirectError(base, ex.getMessage());
+    }
+
     var shortLived = oauth.exchangeCode(code);
     if (!shortLived.ok()) {
-      return new RedirectView(
-          base
-              + "?error="
-              + java.net.URLEncoder.encode(
-                  shortLived.error(), java.nio.charset.StandardCharsets.UTF_8));
+      return redirectError(base, shortLived.error() == null ? "token_exchange_failed" : shortLived.error());
     }
     var longLived = oauth.exchangeLongLived(shortLived.accessToken());
-    String token = longLived.ok() ? longLived.accessToken() : shortLived.accessToken();
-    connections.savePending(nonce, orgId, "oauth", token);
+    if (!longLived.ok()) {
+      // Do not silently treat short-lived as a successful long-lived connection.
+      return redirectError(
+          base,
+          "long_lived_exchange_failed: "
+              + (longLived.error() == null ? "retry Connect Meta" : longLived.error()));
+    }
+
+    Instant tokenExpires =
+        longLived.expiresIn() == null
+            ? Instant.now().plusSeconds(60L * 60 * 24 * 55)
+            : Instant.now().plusSeconds(longLived.expiresIn());
+    try {
+      connections.attachTokenToPending(
+          nonce, orgId, longLived.accessToken(), "long_lived", tokenExpires);
+    } catch (IllegalArgumentException ex) {
+      return redirectError(base, ex.getMessage());
+    }
+    users.audit(
+        orgId,
+        pending.userId(),
+        "meta.oauth.callback",
+        "long_lived attached; initiator preserved");
     return new RedirectView(base + "?step=pick&nonce=" + nonce);
   }
 
@@ -154,37 +179,39 @@ public class MetaApiController {
   public Map<String, Object> assets(
       @PathVariable String orgId,
       @RequestParam(required = false) String nonce,
+      @RequestParam(required = false) String businessId,
       @RequestParam(required = false) String adAccountId,
       @RequestParam(required = false) String pageId)
       throws Exception {
-    // OAuth return may land without JWT; a matching pending nonce authorizes asset listing.
     if (nonce != null && !nonce.isBlank()) {
-      connections
-          .loadPending(nonce)
-          .filter(p -> orgId.equals(p.get("orgId")))
-          .orElseThrow(() -> new IllegalArgumentException("OAuth session expired"));
+      connections.requireValidPending(nonce, orgId);
     } else {
       access.requireMembership(orgId);
     }
     String token = resolveToken(orgId, nonce);
     if (MetaDemoSupport.isDemoToken(token)) {
+      Map<String, Object> demo = new HashMap<>();
+      demo.put("demoMode", true);
+      demo.put("businesses", List.of(Map.of("id", "biz_demo_1", "name", "LeadOrbit Demo Business")));
       if (adAccountId != null || pageId != null) {
-        Map<String, Object> body = new HashMap<>();
-        body.put("pixels", adAccountId == null ? List.of() : MetaDemoSupport.pixels());
-        body.put("leadForms", pageId == null ? List.of() : MetaDemoSupport.leadForms());
-        body.put("pixelError", null);
-        body.put("leadFormError", null);
-        body.put("demoMode", true);
-        return body;
+        demo.put("pixels", adAccountId == null ? List.of() : MetaDemoSupport.pixels());
+        demo.put("leadForms", pageId == null ? List.of() : MetaDemoSupport.leadForms());
+        demo.put(
+            "instagramAccounts",
+            pageId == null
+                ? List.of()
+                : List.of(Map.of("id", "ig_demo_1", "name", "leadorbit_demo")));
+        demo.put("pixelError", null);
+        demo.put("leadFormError", null);
+        return demo;
       }
-      return Map.of(
-          "adAccounts",
-          MetaDemoSupport.adAccounts(),
+      demo.put("adAccounts", MetaDemoSupport.adAccounts());
+      demo.put(
           "pages",
-          MetaDemoSupport.pages().stream().map(p -> Map.of("id", p.id(), "name", p.name())).toList(),
-          "demoMode",
-          true);
+          MetaDemoSupport.pages().stream().map(p -> Map.of("id", p.id(), "name", p.name())).toList());
+      return demo;
     }
+
     if (adAccountId != null || pageId != null) {
       String formToken = token;
       String pageTokenError = null;
@@ -193,21 +220,28 @@ public class MetaApiController {
         if (pageTok.isPresent()) {
           formToken = pageTok.get();
         } else {
-          pageTokenError = "Page access token unavailable — reconnect Connect Meta";
+          pageTokenError = "Page access token unavailable — reconnect Meta";
         }
       }
       List<MetaGraphClient.NamedId> pixels =
           adAccountId == null ? List.of() : graph.listPixels(token, adAccountId);
       List<MetaGraphClient.NamedId> forms =
           pageId == null ? List.of() : graph.listLeadForms(formToken, pageId);
+      List<Map<String, String>> ig = List.of();
+      if (pageId != null) {
+        ig =
+            graph
+                .resolveInstagramForPage(token, pageId)
+                .map(n -> List.of(Map.of("id", n.id(), "name", n.name())))
+                .orElse(List.of());
+      }
       Map<String, Object> body = new HashMap<>();
       body.put("pixels", pixels);
       body.put("leadForms", forms);
+      body.put("instagramAccounts", ig);
       body.put(
           "pixelError",
-          pixels.isEmpty()
-              ? "No Pixels on this ad account. Paste Pixel ID and Save."
-              : null);
+          pixels.isEmpty() ? "No Pixels on this ad account. Create one in Events Manager." : null);
       body.put(
           "leadFormError",
           pageId == null
@@ -215,44 +249,127 @@ public class MetaApiController {
               : pageTokenError != null
                   ? pageTokenError
                   : forms.isEmpty()
-                      ? "No Instant Forms on this Page. Create one in Meta Ads Manager."
+                      ? "No Instant Forms on this Page."
                       : null);
       return body;
     }
+
+    List<MetaGraphClient.NamedId> businesses = graph.listBusinesses(token);
+    List<MetaGraphClient.NamedId> adAccounts =
+        businessId != null && !businessId.isBlank()
+            ? graph.listAdAccountsForBusiness(token, businessId)
+            : graph.listAdAccounts(token);
     return Map.of(
+        "businesses",
+        businesses,
         "adAccounts",
-        graph.listAdAccounts(token),
+        adAccounts,
         "pages",
-        graph.listPages(token).stream()
-            .map(p -> Map.of("id", p.id(), "name", p.name()))
-            .toList());
+        graph.listPages(token).stream().map(p -> Map.of("id", p.id(), "name", p.name())).toList());
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/complete")
   public Map<String, Object> complete(
-      @PathVariable String orgId, @RequestBody Map<String, String> body) {
+      @PathVariable String orgId, @RequestBody Map<String, String> body) throws Exception {
     String userId = access.requireRole(orgId, "owner", "admin");
     String nonce = body.get("nonce");
-    String adAccountId = body.get("adAccountId");
-    String pageId = body.get("pageId");
-    String pixelId = body.get("pixelId");
-    String leadGenFormId = body.get("leadGenFormId");
-    var pending =
-        connections
-            .loadPending(nonce)
-            .orElseThrow(() -> new IllegalArgumentException("OAuth session expired"));
-    if (!orgId.equals(pending.get("orgId"))) {
-      throw new IllegalArgumentException("OAuth session org mismatch");
+    String businessId = blankToNull(body.get("businessId"));
+    String businessName = blankToNull(body.get("businessName"));
+    String adAccountId = blankToNull(body.get("adAccountId"));
+    String pageId = blankToNull(body.get("pageId"));
+    String igUserId = blankToNull(body.get("igUserId"));
+    String igUsername = blankToNull(body.get("igUsername"));
+    String pixelId = blankToNull(body.get("pixelId"));
+    String leadGenFormId = blankToNull(body.get("leadGenFormId"));
+    boolean replaceExisting = "true".equalsIgnoreCase(String.valueOf(body.get("replaceExisting")));
+
+    if (adAccountId == null || pageId == null) {
+      throw new IllegalArgumentException("adAccountId and pageId are required");
     }
-    String token = pending.get("accessToken");
+
+    var pending = connections.requireValidPending(nonce, orgId);
+    if (!userId.equals(pending.userId()) && !"demo".equals(pending.tokenKind())) {
+      // Completing user must be the initiator (or same org admin that started).
+      // Allow org admins to finish if they started; reject cross-user nonce theft.
+      throw new IllegalArgumentException("OAuth session belongs to a different user — restart Connect Meta");
+    }
+    String token = pending.accessToken();
     if (token == null || token.isBlank()) {
       throw new IllegalArgumentException("OAuth token not ready");
     }
+
+    if (connections.hasConnection(orgId) && !replaceExisting) {
+      throw new IllegalArgumentException(
+          "Meta already connected. Pass replaceExisting=true to switch accounts.");
+    }
+
+    String tokenKind = pending.tokenKind() == null ? "unknown" : pending.tokenKind();
+    Instant expires = Instant.now().plusSeconds(60L * 60 * 24 * 55);
+
+    if (!MetaDemoSupport.isDemoToken(token)) {
+      if (!graph.ownsAdAccount(token, adAccountId)) {
+        throw new IllegalArgumentException("Selected Ad Account is not authorized for this Meta user");
+      }
+      if (!graph.ownsPage(token, pageId)) {
+        throw new IllegalArgumentException("Selected Page is not authorized for this Meta user");
+      }
+      if (!graph.ownsPixel(token, adAccountId, pixelId)) {
+        throw new IllegalArgumentException("Selected Pixel is not on the authorized Ad Account");
+      }
+      String pageTok = graph.resolvePageAccessToken(token, pageId).orElse(token);
+      if (!graph.ownsLeadForm(pageTok, pageId, leadGenFormId)) {
+        throw new IllegalArgumentException("Selected Instant Form is not on the authorized Page");
+      }
+      if (igUserId != null) {
+        var ig = graph.resolveInstagramForPage(token, pageId);
+        if (ig.isEmpty() || !igUserId.equals(ig.get().id())) {
+          throw new IllegalArgumentException("Selected Instagram account is not linked to this Page");
+        }
+        igUsername = ig.get().name();
+      }
+      try {
+        var dbg = graph.debugToken(metaProps.appId(), metaProps.appSecret(), token);
+        if (dbg.path("data").path("is_valid").asBoolean(true) == false) {
+          throw new IllegalArgumentException("Meta token is not valid — reconnect");
+        }
+        long exp = dbg.path("data").path("expires_at").asLong(0);
+        if (exp > 0) {
+          expires = Instant.ofEpochSecond(exp);
+        }
+      } catch (IllegalArgumentException e) {
+        throw e;
+      } catch (Exception ignored) {
+        // debug_token optional if app credentials temporarily unavailable in demo-adjacent setups
+      }
+    } else {
+      tokenKind = "demo";
+    }
+
+    connections.markPendingConsumed(nonce, orgId);
     connections.upsert(
-        orgId, token, adAccountId, pageId, pixelId, leadGenFormId, Instant.now().plusSeconds(60L * 60 * 24 * 55));
+        new MetaConnectionStore.Connection(
+            orgId,
+            token,
+            adAccountId,
+            pageId,
+            pixelId,
+            leadGenFormId,
+            expires,
+            businessId,
+            businessName,
+            igUserId,
+            igUsername,
+            userId,
+            tokenKind,
+            null,
+            businessName != null ? businessName : adAccountId));
     connections.clearPending(orgId);
     users.audit(orgId, userId, "meta.oauth.complete", "adAccount=" + adAccountId);
-    return Map.of("item", connections.toPublic(orgId));
+    return Map.of(
+        "item",
+        connections.toPublic(orgId),
+        "billingNotice",
+        "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
   }
 
   @PatchMapping("/api/v1/orgs/{orgId}/meta/connection")
@@ -291,12 +408,14 @@ public class MetaApiController {
       quotas.assertCanLaunchCampaign(orgId);
       @SuppressWarnings("unchecked")
       Map<String, Object> plan =
-          body.get("plan") instanceof Map<?, ?> m
-              ? (Map<String, Object>) m
-              : Map.of();
+          body.get("plan") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
       Map<String, Object> result = launch.approve(orgId, new HashMap<>(plan));
       result.put("item", result);
-      users.audit(orgId, userId, "meta.launch.approve", String.valueOf(result.get("metaCampaignId")));
+      result.put(
+          "billingNotice",
+          "Campaign created on the customer's Meta Ad Account. Meta bills that account directly.");
+      users.audit(
+          orgId, userId, "meta.launch.approve", String.valueOf(result.get("metaCampaignId")));
       return ResponseEntity.ok(result);
     }
     throw new IllegalArgumentException("action must be prepare or approve");
@@ -367,13 +486,22 @@ public class MetaApiController {
     if (MetaDemoSupport.isDemoToken(conn.accessToken())) {
       Instant expires = Instant.now().plusSeconds(60L * 60 * 24 * 55);
       connections.upsert(
-          orgId,
-          conn.accessToken(),
-          conn.adAccountId(),
-          conn.pageId(),
-          conn.pixelId(),
-          conn.leadGenFormId(),
-          expires);
+          new MetaConnectionStore.Connection(
+              orgId,
+              conn.accessToken(),
+              conn.adAccountId(),
+              conn.pageId(),
+              conn.pixelId(),
+              conn.leadGenFormId(),
+              expires,
+              conn.businessId(),
+              conn.businessName(),
+              conn.igUserId(),
+              conn.igUsername(),
+              conn.connectedByUserId(),
+              "demo",
+              conn.scopesJson(),
+              conn.connectionLabel()));
       users.audit(orgId, userId, "meta.token.refresh.demo", "ok");
       return Map.of("ok", true, "demoMode", true, "tokenExpiresAt", expires.toString());
     }
@@ -385,34 +513,60 @@ public class MetaApiController {
           "error",
           exchanged.error() == null ? "Token refresh failed" : exchanged.error());
     }
-    java.time.Instant expires =
+    Instant expires =
         exchanged.expiresIn() == null
             ? conn.tokenExpiresAt()
-            : java.time.Instant.now().plusSeconds(exchanged.expiresIn());
+            : Instant.now().plusSeconds(exchanged.expiresIn());
     connections.upsert(
-        orgId,
-        exchanged.accessToken(),
-        conn.adAccountId(),
-        conn.pageId(),
-        conn.pixelId(),
-        conn.leadGenFormId(),
-        expires);
+        new MetaConnectionStore.Connection(
+            orgId,
+            exchanged.accessToken(),
+            conn.adAccountId(),
+            conn.pageId(),
+            conn.pixelId(),
+            conn.leadGenFormId(),
+            expires,
+            conn.businessId(),
+            conn.businessName(),
+            conn.igUserId(),
+            conn.igUsername(),
+            conn.connectedByUserId(),
+            "long_lived",
+            conn.scopesJson(),
+            conn.connectionLabel()));
     users.audit(orgId, userId, "meta.token.refresh", "ok");
     return Map.of("ok", true, "tokenExpiresAt", expires == null ? null : expires.toString());
   }
 
   private String resolveToken(String orgId, String nonce) {
     if (nonce != null && !nonce.isBlank()) {
-      return connections
-          .loadPending(nonce)
-          .filter(p -> orgId.equals(p.get("orgId")))
-          .map(p -> p.get("accessToken"))
-          .filter(t -> t != null && !t.isBlank())
-          .orElseThrow(() -> new IllegalArgumentException("OAuth token not ready"));
+      var pending = connections.requireValidPending(nonce, orgId);
+      if (!pending.hasToken()) {
+        throw new IllegalArgumentException("OAuth token not ready");
+      }
+      return pending.accessToken();
     }
     return connections
         .findSecrets(orgId)
         .map(MetaConnectionStore.Connection::accessToken)
-        .orElseThrow(() -> new IllegalArgumentException("OAuth token not ready — reconnect Connect Meta"));
+        .orElseThrow(
+            () -> new IllegalArgumentException("OAuth token not ready — reconnect Connect Meta"));
+  }
+
+  private static RedirectView redirectError(String base, String message) {
+    return new RedirectView(
+        base
+            + "?error="
+            + java.net.URLEncoder.encode(
+                message == null ? "oauth_error" : message,
+                java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  private static String blankToNull(String v) {
+    if (v == null) {
+      return null;
+    }
+    String t = v.trim();
+    return t.isEmpty() ? null : t;
   }
 }
