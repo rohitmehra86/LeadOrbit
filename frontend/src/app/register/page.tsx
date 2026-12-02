@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
-import { redirectToMetaConnectIfNeeded } from "@/lib/metaAutoConnect";
 import { ErrorBanner } from "@/components/ui";
 
 export default function RegisterPage() {
@@ -27,12 +26,7 @@ export default function RegisterPage() {
         organizationName: String(fd.get("organizationName")),
       });
       const org = localStorage.getItem("lo_org");
-      const token = localStorage.getItem("lo_token");
-      // New orgs: automatically start Meta connect (demo or real OAuth). No APP_ID/SECRET from user.
-      if (token && org) {
-        const redirected = await redirectToMetaConnectIfNeeded(token, org);
-        if (redirected) return;
-      }
+      // Meta is optional — land on dashboard; connect later from Meta Connect.
       router.push(org ? `/app/${org}/dashboard` : "/onboarding");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Registration failed");
@@ -48,7 +42,14 @@ export default function RegisterPage() {
           Lead<span className="text-signal">Orbit</span>
         </p>
         <h1 className="mt-2 text-lg font-semibold">Create your brokerage workspace</h1>
-        {error ? <div className="mt-4"><ErrorBanner message={error} /></div> : null}
+        <p className="mt-2 text-sm text-ink-mute">
+          Meta Ads connection is optional — you can connect your own Meta Business later.
+        </p>
+        {error ? (
+          <div className="mt-4">
+            <ErrorBanner message={error} />
+          </div>
+        ) : null}
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label className="label">Full name</label>
@@ -64,14 +65,23 @@ export default function RegisterPage() {
           </div>
           <div className="sm:col-span-2">
             <label className="label">Organization name</label>
-            <input className="field" name="organizationName" required minLength={2} placeholder="VRS Homes" />
+            <input
+              className="field"
+              name="organizationName"
+              required
+              minLength={2}
+              placeholder="VRS Homes"
+            />
           </div>
         </div>
         <button className="btn-signal mt-6 w-full" disabled={busy}>
           {busy ? "Creating…" : "Create organization"}
         </button>
         <p className="mt-4 text-center text-sm text-ink-mute">
-          Already registered? <Link className="font-semibold text-signal-dim" href="/login">Sign in</Link>
+          Already registered?{" "}
+          <Link className="font-semibold text-signal-dim" href="/login">
+            Sign in
+          </Link>
         </p>
       </form>
     </div>

@@ -63,11 +63,19 @@ export type Campaign = {
 
 export type MetaPublic = {
   orgId: string;
+  businessId?: string | null;
+  businessName?: string | null;
   adAccountId?: string | null;
   pageId?: string | null;
+  igUserId?: string | null;
+  igUsername?: string | null;
   pixelId?: string | null;
   leadGenFormId?: string | null;
   connected: boolean;
+  tokenExpiresAt?: string | null;
+  tokenKind?: string | null;
+  demoMode?: boolean;
+  connectionLabel?: string | null;
 };
 
 export type Dashboard = {

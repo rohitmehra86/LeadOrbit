@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, Suspense, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
-import { redirectToMetaConnectIfNeeded } from "@/lib/metaAutoConnect";
 import { ErrorBanner, LoadingBlock } from "@/components/ui";
 
 export default function LoginPage() {
@@ -31,17 +30,12 @@ function LoginForm() {
     const fd = new FormData(e.currentTarget);
     try {
       await login(String(fd.get("email")), String(fd.get("password")));
-      const nextOrg = localStorage.getItem("lo_org") || orgId;
-      // Explicit deep-link wins; otherwise auto-fetch Meta assets after login.
-      if (next && next.startsWith("/") && !next.includes("/dashboard")) {
+      // Meta connect is optional — never auto-redirect after login.
+      if (next && next.startsWith("/")) {
         router.push(next);
         return;
       }
-      const token = localStorage.getItem("lo_token");
-      if (token && nextOrg) {
-        const redirected = await redirectToMetaConnectIfNeeded(token, nextOrg);
-        if (redirected) return;
-      }
+      const nextOrg = localStorage.getItem("lo_org") || orgId;
       router.push(nextOrg ? `/app/${nextOrg}/dashboard` : "/onboarding");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Login failed");
