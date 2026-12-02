@@ -138,6 +138,38 @@ public class MetaLaunchService {
       throw new IllegalStateException("Save a Pixel in Connect Meta for website lead ads");
     }
 
+    if (MetaDemoSupport.isDemoToken(conn.accessToken())) {
+      String name = String.valueOf(plan.get("name"));
+      String landing = String.valueOf(plan.get("landingPageUrl"));
+      String campaignId = "demo_camp_" + System.currentTimeMillis();
+      String adsetId = "demo_adset_" + System.currentTimeMillis();
+      String adId = "demo_ad_" + System.currentTimeMillis();
+      Map<String, Object> saved = new LinkedHashMap<>(plan);
+      saved.remove("imageBase64");
+      saved.put("orgId", orgId);
+      saved.put("metaCampaignId", campaignId);
+      saved.put("metaAdsetId", adsetId);
+      saved.put("metaAdId", adId);
+      saved.put("status", "demo_paused");
+      leads.saveLaunchPlan(saved);
+      Map<String, Object> result = new LinkedHashMap<>();
+      result.put("status", "demo_paused");
+      result.put("demoMode", true);
+      result.put("meta_created", false);
+      result.put("metaCampaignId", campaignId);
+      result.put("metaAdsetId", adsetId);
+      result.put("metaAdId", adId);
+      result.put("campaign_id", campaignId);
+      result.put("adset_id", adsetId);
+      result.put("ad_id", adId);
+      result.put("landingPageUrl", landing);
+      result.put("name", name);
+      result.put(
+          "detail",
+          "Demo Meta connection — no live ads were created. Set META_ADS_APP_ID/SECRET for production.");
+      return result;
+    }
+
     String act = MetaIds.normalizeActId(conn.adAccountId());
     String name = String.valueOf(plan.get("name"));
     String geo = String.valueOf(plan.getOrDefault("geo", "IN"));

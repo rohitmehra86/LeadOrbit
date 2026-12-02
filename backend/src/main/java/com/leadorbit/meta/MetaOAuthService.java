@@ -40,9 +40,16 @@ public class MetaOAuthService {
 
   public List<String> setupHints() {
     List<String> hints = new ArrayList<>();
-    hints.add("Create a Meta App (Business type) in developers.facebook.com");
-    hints.add("Add Marketing API + Facebook Login for Business");
-    hints.add("Set META_ADS_APP_ID, META_ADS_APP_SECRET, and META_ADS_LOGIN_CONFIG_ID");
+    if (meta.demoConnectEnabled()) {
+      hints.add(
+          "Demo Meta mode is active (META_ADS_DEMO_MODE=true and no app id/secret). Connect works with sample assets; no live Facebook ads.");
+      hints.add(
+          "For real OAuth: set META_ADS_APP_ID, META_ADS_APP_SECRET, META_ADS_LOGIN_CONFIG_ID (demo auto-disables).");
+    } else {
+      hints.add("Create a Meta App (Business type) in developers.facebook.com");
+      hints.add("Add Marketing API + Facebook Login for Business");
+      hints.add("Set META_ADS_APP_ID, META_ADS_APP_SECRET, and META_ADS_LOGIN_CONFIG_ID");
+    }
     hints.add("Customers Connect Meta (OAuth) per org — ads run on their ad account");
     hints.add("Website lead ads: select Pixel in Connect Meta");
     hints.add("Instant Form lead ads: select form in Connect Meta");
