@@ -1,7 +1,9 @@
 package com.leadorbit.web;
 
 import com.leadorbit.billing.QuotaService;
+import com.leadorbit.config.MetaProperties;
 import com.leadorbit.meta.CreativeTemplates;
+import com.leadorbit.meta.MetaDemoSupport;
 import com.leadorbit.meta.MetaGraphClient;
 import com.leadorbit.meta.MetaLaunchService;
 import com.leadorbit.meta.MetaOAuthService;
@@ -33,6 +35,7 @@ public class MetaApiController {
   private final OrgAccessService access;
   private final UserStore users;
   private final QuotaService quotas;
+  private final MetaProperties metaProps;
   private final String frontendUrl;
 
   public MetaApiController(
@@ -43,6 +46,7 @@ public class MetaApiController {
       OrgAccessService access,
       UserStore users,
       QuotaService quotas,
+      MetaProperties metaProps,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl) {
     this.oauth = oauth;
     this.graph = graph;
@@ -51,6 +55,7 @@ public class MetaApiController {
     this.access = access;
     this.users = users;
     this.quotas = quotas;
+    this.metaProps = metaProps;
     this.frontendUrl = frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
   }
 
@@ -58,21 +63,45 @@ public class MetaApiController {
   public Map<String, Object> status(@PathVariable String orgId) {
     access.requireMembership(orgId);
     var pub = connections.toPublic(orgId);
-    return Map.of(
-        "item",
-        Map.of(
-            "connection",
-            pub,
-            "setupHints",
-            oauth.setupHints(),
-            "connected",
-            pub.connected()));
+    boolean demo =
+        metaProps.demoConnectEnabled()
+            || connections
+                .findSecrets(orgId)
+                .map(c -> MetaDemoSupport.isDemoToken(c.accessToken()))
+                .orElse(false);
+    Map<String, Object> item = new HashMap<>();
+    item.put("connection", pub);
+    item.put("setupHints", oauth.setupHints());
+    item.put("connected", pub.connected());
+    item.put("demoMode", demo);
+    item.put(
+        "demoModeAvailable",
+        metaProps.demoConnectEnabled() && !metaProps.platformAppReady());
+    return Map.of("item", item);
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/start")
   public Map<String, Object> start(@PathVariable String orgId) {
     String userId = access.requireRole(orgId, "owner", "admin");
     String nonce = MetaConnectionStore.newNonce();
+    if (metaProps.demoConnectEnabled()) {
+      connections.savePending(nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN);
+      users.audit(orgId, userId, "meta.oauth.start.demo", "nonce=" + nonce);
+      String pickUrl = frontendUrl + "/app/" + orgId + "/meta?step=pick&nonce=" + nonce;
+      return Map.of(
+          "status",
+          "demo",
+          "detail",
+          "Meta app credentials not set — using local demo connect (no Facebook login).",
+          "url",
+          pickUrl,
+          "nonce",
+          nonce,
+          "demoMode",
+          true,
+          "setupHints",
+          oauth.setupHints());
+    }
     String state = orgId + "." + nonce;
     connections.savePending(nonce, orgId, userId, "");
     users.audit(orgId, userId, "meta.oauth.start", "nonce=" + nonce);
@@ -138,6 +167,24 @@ public class MetaApiController {
       access.requireMembership(orgId);
     }
     String token = resolveToken(orgId, nonce);
+    if (MetaDemoSupport.isDemoToken(token)) {
+      if (adAccountId != null || pageId != null) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("pixels", adAccountId == null ? List.of() : MetaDemoSupport.pixels());
+        body.put("leadForms", pageId == null ? List.of() : MetaDemoSupport.leadForms());
+        body.put("pixelError", null);
+        body.put("leadFormError", null);
+        body.put("demoMode", true);
+        return body;
+      }
+      return Map.of(
+          "adAccounts",
+          MetaDemoSupport.adAccounts(),
+          "pages",
+          MetaDemoSupport.pages().stream().map(p -> Map.of("id", p.id(), "name", p.name())).toList(),
+          "demoMode",
+          true);
+    }
     if (adAccountId != null || pageId != null) {
       String formToken = token;
       String pageTokenError = null;
@@ -267,6 +314,15 @@ public class MetaApiController {
     if (conn.adAccountId() == null || conn.adAccountId().isBlank()) {
       throw new IllegalArgumentException("Ad account not selected");
     }
+    if (MetaDemoSupport.isDemoToken(conn.accessToken())) {
+      return Map.of(
+          "items",
+          List.of(MetaDemoSupport.sampleInsightRow()),
+          "datePreset",
+          datePreset == null ? "last_30d" : datePreset,
+          "demoMode",
+          true);
+    }
     var root = graph.getInsights(conn.accessToken(), conn.adAccountId(), datePreset);
     java.util.List<Map<String, Object>> items = new java.util.ArrayList<>();
     for (var n : root.path("data")) {
@@ -308,6 +364,19 @@ public class MetaApiController {
         connections
             .findSecrets(orgId)
             .orElseThrow(() -> new IllegalArgumentException("Meta not connected"));
+    if (MetaDemoSupport.isDemoToken(conn.accessToken())) {
+      Instant expires = Instant.now().plusSeconds(60L * 60 * 24 * 55);
+      connections.upsert(
+          orgId,
+          conn.accessToken(),
+          conn.adAccountId(),
+          conn.pageId(),
+          conn.pixelId(),
+          conn.leadGenFormId(),
+          expires);
+      users.audit(orgId, userId, "meta.token.refresh.demo", "ok");
+      return Map.of("ok", true, "demoMode", true, "tokenExpiresAt", expires.toString());
+    }
     var exchanged = oauth.exchangeLongLived(conn.accessToken());
     if (!exchanged.ok()) {
       return Map.of(

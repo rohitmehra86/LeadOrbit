@@ -53,6 +53,8 @@ leadorbit:
     oauth-redirect-uri: ${META_ADS_OAUTH_REDIRECT_URI:}
     webhook-verify-token: ${META_WEBHOOK_VERIFY_TOKEN:leadorbit-meta-verify}
     allow-env-fallback: ${META_ADS_ALLOW_ENV_FALLBACK:false}
+    # true = Connect Meta works without META_ADS_APP_* (demo assets). Auto-off when real app id/secret set.
+    demo-mode: ${META_ADS_DEMO_MODE:true}
     access-token: ${META_ADS_ACCESS_TOKEN:}
     ad-account-id: ${META_ADS_AD_ACCOUNT_ID:}
     page-id: ${META_ADS_PAGE_ID:}
@@ -96,6 +98,8 @@ spring:
 # Supabase via pooler (IPv4-friendly for Render free). Prefer:
 # DATABASE_URL=jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0
 # DATABASE_USERNAME=postgres.kqmuxocbmtydkxdvmypy
+# Production/staging with real Meta: set META_ADS_APP_ID/SECRET (demo auto-disables).
+# Or force-off demo even without secrets: META_ADS_DEMO_MODE=false
 spring:
   config:
     activate:

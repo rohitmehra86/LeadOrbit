@@ -23,6 +23,7 @@ function MetaPageInner() {
   const router = useRouter();
   const { token } = useAuth();
   const [meta, setMeta] = useState<MetaPublic | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
   const [error, setError] = useState(search.get("error") || "");
   const [nonce, setNonce] = useState(search.get("nonce") || "");
   const step = search.get("step") || (nonce ? "pick" : "status");
@@ -63,11 +64,16 @@ function MetaPageInner() {
       });
       return;
     }
-    const res = await api<{ item: { connection: MetaPublic; connected: boolean } }>(
-      `/api/v1/orgs/${orgId}/meta/status`,
-      { token },
-    );
+    const res = await api<{
+      item: {
+        connection: MetaPublic;
+        connected: boolean;
+        demoMode?: boolean;
+        demoModeAvailable?: boolean;
+      };
+    }>(`/api/v1/orgs/${orgId}/meta/status`, { token });
     setMeta(res.item.connection);
+    setDemoMode(Boolean(res.item.demoMode || res.item.demoModeAvailable));
   }
 
   useEffect(() => {
@@ -153,6 +159,9 @@ function MetaPageInner() {
         setError(res.detail || "Meta app not configured");
         setBusy(false);
         return;
+      }
+      if ((res as { status?: string }).status === "demo") {
+        setDemoMode(true);
       }
       window.location.href = res.url;
     } catch (e) {
@@ -319,6 +328,12 @@ function MetaPageInner() {
         <LoadingBlock />
       ) : (
         <div className="panel p-6">
+          {demoMode ? (
+            <p className="mb-4 rounded-xl border border-amber-500/30 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              Demo Meta mode is on (no <code>META_ADS_APP_ID</code> / secret). Connect still works
+              with sample ad accounts — live Facebook ads need real Meta app credentials.
+            </p>
+          ) : null}
           <p className="text-sm">
             Status:{" "}
             <strong className={meta.connected ? "text-signal-dim" : "text-danger"}>
