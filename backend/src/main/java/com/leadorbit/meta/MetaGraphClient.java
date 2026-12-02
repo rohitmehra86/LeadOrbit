@@ -2,6 +2,7 @@ package com.leadorbit.meta;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.leadorbit.config.MetaProperties;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -19,14 +20,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class MetaGraphClient {
 
-  private static final String GRAPH = "https://graph.facebook.com/v21.0";
-
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
   private final ObjectMapper mapper;
+  private final MetaProperties meta;
 
-  public MetaGraphClient(ObjectMapper mapper) {
+  public MetaGraphClient(ObjectMapper mapper, MetaProperties meta) {
     this.mapper = mapper;
+    this.meta = meta;
+  }
+
+  private String graphRoot() {
+    return "https://graph.facebook.com/" + meta.graphVersion();
   }
 
   public record NamedId(String id, String name) {}
@@ -42,7 +47,7 @@ public class MetaGraphClient {
     q.put("client_secret", appSecret);
     q.put("redirect_uri", redirectUri);
     q.put("code", code);
-    return tokenGet(GRAPH + "/oauth/access_token?" + encode(q));
+    return tokenGet(graphRoot() + "/oauth/access_token?" + encode(q));
   }
 
   public TokenExchange exchangeLongLived(String appId, String appSecret, String shortLived) {
@@ -51,37 +56,55 @@ public class MetaGraphClient {
     q.put("client_id", appId);
     q.put("client_secret", appSecret);
     q.put("fb_exchange_token", shortLived);
-    return tokenGet(GRAPH + "/oauth/access_token?" + encode(q));
+    return tokenGet(graphRoot() + "/oauth/access_token?" + encode(q));
+  }
+
+  public List<NamedId> listBusinesses(String accessToken) throws Exception {
+    return paginateNamed(
+        graphRoot() + "/me/businesses?fields=id,name&limit=50", accessToken);
   }
 
   public List<NamedId> listAdAccounts(String accessToken) throws Exception {
-    JsonNode data =
-        get(GRAPH + "/me/adaccounts?fields=id,name,account_id&limit=50&access_token="
-                + enc(accessToken))
-            .path("data");
-    List<NamedId> out = new ArrayList<>();
-    if (data.isArray()) {
-      for (JsonNode n : data) {
-        out.add(new NamedId(n.path("id").asText(), n.path("name").asText("")));
+    return paginateNamed(
+        graphRoot() + "/me/adaccounts?fields=id,name,account_id&limit=50", accessToken);
+  }
+
+  public List<NamedId> listAdAccountsForBusiness(String accessToken, String businessId)
+      throws Exception {
+    Map<String, NamedId> byId = new LinkedHashMap<>();
+    for (String edge : List.of("owned_ad_accounts", "client_ad_accounts")) {
+      for (NamedId a :
+          paginateNamed(
+              graphRoot()
+                  + "/"
+                  + businessId
+                  + "/"
+                  + edge
+                  + "?fields=id,name,account_id&limit=50",
+              accessToken)) {
+        byId.putIfAbsent(a.id(), a);
       }
     }
-    return out;
+    return new ArrayList<>(byId.values());
   }
 
   public List<PageOption> listPages(String accessToken) throws Exception {
-    JsonNode data =
-        get(GRAPH + "/me/accounts?fields=id,name,access_token&limit=50&access_token="
-                + enc(accessToken))
-            .path("data");
     List<PageOption> out = new ArrayList<>();
-    if (data.isArray()) {
-      for (JsonNode n : data) {
-        out.add(
-            new PageOption(
-                n.path("id").asText(),
-                n.path("name").asText(""),
-                textOrNull(n.path("access_token"))));
+    String url = graphRoot() + "/me/accounts?fields=id,name,access_token&limit=50";
+    while (url != null) {
+      JsonNode root = getAuthed(url, accessToken);
+      throwIfError(root, "pages");
+      JsonNode data = root.path("data");
+      if (data.isArray()) {
+        for (JsonNode n : data) {
+          out.add(
+              new PageOption(
+                  n.path("id").asText(),
+                  n.path("name").asText(""),
+                  textOrNull(n.path("access_token"))));
+        }
       }
+      url = nextPage(root);
     }
     return out;
   }
@@ -93,63 +116,98 @@ public class MetaGraphClient {
         .findFirst();
   }
 
+  public Optional<NamedId> resolveInstagramForPage(String accessToken, String pageId)
+      throws Exception {
+    JsonNode root =
+        getAuthed(
+            graphRoot()
+                + "/"
+                + pageId.trim()
+                + "?fields=instagram_business_account{id,username}",
+            accessToken);
+    if (root.has("error")) {
+      return Optional.empty();
+    }
+    JsonNode ig = root.path("instagram_business_account");
+    String id = textOrNull(ig.path("id"));
+    if (id == null) {
+      return Optional.empty();
+    }
+    return Optional.of(new NamedId(id, textOrNull(ig.path("username")) == null ? id : ig.path("username").asText()));
+  }
+
   public List<NamedId> listPixels(String accessToken, String adAccountId) throws Exception {
     String act = MetaIds.normalizeActId(adAccountId);
-    JsonNode root =
-        get(GRAPH + "/" + act + "/adspixels?fields=id,name&limit=50&access_token=" + enc(accessToken));
-    List<NamedId> fromAct = namedList(root.path("data"));
+    List<NamedId> fromAct =
+        paginateNamed(graphRoot() + "/" + act + "/adspixels?fields=id,name&limit=50", accessToken);
     if (!fromAct.isEmpty()) {
       return fromAct;
     }
     JsonNode biz =
-        get(GRAPH + "/" + act + "?fields=business{id,name}&access_token=" + enc(accessToken));
+        getAuthed(graphRoot() + "/" + act + "?fields=business{id,name}", accessToken);
     String businessId = textOrNull(biz.path("business").path("id"));
     if (businessId == null) {
       return List.of();
     }
-    List<NamedId> merged = new ArrayList<>();
-    for (String edge : List.of("owned_pixels", "client_pixels")) {
-      JsonNode pixels =
-          get(GRAPH + "/" + businessId + "/" + edge + "?fields=id,name&limit=50&access_token="
-                  + enc(accessToken))
-              .path("data");
-      merged.addAll(namedList(pixels));
-    }
     Map<String, NamedId> byId = new LinkedHashMap<>();
-    for (NamedId p : merged) {
-      byId.putIfAbsent(p.id(), p);
+    for (String edge : List.of("owned_pixels", "client_pixels")) {
+      for (NamedId p :
+          paginateNamed(
+              graphRoot() + "/" + businessId + "/" + edge + "?fields=id,name&limit=50",
+              accessToken)) {
+        byId.putIfAbsent(p.id(), p);
+      }
     }
     return new ArrayList<>(byId.values());
   }
 
   public List<NamedId> listLeadForms(String pageAccessToken, String pageId) throws Exception {
-    JsonNode data =
-        get(GRAPH
-                + "/"
-                + pageId.trim()
-                + "/leadgen_forms?fields=id,name,status&limit=50&access_token="
-                + enc(pageAccessToken))
-            .path("data");
-    return namedList(data);
+    return paginateNamed(
+        graphRoot()
+            + "/"
+            + pageId.trim()
+            + "/leadgen_forms?fields=id,name,status&limit=50",
+        pageAccessToken);
+  }
+
+  public boolean ownsAdAccount(String accessToken, String adAccountId) throws Exception {
+    String want = MetaIds.normalizeActId(adAccountId);
+    return listAdAccounts(accessToken).stream()
+        .map(a -> MetaIds.normalizeActId(a.id()))
+        .anyMatch(want::equals);
+  }
+
+  public boolean ownsPage(String accessToken, String pageId) throws Exception {
+    return listPages(accessToken).stream().anyMatch(p -> pageId.equals(p.id()));
+  }
+
+  public boolean ownsPixel(String accessToken, String adAccountId, String pixelId) throws Exception {
+    if (pixelId == null || pixelId.isBlank()) {
+      return true;
+    }
+    return listPixels(accessToken, adAccountId).stream().anyMatch(p -> pixelId.equals(p.id()));
+  }
+
+  public boolean ownsLeadForm(String pageToken, String pageId, String formId) throws Exception {
+    if (formId == null || formId.isBlank()) {
+      return true;
+    }
+    return listLeadForms(pageToken, pageId).stream().anyMatch(f -> formId.equals(f.id()));
   }
 
   public String createObject(String path, String accessToken, Map<String, Object> body)
       throws Exception {
-    JsonNode root = postForm(GRAPH + "/" + path, accessToken, body);
+    JsonNode root = postForm(graphRoot() + "/" + path, accessToken, body);
     if (root.has("error")) {
       throw new IllegalStateException(formatMetaError(path, root.path("error")));
     }
     String id = textOrNull(root.path("id"));
     if (id == null) {
-      throw new IllegalStateException("Meta create returned no id: " + root);
+      throw new IllegalStateException("Meta create returned no id");
     }
     return id;
   }
 
-  /**
-   * Upload an image to the ad account image library. {@code bytesBase64} is raw file bytes,
-   * Base64-encoded (Meta Ad Image API). Returns the image hash for creatives.
-   */
   public String uploadAdImage(String actId, String accessToken, String bytesBase64, String filename)
       throws Exception {
     String act = MetaIds.normalizeActId(actId);
@@ -158,7 +216,7 @@ public class MetaGraphClient {
     if (filename != null && !filename.isBlank()) {
       body.put("name", filename);
     }
-    JsonNode root = postForm(GRAPH + "/" + act + "/adimages", accessToken, body);
+    JsonNode root = postForm(graphRoot() + "/" + act + "/adimages", accessToken, body);
     if (root.has("error")) {
       throw new IllegalStateException(formatMetaError(act + "/adimages", root.path("error")));
     }
@@ -176,7 +234,7 @@ public class MetaGraphClient {
     if (hash != null) {
       return hash;
     }
-    throw new IllegalStateException("Meta adimages returned no hash: " + root);
+    throw new IllegalStateException("Meta adimages returned no hash");
   }
 
   static String formatMetaError(String path, JsonNode err) {
@@ -204,10 +262,6 @@ public class MetaGraphClient {
       }
       sb.append(')');
     }
-    JsonNode blame = err.path("error_data").path("blame_field_specs");
-    if (blame.isArray() && !blame.isEmpty()) {
-      sb.append(" fields=").append(blame);
-    }
     return sb.toString();
   }
 
@@ -215,37 +269,53 @@ public class MetaGraphClient {
       throws Exception {
     String act = MetaIds.normalizeActId(adAccountId);
     String preset = datePreset == null || datePreset.isBlank() ? "last_30d" : datePreset;
-    return get(
-        GRAPH
+    return getAuthed(
+        graphRoot()
             + "/"
             + act
             + "/insights?fields=campaign_name,campaign_id,spend,impressions,clicks,ctr,cpc,actions,cost_per_action_type&level=campaign&date_preset="
             + enc(preset)
-            + "&limit=50&access_token="
-            + enc(accessToken));
+            + "&limit=50",
+        accessToken);
   }
 
   public JsonNode getLeadById(String accessToken, String leadgenId) throws Exception {
-    return get(
-        GRAPH
+    return getAuthed(
+        graphRoot()
             + "/"
             + leadgenId
-            + "?fields=id,created_time,ad_id,ad_name,adset_id,campaign_id,form_id,field_data&access_token="
-            + enc(accessToken));
+            + "?fields=id,created_time,ad_id,ad_name,adset_id,campaign_id,form_id,field_data",
+        accessToken);
   }
 
   public JsonNode debugToken(String appId, String appSecret, String inputToken) throws Exception {
-    return get(
-        GRAPH
-            + "/debug_token?input_token="
-            + enc(inputToken)
-            + "&access_token="
-            + enc(appId + "|" + appSecret));
+    return getAuthed(
+        graphRoot() + "/debug_token?input_token=" + enc(inputToken),
+        appId + "|" + appSecret);
+  }
+
+  private List<NamedId> paginateNamed(String startUrl, String accessToken) throws Exception {
+    List<NamedId> out = new ArrayList<>();
+    String url = startUrl;
+    while (url != null) {
+      JsonNode root = getAuthed(url, accessToken);
+      if (root.has("error")) {
+        // Permission / unavailable — return what we have rather than hard-fail listing.
+        break;
+      }
+      out.addAll(namedList(root.path("data")));
+      url = nextPage(root);
+    }
+    return out;
+  }
+
+  private String nextPage(JsonNode root) {
+    return textOrNull(root.path("paging").path("next"));
   }
 
   private TokenExchange tokenGet(String url) {
     try {
-      JsonNode root = get(url);
+      JsonNode root = getRaw(url, null);
       if (root.has("error") || !root.has("access_token")) {
         return new TokenExchange(
             false,
@@ -263,37 +333,72 @@ public class MetaGraphClient {
     }
   }
 
-  private JsonNode get(String url) throws Exception {
-    HttpRequest req =
-        HttpRequest.newBuilder(URI.create(url))
-            .timeout(Duration.ofSeconds(45))
-            .GET()
-            .header("Accept", "application/json")
-            .build();
-    HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
-    return mapper.readTree(res.body());
+  private JsonNode getAuthed(String url, String accessToken) throws Exception {
+    return getRaw(url, accessToken);
+  }
+
+  private JsonNode getRaw(String url, String accessToken) throws Exception {
+    Exception last = null;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      try {
+        HttpRequest.Builder b =
+            HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(45))
+                .GET()
+                .header("Accept", "application/json");
+        if (accessToken != null && !accessToken.isBlank()) {
+          b.header("Authorization", "Bearer " + accessToken);
+        }
+        HttpResponse<String> res = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode root = mapper.readTree(res.body() == null ? "{}" : res.body());
+        int code = root.path("error").path("code").asInt(0);
+        // 4 = app rate limit, 17 = user request limit, 613 = rate
+        if ((code == 4 || code == 17 || code == 613 || res.statusCode() == 429) && attempt < 3) {
+          Thread.sleep(250L * attempt * attempt);
+          continue;
+        }
+        return root;
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        throw ie;
+      } catch (Exception e) {
+        last = e;
+        if (attempt < 3) {
+          Thread.sleep(200L * attempt);
+          continue;
+        }
+      }
+    }
+    throw last == null ? new IllegalStateException("Meta Graph request failed") : last;
   }
 
   private JsonNode postForm(String url, String accessToken, Map<String, Object> body)
       throws Exception {
-    StringBuilder form = new StringBuilder("access_token=").append(enc(accessToken));
+    StringBuilder form = new StringBuilder();
     for (Map.Entry<String, Object> e : body.entrySet()) {
       if (e.getValue() == null) {
         continue;
       }
-      form.append('&')
-          .append(enc(e.getKey()))
-          .append('=')
-          .append(enc(String.valueOf(e.getValue())));
+      if (form.length() > 0) {
+        form.append('&');
+      }
+      form.append(enc(e.getKey())).append('=').append(enc(String.valueOf(e.getValue())));
     }
     HttpRequest req =
         HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(60))
             .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Authorization", "Bearer " + accessToken)
             .POST(HttpRequest.BodyPublishers.ofString(form.toString()))
             .build();
     HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
     return mapper.readTree(res.body());
+  }
+
+  private static void throwIfError(JsonNode root, String path) {
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError(path, root.path("error")));
+    }
   }
 
   private static List<NamedId> namedList(JsonNode data) {

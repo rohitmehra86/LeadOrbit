@@ -1,16 +1,23 @@
 package com.leadorbit.store;
 
 import com.leadorbit.security.TokenCrypto;
+import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class MetaConnectionStore {
+
+  public static final DurationSpec OAUTH_TTL = new DurationSpec(15);
+
+  public record DurationSpec(int minutes) {}
 
   public record Connection(
       String orgId,
@@ -19,25 +26,123 @@ public class MetaConnectionStore {
       String pageId,
       String pixelId,
       String leadGenFormId,
-      Instant tokenExpiresAt) {}
+      Instant tokenExpiresAt,
+      String businessId,
+      String businessName,
+      String igUserId,
+      String igUsername,
+      String connectedByUserId,
+      String tokenKind,
+      String scopesJson,
+      String connectionLabel) {}
 
   public record PublicConnection(
       String orgId,
+      String businessId,
+      String businessName,
       String adAccountId,
       String pageId,
+      String igUserId,
+      String igUsername,
       String pixelId,
       String leadGenFormId,
       boolean connected,
-      Instant tokenExpiresAt) {}
+      Instant tokenExpiresAt,
+      String tokenKind,
+      boolean demoMode,
+      String connectedByUserId,
+      String connectionLabel) {}
+
+  public record PendingOAuth(
+      String nonce,
+      String orgId,
+      String userId,
+      String accessToken,
+      String tokenKind,
+      Instant createdAt,
+      Instant expiresAt,
+      Instant consumedAt) {
+    public boolean expired(Instant now) {
+      return expiresAt != null && now.isAfter(expiresAt);
+    }
+
+    public boolean consumed() {
+      return consumedAt != null;
+    }
+
+    public boolean hasToken() {
+      return accessToken != null && !accessToken.isBlank();
+    }
+  }
 
   private final JdbcTemplate jdbc;
   private final TokenCrypto crypto;
+  private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
   public MetaConnectionStore(JdbcTemplate jdbc, TokenCrypto crypto) {
     this.jdbc = jdbc;
     this.crypto = crypto;
   }
 
+  public void upsert(Connection connection) {
+    Timestamp expires =
+        connection.tokenExpiresAt() == null ? null : Timestamp.from(connection.tokenExpiresAt());
+    String sealed = crypto.encrypt(connection.accessToken());
+    int updated =
+        jdbc.update(
+            """
+            UPDATE lo_meta_connections SET
+              access_token = ?, ad_account_id = ?, page_id = ?, pixel_id = ?,
+              lead_gen_form_id = ?, token_expires_at = ?,
+              business_id = ?, business_name = ?, ig_user_id = ?, ig_username = ?,
+              connected_by_user_id = ?, token_kind = ?, scopes_json = ?, connection_label = ?,
+              updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ?
+            """,
+            sealed,
+            connection.adAccountId(),
+            connection.pageId(),
+            connection.pixelId(),
+            connection.leadGenFormId(),
+            expires,
+            connection.businessId(),
+            connection.businessName(),
+            connection.igUserId(),
+            connection.igUsername(),
+            connection.connectedByUserId(),
+            connection.tokenKind(),
+            connection.scopesJson(),
+            connection.connectionLabel(),
+            connection.orgId());
+    if (updated == 0) {
+      jdbc.update(
+          """
+          INSERT INTO lo_meta_connections (
+            org_id, access_token, ad_account_id, page_id, pixel_id,
+            lead_gen_form_id, token_expires_at, business_id, business_name,
+            ig_user_id, ig_username, connected_by_user_id, token_kind, scopes_json,
+            connection_label, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          """,
+          connection.orgId(),
+          sealed,
+          connection.adAccountId(),
+          connection.pageId(),
+          connection.pixelId(),
+          connection.leadGenFormId(),
+          expires,
+          connection.businessId(),
+          connection.businessName(),
+          connection.igUserId(),
+          connection.igUsername(),
+          connection.connectedByUserId(),
+          connection.tokenKind(),
+          connection.scopesJson(),
+          connection.connectionLabel());
+    }
+  }
+
+  /** Legacy helper used by older call sites. */
   public void upsert(
       String orgId,
       String accessToken,
@@ -46,46 +151,33 @@ public class MetaConnectionStore {
       String pixelId,
       String leadGenFormId,
       Instant expiresAt) {
-    Timestamp expires = expiresAt == null ? null : Timestamp.from(expiresAt);
-    String sealed = crypto.encrypt(accessToken);
-    int updated =
-        jdbc.update(
-            """
-            UPDATE lo_meta_connections SET
-              access_token = ?, ad_account_id = ?, page_id = ?, pixel_id = ?,
-              lead_gen_form_id = ?, token_expires_at = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE org_id = ?
-            """,
-            sealed,
+    Connection existing = findSecrets(orgId).orElse(null);
+    upsert(
+        new Connection(
+            orgId,
+            accessToken,
             adAccountId,
             pageId,
             pixelId,
             leadGenFormId,
-            expires,
-            orgId);
-    if (updated == 0) {
-      jdbc.update(
-          """
-          INSERT INTO lo_meta_connections (
-            org_id, access_token, ad_account_id, page_id, pixel_id,
-            lead_gen_form_id, token_expires_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-          """,
-          orgId,
-          sealed,
-          adAccountId,
-          pageId,
-          pixelId,
-          leadGenFormId,
-          expires);
-    }
+            expiresAt,
+            existing == null ? null : existing.businessId(),
+            existing == null ? null : existing.businessName(),
+            existing == null ? null : existing.igUserId(),
+            existing == null ? null : existing.igUsername(),
+            existing == null ? null : existing.connectedByUserId(),
+            existing == null ? "unknown" : existing.tokenKind(),
+            existing == null ? null : existing.scopesJson(),
+            existing == null ? null : existing.connectionLabel()));
   }
 
   public Optional<Connection> findSecrets(String orgId) {
     return jdbc
         .query(
             """
-            SELECT org_id, access_token, ad_account_id, page_id, pixel_id, lead_gen_form_id, token_expires_at
+            SELECT org_id, access_token, ad_account_id, page_id, pixel_id, lead_gen_form_id,
+                   token_expires_at, business_id, business_name, ig_user_id, ig_username,
+                   connected_by_user_id, token_kind, scopes_json, connection_label
             FROM lo_meta_connections WHERE org_id = ?
             """,
             (rs, i) ->
@@ -96,27 +188,57 @@ public class MetaConnectionStore {
                     rs.getString("page_id"),
                     rs.getString("pixel_id"),
                     rs.getString("lead_gen_form_id"),
-                    rs.getTimestamp("token_expires_at") == null
-                        ? null
-                        : rs.getTimestamp("token_expires_at").toInstant()),
+                    ts(rs.getTimestamp("token_expires_at")),
+                    rs.getString("business_id"),
+                    rs.getString("business_name"),
+                    rs.getString("ig_user_id"),
+                    rs.getString("ig_username"),
+                    rs.getString("connected_by_user_id"),
+                    rs.getString("token_kind"),
+                    rs.getString("scopes_json"),
+                    rs.getString("connection_label")),
             orgId)
         .stream()
         .findFirst();
   }
 
+  public boolean hasConnection(String orgId) {
+    Integer n =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM lo_meta_connections WHERE org_id = ?", Integer.class, orgId);
+    return n != null && n > 0;
+  }
+
   public PublicConnection toPublic(String orgId) {
     return findSecrets(orgId)
         .map(
-            c ->
-                new PublicConnection(
-                    c.orgId(),
-                    c.adAccountId(),
-                    c.pageId(),
-                    c.pixelId(),
-                    c.leadGenFormId(),
-                    c.accessToken() != null && !c.accessToken().isBlank(),
-                    c.tokenExpiresAt()))
-        .orElse(new PublicConnection(orgId, null, null, null, null, false, null));
+            c -> {
+              boolean demo =
+                  c.accessToken() != null
+                      && c.accessToken().startsWith(com.leadorbit.meta.MetaDemoSupport.TOKEN_PREFIX);
+              return new PublicConnection(
+                  c.orgId(),
+                  c.businessId(),
+                  c.businessName(),
+                  c.adAccountId(),
+                  c.pageId(),
+                  c.igUserId(),
+                  c.igUsername(),
+                  c.pixelId(),
+                  c.leadGenFormId(),
+                  c.accessToken() != null && !c.accessToken().isBlank(),
+                  c.tokenExpiresAt(),
+                  c.tokenKind(),
+                  demo,
+                  c.connectedByUserId(),
+                  c.connectionLabel());
+            })
+        .orElse(emptyPublic(orgId));
+  }
+
+  public static PublicConnection emptyPublic(String orgId) {
+    return new PublicConnection(
+        orgId, null, null, null, null, null, null, null, null, false, null, null, false, null, null);
   }
 
   public void updateLeadAssets(String orgId, String pixelId, String leadGenFormId) {
@@ -124,58 +246,158 @@ public class MetaConnectionStore {
         findSecrets(orgId)
             .orElseThrow(() -> new IllegalStateException("Connect Meta first for this org"));
     upsert(
-        orgId,
-        existing.accessToken(),
-        existing.adAccountId(),
-        existing.pageId(),
-        pixelId != null ? pixelId : existing.pixelId(),
-        leadGenFormId != null ? leadGenFormId : existing.leadGenFormId(),
-        existing.tokenExpiresAt());
-  }
-
-  public void savePending(String nonce, String orgId, String userId, String accessToken) {
-    String sealed = crypto.encrypt(accessToken == null ? "" : accessToken);
-    int updated =
-        jdbc.update(
-            """
-            UPDATE lo_meta_oauth_pending
-            SET org_id = ?, user_id = ?, access_token = ?, created_at = CURRENT_TIMESTAMP
-            WHERE nonce = ?
-            """,
+        new Connection(
             orgId,
-            userId,
-            sealed,
-            nonce);
-    if (updated == 0) {
-      jdbc.update(
-          """
-          INSERT INTO lo_meta_oauth_pending (nonce, org_id, user_id, access_token, created_at)
-          VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-          """,
-          nonce,
-          orgId,
-          userId,
-          sealed);
-    }
+            existing.accessToken(),
+            existing.adAccountId(),
+            existing.pageId(),
+            pixelId != null ? pixelId : existing.pixelId(),
+            leadGenFormId != null ? leadGenFormId : existing.leadGenFormId(),
+            existing.tokenExpiresAt(),
+            existing.businessId(),
+            existing.businessName(),
+            existing.igUserId(),
+            existing.igUsername(),
+            existing.connectedByUserId(),
+            existing.tokenKind(),
+            existing.scopesJson(),
+            existing.connectionLabel()));
   }
 
-  public Optional<Map<String, String>> loadPending(String nonce) {
+  public void createPending(String nonce, String orgId, String userId) {
+    Instant expires = Instant.now().plus(OAUTH_TTL.minutes(), ChronoUnit.MINUTES);
+    jdbc.update(
+        """
+        INSERT INTO lo_meta_oauth_pending
+          (nonce, org_id, user_id, access_token, token_kind, expires_at, created_at)
+        VALUES (?, ?, ?, ?, 'pending', ?, CURRENT_TIMESTAMP)
+        """,
+        nonce,
+        orgId,
+        userId,
+        crypto.encrypt(""),
+        Timestamp.from(expires));
+  }
+
+  /** Demo path: pending already holds a demo token. */
+  public void createPendingWithToken(
+      String nonce, String orgId, String userId, String accessToken, String tokenKind) {
+    Instant expires = Instant.now().plus(OAUTH_TTL.minutes(), ChronoUnit.MINUTES);
+    jdbc.update(
+        """
+        INSERT INTO lo_meta_oauth_pending
+          (nonce, org_id, user_id, access_token, token_kind, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """,
+        nonce,
+        orgId,
+        userId,
+        crypto.encrypt(accessToken == null ? "" : accessToken),
+        tokenKind,
+        Timestamp.from(expires));
+  }
+
+  /**
+   * Attach exchanged token to an existing pending row without changing initiating user_id.
+   * Rejects missing, expired, consumed, or org-mismatched pending rows.
+   */
+  @Transactional
+  public PendingOAuth attachTokenToPending(
+      String nonce, String orgId, String accessToken, String tokenKind, Instant tokenExpiresAt) {
+    PendingOAuth pending =
+        loadPendingRecord(nonce)
+            .orElseThrow(() -> new IllegalArgumentException("OAuth session not found"));
+    if (!orgId.equals(pending.orgId())) {
+      throw new IllegalArgumentException("OAuth session org mismatch");
+    }
+    Instant now = Instant.now();
+    if (pending.expired(now)) {
+      throw new IllegalArgumentException("OAuth session expired");
+    }
+    if (pending.consumed()) {
+      throw new IllegalArgumentException("OAuth session already used");
+    }
+    jdbc.update(
+        """
+        UPDATE lo_meta_oauth_pending
+        SET access_token = ?, token_kind = ?
+        WHERE nonce = ? AND org_id = ? AND consumed_at IS NULL
+        """,
+        crypto.encrypt(accessToken),
+        tokenKind,
+        nonce,
+        orgId);
+    // tokenExpiresAt stored on final connection; pending keeps session TTL
+    return loadPendingRecord(nonce).orElseThrow();
+  }
+
+  public Optional<PendingOAuth> loadPendingRecord(String nonce) {
     return jdbc
         .query(
-            "SELECT nonce, org_id, user_id, access_token FROM lo_meta_oauth_pending WHERE nonce = ?",
+            """
+            SELECT nonce, org_id, user_id, access_token, token_kind, created_at, expires_at, consumed_at
+            FROM lo_meta_oauth_pending WHERE nonce = ?
+            """,
             (rs, i) ->
-                Map.of(
-                    "nonce",
+                new PendingOAuth(
                     rs.getString("nonce"),
-                    "orgId",
                     rs.getString("org_id"),
-                    "userId",
                     rs.getString("user_id"),
-                    "accessToken",
-                    crypto.decrypt(rs.getString("access_token"))),
+                    crypto.decrypt(rs.getString("access_token")),
+                    rs.getString("token_kind"),
+                    ts(rs.getTimestamp("created_at")),
+                    ts(rs.getTimestamp("expires_at")),
+                    ts(rs.getTimestamp("consumed_at"))),
             nonce)
         .stream()
         .findFirst();
+  }
+
+  public Optional<Map<String, String>> loadPending(String nonce) {
+    return loadPendingRecord(nonce)
+        .filter(p -> !p.expired(Instant.now()))
+        .filter(p -> !p.consumed())
+        .map(
+            p ->
+                Map.of(
+                    "nonce", p.nonce(),
+                    "orgId", p.orgId(),
+                    "userId", p.userId(),
+                    "accessToken", p.accessToken() == null ? "" : p.accessToken(),
+                    "tokenKind", p.tokenKind() == null ? "" : p.tokenKind()));
+  }
+
+  public PendingOAuth requireValidPending(String nonce, String orgId) {
+    PendingOAuth pending =
+        loadPendingRecord(nonce)
+            .orElseThrow(() -> new IllegalArgumentException("OAuth session expired"));
+    if (!orgId.equals(pending.orgId())) {
+      throw new IllegalArgumentException("OAuth session org mismatch");
+    }
+    Instant now = Instant.now();
+    if (pending.expired(now)) {
+      throw new IllegalArgumentException("OAuth session expired");
+    }
+    if (pending.consumed()) {
+      throw new IllegalArgumentException("OAuth session already used");
+    }
+    return pending;
+  }
+
+  @Transactional
+  public void markPendingConsumed(String nonce, String orgId) {
+    int n =
+        jdbc.update(
+            """
+            UPDATE lo_meta_oauth_pending
+            SET consumed_at = CURRENT_TIMESTAMP
+            WHERE nonce = ? AND org_id = ? AND consumed_at IS NULL
+            """,
+            nonce,
+            orgId);
+    if (n == 0) {
+      throw new IllegalArgumentException("OAuth session already used or missing");
+    }
   }
 
   public void clearPending(String orgId) {
@@ -184,9 +406,17 @@ public class MetaConnectionStore {
 
   public void disconnect(String orgId) {
     jdbc.update("DELETE FROM lo_meta_connections WHERE org_id = ?", orgId);
+    clearPending(orgId);
   }
 
+  /** Cryptographically strong nonce (32 bytes hex). */
   public static String newNonce() {
-    return UUID.randomUUID().toString().replace("-", "");
+    byte[] buf = new byte[32];
+    SECURE_RANDOM.nextBytes(buf);
+    return HexFormat.of().formatHex(buf);
+  }
+
+  private static Instant ts(Timestamp t) {
+    return t == null ? null : t.toInstant();
   }
 }
