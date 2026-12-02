@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
+import { redirectToMetaConnectIfNeeded } from "@/lib/metaAutoConnect";
 import { ErrorBanner } from "@/components/ui";
 
 export default function RegisterPage() {
@@ -26,6 +27,12 @@ export default function RegisterPage() {
         organizationName: String(fd.get("organizationName")),
       });
       const org = localStorage.getItem("lo_org");
+      const token = localStorage.getItem("lo_token");
+      // New orgs: automatically start Meta connect (demo or real OAuth). No APP_ID/SECRET from user.
+      if (token && org) {
+        const redirected = await redirectToMetaConnectIfNeeded(token, org);
+        if (redirected) return;
+      }
       router.push(org ? `/app/${org}/dashboard` : "/onboarding");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Registration failed");

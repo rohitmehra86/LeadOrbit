@@ -330,10 +330,15 @@ function MetaPageInner() {
         <div className="panel p-6">
           {demoMode ? (
             <p className="mb-4 rounded-xl border border-amber-500/30 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              Demo Meta mode is on (no <code>META_ADS_APP_ID</code> / secret). Connect still works
-              with sample ad accounts — live Facebook ads need real Meta app credentials.
+              Demo Meta mode is on. You never enter Meta app secrets — LeadOrbit holds those.
+              Sample ad accounts are used until production Meta App ID/secret are set on the server.
             </p>
-          ) : null}
+          ) : (
+            <p className="mb-4 text-sm text-ink-mute">
+              Meta app credentials stay on the LeadOrbit server. After sign-in we connect
+              automatically; you only approve Facebook once and pick your ad account / Page.
+            </p>
+          )}
           <p className="text-sm">
             Status:{" "}
             <strong className={meta.connected ? "text-signal-dim" : "text-danger"}>
