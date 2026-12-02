@@ -2,31 +2,38 @@
 
 ## Implemented
 
-- JWT bearer auth (jjwt), BCrypt passwords
-- Org membership checks on org-scoped APIs
-- Role gates: Meta connect/disconnect (owner/admin), property delete (owner/admin)
+- JWT bearer auth (jjwt), BCrypt passwords; session `jti` tracking + logout revoke
+- Org membership checks on org-scoped APIs; RBAC owner/admin/manager/agent
 - Meta access tokens stored server-side only (`lo_meta_connections`); public DTOs omit secrets
-- OAuth state = `orgId.nonce`; pending token bound to org
+- Meta tokens encrypted at rest with AES-GCM (`enc:v1:`) via `TOKEN_ENCRYPTION_KEY`
+- OAuth: cryptographically random nonce, pending bound to org + initiating user, 15m expiry, one-time consume
+- Long-lived token exchange required (short-lived not silently accepted as long-lived)
+- Selected Meta asset IDs validated server-side against Graph before save
+- Explicit `replaceExisting` required to overwrite an org’s Meta connection
+- Production startup validation: Meta app credentials, Login config, encryption key; demo/env-fallback forbidden
 - Public lead ingest rate-limited (30 req/min/IP/path)
-- Problem+JSON errors; validation on auth/property payloads
-- Audit log for auth, Meta, launch, CRM, creatives
-- CORS allowlist via env
-- H2 console only on `local` profile
+- Problem+JSON errors; audit log for auth, Meta, launch, CRM
+- CORS allowlist via env; H2 console only on `local`
 
-## Residual risks (not production-complete)
+## Meta customer-owned accounts
 
-- Legacy Thymeleaf `/app/**` UI remains unauthenticated during migration
-- JWT secret default exists for local only — must set `JWT_SECRET` in production
-- In-memory rate limiter is per-instance (not shared across replicas)
-- Meta token encryption-at-rest not yet applied (DB access = token access)
-- Instant Form webhook ingestion not implemented
-- Meta Insights spend/CPL sync not implemented (reports omit fabricated numbers)
+- LeadOrbit owns the platform Meta App only
+- Customers connect their own Business / Ad Account / Pages; Meta bills the customer Ad Account
+- No customer advertising payment credentials are collected
+- See `docs/META_INTEGRATION.md`
 
-## Production checklist before claiming “production-ready”
+## Residual risks
 
-- [ ] `JWT_SECRET` rotated and unique
-- [ ] Thymeleaf mutating paths removed or authenticated
-- [ ] SaaS migrations applied on Supabase
+- Legacy Thymeleaf `/app/**` UI may remain weakly authenticated during migration — set `API_AUTH_REQUIRED=true` for production cutover
+- In-memory rate limiter is per-instance
+- Supabase RLS is deny-by-default for PostgREST; Java app uses service DB credentials
+- Live Meta App Review / Business Verification must be completed outside this repo
+
+## Production checklist
+
+- [ ] `JWT_SECRET` and `TOKEN_ENCRYPTION_KEY` unique and strong
+- [ ] `META_ADS_DEMO_MODE=false`, `META_ADS_ALLOW_ENV_FALLBACK=false`
+- [ ] Meta App ID/Secret/Login config + redirect URI set on Render
+- [ ] Apply Supabase migration `20261202120000_lo_meta_oauth_harden.sql`
 - [ ] CORS locked to frontend origin(s)
-- [ ] Meta redirect URI matches backend
-- [ ] Tenant isolation tests green in CI
+- [ ] Staging OAuth + campaign create verified with a real Meta test ad account
