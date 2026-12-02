@@ -12,6 +12,14 @@ CREATE TABLE IF NOT EXISTS lo_meta_connections (
   pixel_id VARCHAR(64),
   lead_gen_form_id VARCHAR(64),
   token_expires_at TIMESTAMP,
+  business_id VARCHAR(64),
+  business_name VARCHAR(255),
+  ig_user_id VARCHAR(64),
+  ig_username VARCHAR(255),
+  connected_by_user_id VARCHAR(64),
+  token_kind VARCHAR(32) DEFAULT 'unknown',
+  scopes_json CLOB,
+  connection_label VARCHAR(255),
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -20,6 +28,9 @@ CREATE TABLE IF NOT EXISTS lo_meta_oauth_pending (
   org_id VARCHAR(64) NOT NULL,
   user_id VARCHAR(64) NOT NULL,
   access_token CLOB NOT NULL,
+  token_kind VARCHAR(32) DEFAULT 'pending',
+  expires_at TIMESTAMP,
+  consumed_at TIMESTAMP,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

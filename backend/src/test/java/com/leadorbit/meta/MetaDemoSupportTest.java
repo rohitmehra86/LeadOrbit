@@ -18,15 +18,15 @@ class MetaDemoSupportTest {
   @Test
   void demoConnectOnlyWhenEnabledAndAppMissing() {
     MetaProperties demo =
-        new MetaProperties("", "", "", "", "", false, true, "", "", "", "", "");
+        new MetaProperties("", "", "", "", "", false, true, "v21.0", "", "", "", "", "");
     assertTrue(demo.demoConnectEnabled());
 
     MetaProperties live =
-        new MetaProperties("123", "secret", "cfg", "", "", false, true, "", "", "", "", "");
+        new MetaProperties("123", "secret", "cfg", "", "", false, true, "v21.0", "", "", "", "", "");
     assertFalse(live.demoConnectEnabled());
 
     MetaProperties off =
-        new MetaProperties("", "", "", "", "", false, false, "", "", "", "", "");
+        new MetaProperties("", "", "", "", "", false, false, "v21.0", "", "", "", "", "");
     assertFalse(off.demoConnectEnabled());
   }
 }

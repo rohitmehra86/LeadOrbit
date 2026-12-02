@@ -53,8 +53,9 @@ leadorbit:
     oauth-redirect-uri: ${META_ADS_OAUTH_REDIRECT_URI:}
     webhook-verify-token: ${META_WEBHOOK_VERIFY_TOKEN:leadorbit-meta-verify}
     allow-env-fallback: ${META_ADS_ALLOW_ENV_FALLBACK:false}
-    # true = Connect Meta works without META_ADS_APP_* (demo assets). Auto-off when real app id/secret set.
-    demo-mode: ${META_ADS_DEMO_MODE:true}
+    # Demo only for isolated local/dev. Production profiles require false (see MetaProductionValidator).
+    demo-mode: ${META_ADS_DEMO_MODE:false}
+    graph-api-version: ${META_GRAPH_API_VERSION:v21.0}
     access-token: ${META_ADS_ACCESS_TOKEN:}
     ad-account-id: ${META_ADS_AD_ACCOUNT_ID:}
     page-id: ${META_ADS_PAGE_ID:}
@@ -93,6 +94,9 @@ spring:
     console:
       enabled: true
       path: /h2
+leadorbit:
+  meta:
+    demo-mode: ${META_ADS_DEMO_MODE:true}
 
 ---
 # Supabase via pooler (IPv4-friendly for Render free). Prefer:
