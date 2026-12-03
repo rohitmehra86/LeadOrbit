@@ -1,6 +1,7 @@
 package com.leadorbit.web;
 
 import com.leadorbit.billing.QuotaService;
+import com.leadorbit.config.MetaProductionValidator;
 import com.leadorbit.config.MetaProperties;
 import com.leadorbit.meta.CreativeTemplates;
 import com.leadorbit.meta.MetaDemoSupport;
@@ -36,6 +37,7 @@ public class MetaApiController {
   private final UserStore users;
   private final QuotaService quotas;
   private final MetaProperties metaProps;
+  private final MetaProductionValidator metaGate;
   private final String frontendUrl;
 
   public MetaApiController(
@@ -47,6 +49,7 @@ public class MetaApiController {
       UserStore users,
       QuotaService quotas,
       MetaProperties metaProps,
+      MetaProductionValidator metaGate,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl) {
     this.oauth = oauth;
     this.graph = graph;
@@ -56,6 +59,7 @@ public class MetaApiController {
     this.users = users;
     this.quotas = quotas;
     this.metaProps = metaProps;
+    this.metaGate = metaGate;
     this.frontendUrl =
         frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
   }
@@ -65,7 +69,7 @@ public class MetaApiController {
     access.requireMembership(orgId);
     var pub = connections.toPublic(orgId);
     boolean demo =
-        metaProps.demoConnectEnabled()
+        metaGate.allowDemoConnect()
             || connections
                 .findSecrets(orgId)
                 .map(c -> MetaDemoSupport.isDemoToken(c.accessToken()))
@@ -75,11 +79,11 @@ public class MetaApiController {
     item.put("setupHints", oauth.setupHints());
     item.put("connected", pub.connected());
     item.put("demoMode", demo);
-    item.put("demoModeAvailable", metaProps.demoConnectEnabled());
+    item.put("demoModeAvailable", metaGate.allowDemoConnect());
     item.put(
         "billingNotice",
         "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
-    item.put("platformAppReady", metaProps.platformAppReady());
+    item.put("platformAppReady", metaGate.isLiveMetaReady());
     item.put("optional", true);
     return Map.of("item", item);
   }
@@ -88,7 +92,7 @@ public class MetaApiController {
   public Map<String, Object> start(@PathVariable String orgId) {
     String userId = access.requireRole(orgId, "owner", "admin");
     String nonce = MetaConnectionStore.newNonce();
-    if (metaProps.demoConnectEnabled()) {
+    if (metaGate.allowDemoConnect()) {
       connections.createPendingWithToken(
           nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN, "demo");
       users.audit(orgId, userId, "meta.oauth.start.demo", "nonce=" + nonce);

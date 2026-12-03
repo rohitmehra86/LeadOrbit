@@ -1,6 +1,7 @@
 package com.leadorbit.meta;
 
 import com.leadorbit.config.AppProperties;
+import com.leadorbit.config.MetaProductionValidator;
 import com.leadorbit.config.MetaProperties;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,12 +24,17 @@ public class MetaOAuthService {
   private final AppProperties appProperties;
   private final MetaProperties meta;
   private final MetaGraphClient graph;
+  private final MetaProductionValidator metaGate;
 
   public MetaOAuthService(
-      AppProperties appProperties, MetaProperties meta, MetaGraphClient graph) {
+      AppProperties appProperties,
+      MetaProperties meta,
+      MetaGraphClient graph,
+      MetaProductionValidator metaGate) {
     this.appProperties = appProperties;
     this.meta = meta;
     this.graph = graph;
+    this.metaGate = metaGate;
   }
 
   public String redirectUri() {
@@ -40,11 +46,14 @@ public class MetaOAuthService {
 
   public List<String> setupHints() {
     List<String> hints = new ArrayList<>();
-    if (meta.demoConnectEnabled()) {
+    if (metaGate.allowDemoConnect()) {
       hints.add(
-          "Demo Meta mode is active (META_ADS_DEMO_MODE=true and no app id/secret). Connect works with sample assets; no live Facebook ads.");
+          "Demo Meta mode is active (local/dev only). Connect works with sample assets; no live Facebook ads.");
       hints.add(
-          "For real OAuth: set META_ADS_APP_ID, META_ADS_APP_SECRET, META_ADS_LOGIN_CONFIG_ID (demo auto-disables).");
+          "For real OAuth: set META_ADS_APP_ID, META_ADS_APP_SECRET, META_ADS_LOGIN_CONFIG_ID.");
+    } else if (!metaGate.isLiveMetaReady()) {
+      hints.add(
+          "Live Meta Connect is disabled until META_ADS_APP_ID, META_ADS_APP_SECRET, META_ADS_LOGIN_CONFIG_ID, and TOKEN_ENCRYPTION_KEY are set on the server.");
     } else {
       hints.add("Create a Meta App (Business type) in developers.facebook.com");
       hints.add("Add Marketing API + Facebook Login for Business");
