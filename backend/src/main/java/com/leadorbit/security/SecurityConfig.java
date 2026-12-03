@@ -84,6 +84,8 @@ public class SecurityConfig {
                       "/api/v1/public/**",
                       "/privacy",
                       "/privacy-policy",
+                      "/terms",
+                      "/terms-of-service",
                       "/css/**",
                       "/images/**",
                       "/error")

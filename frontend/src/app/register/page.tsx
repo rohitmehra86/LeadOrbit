@@ -77,6 +77,17 @@ export default function RegisterPage() {
         <button className="btn-signal mt-6 w-full" disabled={busy}>
           {busy ? "Creating…" : "Create organization"}
         </button>
+        <p className="mt-3 text-center text-xs text-ink-mute">
+          By creating an account you agree to our{" "}
+          <Link className="font-semibold text-signal-dim" href="/terms">
+            Terms
+          </Link>{" "}
+          and{" "}
+          <Link className="font-semibold text-signal-dim" href="/privacy">
+            Privacy Policy
+          </Link>
+          .
+        </p>
         <p className="mt-4 text-center text-sm text-ink-mute">
           Already registered?{" "}
           <Link className="font-semibold text-signal-dim" href="/login">

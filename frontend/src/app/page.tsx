@@ -50,6 +50,15 @@ export default function MarketingHome() {
           </ol>
         </div>
       </section>
+
+      <footer className="mx-auto flex max-w-6xl flex-wrap gap-4 px-6 pb-10 text-sm text-ink-mute">
+        <Link href="/privacy" className="hover:text-signal-dim">
+          Privacy
+        </Link>
+        <Link href="/terms" className="hover:text-signal-dim">
+          Terms
+        </Link>
+      </footer>
     </div>
   );
 }
