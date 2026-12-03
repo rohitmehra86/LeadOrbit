@@ -72,6 +72,24 @@ public class OrgAccessService {
     throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Insufficient role");
   }
 
+  /**
+   * Like {@link #requireRole} but never accepts the legacy anonymous principal. Meta Connect
+   * must always be bound to a real LeadOrbit user even when {@code API_AUTH_REQUIRED=false}.
+   */
+  public String requireAuthenticatedRole(String orgId, String... roles) {
+    UserPrincipal user = requireUser();
+    if ("legacy-local".equals(user.id())) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+    }
+    OrgRole actual = requireOrgRole(orgId);
+    for (String allowed : roles) {
+      if (allowed.equalsIgnoreCase(actual.name())) {
+        return user.id();
+      }
+    }
+    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Insufficient role");
+  }
+
   public String requireMinRole(String orgId, OrgRole min) {
     UserPrincipal user = requireUser();
     if ("legacy-local".equals(user.id())) {
