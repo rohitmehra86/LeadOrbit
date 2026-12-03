@@ -23,17 +23,43 @@
 
 Startup fails on `supabase` / `prod` profiles if production Meta config is invalid.
 
+## Exact Meta Developer Dashboard URLs (production host)
+
+Use your public Render host (example: `https://leadorbit-tsaf.onrender.com`):
+
+| Meta setting | Exact URL |
+|--------------|-----------|
+| Valid OAuth Redirect URI | `https://leadorbit-tsaf.onrender.com/api/v1/meta/oauth/callback` |
+| Deauthorize Callback URL | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/deauthorize` |
+| Data Deletion Request URL | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/data-deletion` |
+| Privacy Policy URL | `https://leadorbit-tsaf.onrender.com/privacy` |
+| Data deletion status (returned by API) | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/data-deletion/status/{confirmation_code}` |
+
+Do **not** change the OAuth callback path — customers return to Next `/app/{orgId}/meta?step=pick&nonce=...`.
+
 ## Meta Developer App checklist
 
 1. Create a **Business** type app at developers.facebook.com.
 2. Add **Marketing API** + **Facebook Login for Business**.
 3. Create a Login for Business configuration; copy config ID → `META_ADS_LOGIN_CONFIG_ID`.
-4. Valid OAuth redirect URI = backend callback URL above.
-5. Privacy Policy URL (App settings): `https://leadorbit-tsaf.onrender.com/privacy`
-   (alias: `/privacy-policy`). Must be a public `https` page that loads without login.
-6. Request App Review for permissions actually used (see below).
-7. Complete Business Verification when required for live ads access.
+4. Set the OAuth redirect + deauthorize + data deletion URLs from the table above.
+5. Privacy Policy URL: `https://leadorbit-tsaf.onrender.com/privacy` (must load without login).
+6. App Review → Permissions and Features: request **Advanced Access** for `public_profile` (required for Facebook Login for Business for users without an app role).
+7. Complete any pending **Data Use Checkup** and **Business Verification** when prompted.
 8. Subscribe webhooks (leadgen) with `META_WEBHOOK_VERIFY_TOKEN`.
+
+## Error: “Facebook Login is currently unavailable for this app as we are updating additional details for this app”
+
+**Root cause is Meta App Dashboard configuration — not LeadOrbit OAuth code.**
+
+Typical causes (in order):
+
+1. Pending **Data Use Checkup** on the app (finish the red checkup in developers.facebook.com).
+2. Missing **Advanced Access** for `public_profile` (and often `email`) under App Review → Permissions and Features. Standard Access only works for people with an app role.
+3. App switched to **Live** without Advanced Access / Business Verification.
+4. Privacy Policy / app details recently saved and Meta still propagating (retry after they show as saved).
+
+LeadOrbit’s OAuth callback (`/api/v1/meta/oauth/callback`) is unchanged. Fix the Meta app checklist above, then retry Connect Meta with a Facebook user that is **not** on the app team to confirm Advanced Access.
 
 ## Permissions (`MetaOAuthService.REQUIRED_PERMISSIONS`)
 

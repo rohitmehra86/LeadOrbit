@@ -20,7 +20,19 @@ CREATE TABLE IF NOT EXISTS lo_meta_connections (
   token_kind VARCHAR(32) DEFAULT 'unknown',
   scopes_json CLOB,
   connection_label VARCHAR(255),
+  meta_user_id VARCHAR(64),
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_meta_data_deletion_requests (
+  id VARCHAR(64) PRIMARY KEY,
+  confirmation_code VARCHAR(64) NOT NULL UNIQUE,
+  meta_user_id VARCHAR(64) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'completed',
+  orgs_affected INT NOT NULL DEFAULT 0,
+  detail CLOB,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  completed_at TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS lo_meta_oauth_pending (
