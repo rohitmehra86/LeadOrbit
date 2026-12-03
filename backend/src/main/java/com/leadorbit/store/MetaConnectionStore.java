@@ -6,8 +6,10 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,7 +36,8 @@ public class MetaConnectionStore {
       String connectedByUserId,
       String tokenKind,
       String scopesJson,
-      String connectionLabel) {}
+      String connectionLabel,
+      String metaUserId) {}
 
   public record PublicConnection(
       String orgId,
@@ -96,6 +99,7 @@ public class MetaConnectionStore {
               lead_gen_form_id = ?, token_expires_at = ?,
               business_id = ?, business_name = ?, ig_user_id = ?, ig_username = ?,
               connected_by_user_id = ?, token_kind = ?, scopes_json = ?, connection_label = ?,
+              meta_user_id = ?,
               updated_at = CURRENT_TIMESTAMP
             WHERE org_id = ?
             """,
@@ -113,6 +117,7 @@ public class MetaConnectionStore {
             connection.tokenKind(),
             connection.scopesJson(),
             connection.connectionLabel(),
+            connection.metaUserId(),
             connection.orgId());
     if (updated == 0) {
       jdbc.update(
@@ -121,8 +126,8 @@ public class MetaConnectionStore {
             org_id, access_token, ad_account_id, page_id, pixel_id,
             lead_gen_form_id, token_expires_at, business_id, business_name,
             ig_user_id, ig_username, connected_by_user_id, token_kind, scopes_json,
-            connection_label, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            connection_label, meta_user_id, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
           """,
           connection.orgId(),
           sealed,
@@ -138,7 +143,8 @@ public class MetaConnectionStore {
           connection.connectedByUserId(),
           connection.tokenKind(),
           connection.scopesJson(),
-          connection.connectionLabel());
+          connection.connectionLabel(),
+          connection.metaUserId());
     }
   }
 
@@ -168,7 +174,8 @@ public class MetaConnectionStore {
             existing == null ? null : existing.connectedByUserId(),
             existing == null ? "unknown" : existing.tokenKind(),
             existing == null ? null : existing.scopesJson(),
-            existing == null ? null : existing.connectionLabel()));
+            existing == null ? null : existing.connectionLabel(),
+            existing == null ? null : existing.metaUserId()));
   }
 
   public Optional<Connection> findSecrets(String orgId) {
@@ -177,29 +184,132 @@ public class MetaConnectionStore {
             """
             SELECT org_id, access_token, ad_account_id, page_id, pixel_id, lead_gen_form_id,
                    token_expires_at, business_id, business_name, ig_user_id, ig_username,
-                   connected_by_user_id, token_kind, scopes_json, connection_label
+                   connected_by_user_id, token_kind, scopes_json, connection_label, meta_user_id
             FROM lo_meta_connections WHERE org_id = ?
             """,
-            (rs, i) ->
-                new Connection(
-                    rs.getString("org_id"),
-                    crypto.decrypt(rs.getString("access_token")),
-                    rs.getString("ad_account_id"),
-                    rs.getString("page_id"),
-                    rs.getString("pixel_id"),
-                    rs.getString("lead_gen_form_id"),
-                    ts(rs.getTimestamp("token_expires_at")),
-                    rs.getString("business_id"),
-                    rs.getString("business_name"),
-                    rs.getString("ig_user_id"),
-                    rs.getString("ig_username"),
-                    rs.getString("connected_by_user_id"),
-                    rs.getString("token_kind"),
-                    rs.getString("scopes_json"),
-                    rs.getString("connection_label")),
+            (rs, i) -> mapConnection(rs),
             orgId)
         .stream()
         .findFirst();
+  }
+
+  public List<Connection> findByMetaUserId(String metaUserId) {
+    if (metaUserId == null || metaUserId.isBlank()) {
+      return List.of();
+    }
+    return jdbc.query(
+        """
+        SELECT org_id, access_token, ad_account_id, page_id, pixel_id, lead_gen_form_id,
+               token_expires_at, business_id, business_name, ig_user_id, ig_username,
+               connected_by_user_id, token_kind, scopes_json, connection_label, meta_user_id
+        FROM lo_meta_connections WHERE meta_user_id = ?
+        """,
+        (rs, i) -> mapConnection(rs),
+        metaUserId);
+  }
+
+  @Transactional
+  public int disconnectByMetaUserId(String metaUserId) {
+    List<Connection> rows = findByMetaUserId(metaUserId);
+    for (Connection c : rows) {
+      disconnect(c.orgId());
+    }
+    return rows.size();
+  }
+
+  public record DataDeletionRequest(
+      String id,
+      String confirmationCode,
+      String metaUserId,
+      String status,
+      int orgsAffected,
+      String detail,
+      Instant createdAt,
+      Instant completedAt) {}
+
+  public DataDeletionRequest createOrGetDeletionRequest(
+      String metaUserId, int orgsAffected, String detail) {
+    Optional<DataDeletionRequest> existing =
+        jdbc
+            .query(
+                """
+                SELECT id, confirmation_code, meta_user_id, status, orgs_affected, detail,
+                       created_at, completed_at
+                FROM lo_meta_data_deletion_requests
+                WHERE meta_user_id = ? AND status IN ('pending', 'completed')
+                ORDER BY created_at DESC
+                """,
+                (rs, i) -> mapDeletion(rs),
+                metaUserId)
+            .stream()
+            .findFirst();
+    if (existing.isPresent()) {
+      return existing.get();
+    }
+    String id = UUID.randomUUID().toString();
+    String code = "del_" + newNonce().substring(0, 24);
+    Instant now = Instant.now();
+    jdbc.update(
+        """
+        INSERT INTO lo_meta_data_deletion_requests
+          (id, confirmation_code, meta_user_id, status, orgs_affected, detail, created_at, completed_at)
+        VALUES (?, ?, ?, 'completed', ?, ?, ?, ?)
+        """,
+        id,
+        code,
+        metaUserId,
+        orgsAffected,
+        detail,
+        Timestamp.from(now),
+        Timestamp.from(now));
+    return new DataDeletionRequest(
+        id, code, metaUserId, "completed", orgsAffected, detail, now, now);
+  }
+
+  public Optional<DataDeletionRequest> findDeletionByCode(String confirmationCode) {
+    return jdbc
+        .query(
+            """
+            SELECT id, confirmation_code, meta_user_id, status, orgs_affected, detail,
+                   created_at, completed_at
+            FROM lo_meta_data_deletion_requests WHERE confirmation_code = ?
+            """,
+            (rs, i) -> mapDeletion(rs),
+            confirmationCode)
+        .stream()
+        .findFirst();
+  }
+
+  private Connection mapConnection(java.sql.ResultSet rs) throws java.sql.SQLException {
+    return new Connection(
+        rs.getString("org_id"),
+        crypto.decrypt(rs.getString("access_token")),
+        rs.getString("ad_account_id"),
+        rs.getString("page_id"),
+        rs.getString("pixel_id"),
+        rs.getString("lead_gen_form_id"),
+        ts(rs.getTimestamp("token_expires_at")),
+        rs.getString("business_id"),
+        rs.getString("business_name"),
+        rs.getString("ig_user_id"),
+        rs.getString("ig_username"),
+        rs.getString("connected_by_user_id"),
+        rs.getString("token_kind"),
+        rs.getString("scopes_json"),
+        rs.getString("connection_label"),
+        rs.getString("meta_user_id"));
+  }
+
+  private static DataDeletionRequest mapDeletion(java.sql.ResultSet rs) throws java.sql.SQLException {
+    return new DataDeletionRequest(
+        rs.getString("id"),
+        rs.getString("confirmation_code"),
+        rs.getString("meta_user_id"),
+        rs.getString("status"),
+        rs.getInt("orgs_affected"),
+        rs.getString("detail"),
+        ts(rs.getTimestamp("created_at")),
+        ts(rs.getTimestamp("completed_at")));
   }
 
   public boolean hasConnection(String orgId) {
@@ -261,7 +371,8 @@ public class MetaConnectionStore {
             existing.connectedByUserId(),
             existing.tokenKind(),
             existing.scopesJson(),
-            existing.connectionLabel()));
+            existing.connectionLabel(),
+            existing.metaUserId()));
   }
 
   public void createPending(String nonce, String orgId, String userId) {

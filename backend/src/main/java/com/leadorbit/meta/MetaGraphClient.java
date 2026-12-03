@@ -294,6 +294,19 @@ public class MetaGraphClient {
         appId + "|" + appSecret);
   }
 
+  /** Facebook user id for the authorized person (used by deauth / data deletion). */
+  public Optional<String> getFacebookUserId(String accessToken) throws Exception {
+    if (MetaDemoSupport.isDemoToken(accessToken)) {
+      return Optional.of("demo_meta_user");
+    }
+    JsonNode me = getAuthed(graphRoot() + "/me?fields=id", accessToken);
+    if (me.has("error")) {
+      return Optional.empty();
+    }
+    String id = textOrNull(me.path("id"));
+    return Optional.ofNullable(id);
+  }
+
   private List<NamedId> paginateNamed(String startUrl, String accessToken) throws Exception {
     List<NamedId> out = new ArrayList<>();
     String url = startUrl;
