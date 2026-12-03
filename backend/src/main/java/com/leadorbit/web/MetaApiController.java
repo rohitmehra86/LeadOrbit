@@ -349,6 +349,9 @@ public class MetaApiController {
       tokenKind = "demo";
     }
 
+    String metaUserId =
+        graph.getFacebookUserId(token).orElse(MetaDemoSupport.isDemoToken(token) ? "demo_meta_user" : null);
+
     connections.markPendingConsumed(nonce, orgId);
     connections.upsert(
         new MetaConnectionStore.Connection(
@@ -366,9 +369,14 @@ public class MetaApiController {
             userId,
             tokenKind,
             null,
-            businessName != null ? businessName : adAccountId));
+            businessName != null ? businessName : adAccountId,
+            metaUserId));
     connections.clearPending(orgId);
-    users.audit(orgId, userId, "meta.oauth.complete", "adAccount=" + adAccountId);
+    users.audit(
+        orgId,
+        userId,
+        "meta.oauth.complete",
+        "adAccount=" + adAccountId + (metaUserId == null ? "" : ";metaUser=" + metaUserId));
     return Map.of(
         "item",
         connections.toPublic(orgId),
@@ -505,7 +513,8 @@ public class MetaApiController {
               conn.connectedByUserId(),
               "demo",
               conn.scopesJson(),
-              conn.connectionLabel()));
+              conn.connectionLabel(),
+              conn.metaUserId()));
       users.audit(orgId, userId, "meta.token.refresh.demo", "ok");
       return Map.of("ok", true, "demoMode", true, "tokenExpiresAt", expires.toString());
     }
@@ -537,7 +546,8 @@ public class MetaApiController {
             conn.connectedByUserId(),
             "long_lived",
             conn.scopesJson(),
-            conn.connectionLabel()));
+            conn.connectionLabel(),
+            conn.metaUserId()));
     users.audit(orgId, userId, "meta.token.refresh", "ok");
     return Map.of("ok", true, "tokenExpiresAt", expires == null ? null : expires.toString());
   }
