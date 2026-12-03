@@ -51,7 +51,10 @@ export default function PrivacyPage() {
           </a>
         </p>
 
-        <p className="mt-10 text-sm">
+        <p className="mt-10 flex flex-wrap gap-4 text-sm">
+          <Link href="/terms" className="font-semibold text-signal-dim">
+            Terms of Service
+          </Link>
           <Link href="/" className="font-semibold text-signal-dim">
             ← Back to LeadOrbit
           </Link>
