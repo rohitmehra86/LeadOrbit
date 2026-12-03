@@ -29,9 +29,11 @@ Startup fails on `supabase` / `prod` profiles if production Meta config is inval
 2. Add **Marketing API** + **Facebook Login for Business**.
 3. Create a Login for Business configuration; copy config ID → `META_ADS_LOGIN_CONFIG_ID`.
 4. Valid OAuth redirect URI = backend callback URL above.
-5. Request App Review for permissions actually used (see below).
-6. Complete Business Verification when required for live ads access.
-7. Subscribe webhooks (leadgen) with `META_WEBHOOK_VERIFY_TOKEN`.
+5. Privacy Policy URL (App settings): `https://leadorbit-tsaf.onrender.com/privacy`
+   (alias: `/privacy-policy`). Must be a public `https` page that loads without login.
+6. Request App Review for permissions actually used (see below).
+7. Complete Business Verification when required for live ads access.
+8. Subscribe webhooks (leadgen) with `META_WEBHOOK_VERIFY_TOKEN`.
 
 ## Permissions (`MetaOAuthService.REQUIRED_PERMISSIONS`)
 
