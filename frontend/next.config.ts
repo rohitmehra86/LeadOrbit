@@ -30,7 +30,8 @@ const nextConfig: NextConfig = {
         source: "/actuator/:path*",
         destination: `${apiProxyTarget}/actuator/:path*`,
       },
-      // /privacy and /privacy-policy are Next.js routes (Meta App Dashboard URLs).
+      // /privacy, /privacy-policy, /terms, /terms-of-service are Next.js routes
+      // (Meta App Dashboard + product legal URLs).
     ];
   },
 };

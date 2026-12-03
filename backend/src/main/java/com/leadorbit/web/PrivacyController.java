@@ -45,6 +45,7 @@ public class PrivacyController {
         with permissions you approve. You can disconnect Meta in LeadOrbit settings.</p>
         <h2>Contact</h2>
         <p>Privacy questions: <a href="mailto:mehr.rohit86@gmail.com">mehr.rohit86@gmail.com</a></p>
+        <p><a href="/terms">Terms of Service</a></p>
       </body>
       </html>
       """;
