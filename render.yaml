@@ -50,6 +50,14 @@ services:
         sync: false
       - key: META_ADS_OAUTH_REDIRECT_URI
         sync: false
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: META_ADS_DEMO_MODE
+        value: "false"
+      - key: META_ADS_ALLOW_ENV_FALLBACK
+        value: "false"
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
 
