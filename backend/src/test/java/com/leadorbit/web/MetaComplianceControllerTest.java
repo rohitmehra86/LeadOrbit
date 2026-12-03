@@ -160,7 +160,8 @@ class MetaComplianceControllerTest {
             "demo",
             null,
             "seed",
-            metaUserId));
+            metaUserId,
+            "Seed Meta User"));
   }
 
   private String seedSecondOrgConnection(String metaUserId) throws Exception {
@@ -201,7 +202,8 @@ class MetaComplianceControllerTest {
             "demo",
             null,
             "seed-b",
-            metaUserId));
+            metaUserId,
+            "Other Meta User"));
     return otherOrg;
   }
 }
