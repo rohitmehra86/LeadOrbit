@@ -103,6 +103,9 @@ public class MetaOAuthService {
           "setupHints",
           setupHints());
     }
+    // Facebook Login for Business: use config_id (not scope). response_type=code with
+    // override_default_response_type=true matches Meta's documented manual login flow.
+    // Do not put App ID in place of a customer Facebook user id — that is resolved via /me later.
     String url =
         "https://www.facebook.com/"
             + meta.graphVersion()
@@ -114,6 +117,7 @@ public class MetaOAuthService {
             + "&state="
             + enc(state)
             + "&response_type=code"
+            + "&override_default_response_type=true"
             + "&config_id="
             + enc(meta.loginConfigId());
     return Map.of(
@@ -125,6 +129,8 @@ public class MetaOAuthService {
         url,
         "redirectUri",
         redirect,
+        "configId",
+        meta.loginConfigId(),
         "setupHints",
         setupHints());
   }

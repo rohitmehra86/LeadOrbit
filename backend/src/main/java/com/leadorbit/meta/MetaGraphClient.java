@@ -294,17 +294,32 @@ public class MetaGraphClient {
         appId + "|" + appSecret);
   }
 
-  /** Facebook user id for the authorized person (used by deauth / data deletion). */
-  public Optional<String> getFacebookUserId(String accessToken) throws Exception {
+  /** Facebook user identity for the authorized person (deauth / data deletion / connection). */
+  public record FacebookUser(String id, String name) {}
+
+  public Optional<FacebookUser> getFacebookUser(String accessToken) throws Exception {
     if (MetaDemoSupport.isDemoToken(accessToken)) {
-      return Optional.of("demo_meta_user");
+      return Optional.of(new FacebookUser("demo_meta_user", "Demo Meta User"));
     }
-    JsonNode me = getAuthed(graphRoot() + "/me?fields=id", accessToken);
+    JsonNode me = getAuthed(graphRoot() + "/me?fields=id,name", accessToken);
     if (me.has("error")) {
       return Optional.empty();
     }
     String id = textOrNull(me.path("id"));
-    return Optional.ofNullable(id);
+    if (id == null) {
+      return Optional.empty();
+    }
+    // Never treat the platform App ID as a customer Facebook user id.
+    if (meta.appId() != null && !meta.appId().isBlank() && meta.appId().equals(id)) {
+      return Optional.empty();
+    }
+    String name = textOrNull(me.path("name"));
+    return Optional.of(new FacebookUser(id, name));
+  }
+
+  /** Facebook user id for the authorized person (used by deauth / data deletion). */
+  public Optional<String> getFacebookUserId(String accessToken) throws Exception {
+    return getFacebookUser(accessToken).map(FacebookUser::id);
   }
 
   private List<NamedId> paginateNamed(String startUrl, String accessToken) throws Exception {

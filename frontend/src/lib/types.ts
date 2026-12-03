@@ -76,6 +76,9 @@ export type MetaPublic = {
   tokenKind?: string | null;
   demoMode?: boolean;
   connectionLabel?: string | null;
+  /** Customer Facebook user id from Graph /me — never the platform App ID. */
+  metaUserId?: string | null;
+  metaUserName?: string | null;
 };
 
 export type Dashboard = {

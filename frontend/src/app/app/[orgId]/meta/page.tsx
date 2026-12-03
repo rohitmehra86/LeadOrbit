@@ -410,6 +410,17 @@ function MetaPageInner() {
           </p>
           {meta.connected ? (
             <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
+              {meta.metaUserName || meta.metaUserId ? (
+                <div className="sm:col-span-2">
+                  <dt className="label">Facebook account</dt>
+                  <dd>
+                    {meta.metaUserName || "Connected user"}
+                    {meta.metaUserId ? (
+                      <span className="text-ink-mute"> ({meta.metaUserId})</span>
+                    ) : null}
+                  </dd>
+                </div>
+              ) : null}
               <div>
                 <dt className="label">Business Portfolio</dt>
                 <dd>

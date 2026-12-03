@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS lo_meta_connections (
   scopes_json CLOB,
   connection_label VARCHAR(255),
   meta_user_id VARCHAR(64),
+  meta_user_name VARCHAR(255),
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

@@ -37,7 +37,8 @@ public class MetaConnectionStore {
       String tokenKind,
       String scopesJson,
       String connectionLabel,
-      String metaUserId) {}
+      String metaUserId,
+      String metaUserName) {}
 
   public record PublicConnection(
       String orgId,
@@ -54,7 +55,9 @@ public class MetaConnectionStore {
       String tokenKind,
       boolean demoMode,
       String connectedByUserId,
-      String connectionLabel) {}
+      String connectionLabel,
+      String metaUserId,
+      String metaUserName) {}
 
   public record PendingOAuth(
       String nonce,
@@ -99,7 +102,7 @@ public class MetaConnectionStore {
               lead_gen_form_id = ?, token_expires_at = ?,
               business_id = ?, business_name = ?, ig_user_id = ?, ig_username = ?,
               connected_by_user_id = ?, token_kind = ?, scopes_json = ?, connection_label = ?,
-              meta_user_id = ?,
+              meta_user_id = ?, meta_user_name = ?,
               updated_at = CURRENT_TIMESTAMP
             WHERE org_id = ?
             """,
@@ -118,6 +121,7 @@ public class MetaConnectionStore {
             connection.scopesJson(),
             connection.connectionLabel(),
             connection.metaUserId(),
+            connection.metaUserName(),
             connection.orgId());
     if (updated == 0) {
       jdbc.update(
@@ -126,8 +130,8 @@ public class MetaConnectionStore {
             org_id, access_token, ad_account_id, page_id, pixel_id,
             lead_gen_form_id, token_expires_at, business_id, business_name,
             ig_user_id, ig_username, connected_by_user_id, token_kind, scopes_json,
-            connection_label, meta_user_id, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            connection_label, meta_user_id, meta_user_name, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
           """,
           connection.orgId(),
           sealed,
@@ -144,7 +148,8 @@ public class MetaConnectionStore {
           connection.tokenKind(),
           connection.scopesJson(),
           connection.connectionLabel(),
-          connection.metaUserId());
+          connection.metaUserId(),
+          connection.metaUserName());
     }
   }
 
@@ -175,7 +180,8 @@ public class MetaConnectionStore {
             existing == null ? "unknown" : existing.tokenKind(),
             existing == null ? null : existing.scopesJson(),
             existing == null ? null : existing.connectionLabel(),
-            existing == null ? null : existing.metaUserId()));
+            existing == null ? null : existing.metaUserId(),
+            existing == null ? null : existing.metaUserName()));
   }
 
   public Optional<Connection> findSecrets(String orgId) {
@@ -184,7 +190,8 @@ public class MetaConnectionStore {
             """
             SELECT org_id, access_token, ad_account_id, page_id, pixel_id, lead_gen_form_id,
                    token_expires_at, business_id, business_name, ig_user_id, ig_username,
-                   connected_by_user_id, token_kind, scopes_json, connection_label, meta_user_id
+                   connected_by_user_id, token_kind, scopes_json, connection_label,
+                   meta_user_id, meta_user_name
             FROM lo_meta_connections WHERE org_id = ?
             """,
             (rs, i) -> mapConnection(rs),
@@ -201,7 +208,8 @@ public class MetaConnectionStore {
         """
         SELECT org_id, access_token, ad_account_id, page_id, pixel_id, lead_gen_form_id,
                token_expires_at, business_id, business_name, ig_user_id, ig_username,
-               connected_by_user_id, token_kind, scopes_json, connection_label, meta_user_id
+               connected_by_user_id, token_kind, scopes_json, connection_label,
+               meta_user_id, meta_user_name
         FROM lo_meta_connections WHERE meta_user_id = ?
         """,
         (rs, i) -> mapConnection(rs),
@@ -297,7 +305,8 @@ public class MetaConnectionStore {
         rs.getString("token_kind"),
         rs.getString("scopes_json"),
         rs.getString("connection_label"),
-        rs.getString("meta_user_id"));
+        rs.getString("meta_user_id"),
+        rs.getString("meta_user_name"));
   }
 
   private static DataDeletionRequest mapDeletion(java.sql.ResultSet rs) throws java.sql.SQLException {
@@ -341,14 +350,32 @@ public class MetaConnectionStore {
                   c.tokenKind(),
                   demo,
                   c.connectedByUserId(),
-                  c.connectionLabel());
+                  c.connectionLabel(),
+                  c.metaUserId(),
+                  c.metaUserName());
             })
         .orElse(emptyPublic(orgId));
   }
 
   public static PublicConnection emptyPublic(String orgId) {
     return new PublicConnection(
-        orgId, null, null, null, null, null, null, null, null, false, null, null, false, null, null);
+        orgId,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        null,
+        false,
+        null,
+        null,
+        null,
+        null);
   }
 
   public void updateLeadAssets(String orgId, String pixelId, String leadGenFormId) {
@@ -372,7 +399,8 @@ public class MetaConnectionStore {
             existing.tokenKind(),
             existing.scopesJson(),
             existing.connectionLabel(),
-            existing.metaUserId()));
+            existing.metaUserId(),
+            existing.metaUserName()));
   }
 
   public void createPending(String nonce, String orgId, String userId) {
