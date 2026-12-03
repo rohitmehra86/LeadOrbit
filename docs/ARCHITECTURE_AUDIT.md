@@ -20,6 +20,7 @@
 | Leads | `/app/orgs/{orgId}/leads` |
 | Public landing | `/p/{orgId}/{slug}` |
 | Privacy | `/privacy` |
+| Terms | `/terms` |
 
 ## Critical security gaps (blocking production SaaS)
 

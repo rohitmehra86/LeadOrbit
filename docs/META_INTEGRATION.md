@@ -33,6 +33,7 @@ Use your public Render host (example: `https://leadorbit-tsaf.onrender.com`):
 | Deauthorize Callback URL | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/deauthorize` |
 | Data Deletion Request URL | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/data-deletion` |
 | Privacy Policy URL | `https://leadorbit-tsaf.onrender.com/privacy` |
+| Terms of Service URL | `https://leadorbit-tsaf.onrender.com/terms` |
 | Data deletion status (returned by API) | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/data-deletion/status/{confirmation_code}` |
 
 Do **not** change the OAuth callback path — customers return to Next `/app/{orgId}/meta?step=pick&nonce=...`.
@@ -44,9 +45,10 @@ Do **not** change the OAuth callback path — customers return to Next `/app/{or
 3. Create a Login for Business configuration; copy config ID → `META_ADS_LOGIN_CONFIG_ID`.
 4. Set the OAuth redirect + deauthorize + data deletion URLs from the table above.
 5. Privacy Policy URL: `https://leadorbit-tsaf.onrender.com/privacy` (must load without login).
-6. App Review → Permissions and Features: request **Advanced Access** for `public_profile` (required for Facebook Login for Business for users without an app role).
-7. Complete any pending **Data Use Checkup** and **Business Verification** when prompted.
-8. Subscribe webhooks (leadgen) with `META_WEBHOOK_VERIFY_TOKEN`.
+6. Terms of Service URL: `https://leadorbit-tsaf.onrender.com/terms` (alias: `/terms-of-service`; must load without login).
+7. App Review → Permissions and Features: request **Advanced Access** for `public_profile` (required for Facebook Login for Business for users without an app role).
+8. Complete any pending **Data Use Checkup** and **Business Verification** when prompted.
+9. Subscribe webhooks (leadgen) with `META_WEBHOOK_VERIFY_TOKEN`.
 
 ## Error: “Facebook Login is currently unavailable for this app as we are updating additional details for this app”
 
