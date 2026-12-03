@@ -90,7 +90,7 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/start")
   public Map<String, Object> start(@PathVariable String orgId) {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
     String nonce = MetaConnectionStore.newNonce();
     if (metaGate.allowDemoConnect()) {
       connections.createPendingWithToken(
@@ -275,7 +275,7 @@ public class MetaApiController {
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/complete")
   public Map<String, Object> complete(
       @PathVariable String orgId, @RequestBody Map<String, String> body) throws Exception {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
     String nonce = body.get("nonce");
     String businessId = blankToNull(body.get("businessId"));
     String businessName = blankToNull(body.get("businessName"));
@@ -349,8 +349,26 @@ public class MetaApiController {
       tokenKind = "demo";
     }
 
-    String metaUserId =
-        graph.getFacebookUserId(token).orElse(MetaDemoSupport.isDemoToken(token) ? "demo_meta_user" : null);
+    var facebookUser = graph.getFacebookUser(token);
+    String metaUserId;
+    String metaUserName;
+    if (MetaDemoSupport.isDemoToken(token)) {
+      metaUserId = facebookUser.map(MetaGraphClient.FacebookUser::id).orElse("demo_meta_user");
+      metaUserName =
+          facebookUser.map(MetaGraphClient.FacebookUser::name).orElse("Demo Meta User");
+    } else {
+      var fb =
+          facebookUser.orElseThrow(
+              () ->
+                  new IllegalArgumentException(
+                      "Could not resolve Facebook user id via Graph /me — reconnect Meta"));
+      metaUserId = fb.id();
+      metaUserName = fb.name();
+      if (metaProps.appId() != null && metaProps.appId().equals(metaUserId)) {
+        throw new IllegalArgumentException(
+            "Invalid Facebook user identity (platform App ID is not a customer user id)");
+      }
+    }
 
     connections.markPendingConsumed(nonce, orgId);
     connections.upsert(
@@ -370,13 +388,18 @@ public class MetaApiController {
             tokenKind,
             null,
             businessName != null ? businessName : adAccountId,
-            metaUserId));
+            metaUserId,
+            metaUserName));
     connections.clearPending(orgId);
     users.audit(
         orgId,
         userId,
         "meta.oauth.complete",
-        "adAccount=" + adAccountId + (metaUserId == null ? "" : ";metaUser=" + metaUserId));
+        "adAccount="
+            + adAccountId
+            + ";metaUser="
+            + metaUserId
+            + (metaUserName == null || metaUserName.isBlank() ? "" : ";metaName=" + metaUserName));
     return Map.of(
         "item",
         connections.toPublic(orgId),
@@ -387,7 +410,7 @@ public class MetaApiController {
   @PatchMapping("/api/v1/orgs/{orgId}/meta/connection")
   public Map<String, Object> patchConnection(
       @PathVariable String orgId, @RequestBody Map<String, String> body) {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
     connections.updateLeadAssets(orgId, body.get("pixelId"), body.get("leadGenFormId"));
     users.audit(orgId, userId, "meta.connection.patch", "pixel/form update");
     return Map.of("item", connections.toPublic(orgId));
@@ -395,7 +418,7 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/disconnect")
   public Map<String, Object> disconnect(@PathVariable String orgId) {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
     connections.disconnect(orgId);
     users.audit(orgId, userId, "meta.oauth.disconnect", "disconnected");
     return Map.of("ok", true);
@@ -490,7 +513,7 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/token/refresh")
   public Map<String, Object> refreshToken(@PathVariable String orgId) {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
     var conn =
         connections
             .findSecrets(orgId)
@@ -514,7 +537,8 @@ public class MetaApiController {
               "demo",
               conn.scopesJson(),
               conn.connectionLabel(),
-              conn.metaUserId()));
+              conn.metaUserId(),
+              conn.metaUserName()));
       users.audit(orgId, userId, "meta.token.refresh.demo", "ok");
       return Map.of("ok", true, "demoMode", true, "tokenExpiresAt", expires.toString());
     }
@@ -547,7 +571,8 @@ public class MetaApiController {
             "long_lived",
             conn.scopesJson(),
             conn.connectionLabel(),
-            conn.metaUserId()));
+            conn.metaUserId(),
+            conn.metaUserName()));
     users.audit(orgId, userId, "meta.token.refresh", "ok");
     return Map.of("ok", true, "tokenExpiresAt", expires == null ? null : expires.toString());
   }
