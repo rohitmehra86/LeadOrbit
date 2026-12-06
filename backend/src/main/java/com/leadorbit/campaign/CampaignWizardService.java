@@ -220,12 +220,7 @@ public class CampaignWizardService {
     pack.put("variants", variants);
     pack.put(
         "leadFormFields",
-        List.of(
-            "Full name",
-            "Phone",
-            "Budget range",
-            "Preferred size",
-            "Buying in: 1 month / 3 months / later"));
+        List.of("Full name", "Email", "Phone", "Budget range", "Preferred size"));
     pack.put(
         "waReply",
         "Hi {name}, thanks for your interest in "

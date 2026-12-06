@@ -25,12 +25,7 @@ export default function CampaignsPage() {
     <div>
       <PageHeader
         title="Campaign management"
-        subtitle="Launch plans persisted for this organization. Status reflects Meta create outcome (typically PAUSED)."
-        actions={
-          <Link className="btn-signal" href={`/app/${orgId}/wizard`}>
-            + New campaign
-          </Link>
-        }
+        subtitle="Launch plans persisted for this organization. Status reflects Meta create outcome (typically PAUSED). Use New campaign in the top bar to launch the wizard."
       />
       {error ? <ErrorBanner message={error} /> : null}
       {items === null ? (

@@ -218,21 +218,26 @@ public class LeadStore {
       String propertyId,
       String notes,
       String nextFollowUp) {
+    // Null field = leave unchanged (stage-only moves). Empty string = clear nullable columns.
     jdbc.update(
         """
         UPDATE lo_leads
         SET stage = COALESCE(?, stage),
-            assigned_user_id = ?,
-            property_id = ?,
-            notes = ?,
-            next_follow_up = ?
+            assigned_user_id = CASE WHEN ? IS NULL THEN assigned_user_id ELSE NULLIF(TRIM(?), '') END,
+            property_id = CASE WHEN ? IS NULL THEN property_id ELSE NULLIF(TRIM(?), '') END,
+            notes = CASE WHEN ? IS NULL THEN notes ELSE ? END,
+            next_follow_up = CASE WHEN ? IS NULL THEN next_follow_up ELSE NULLIF(TRIM(?), '') END
         WHERE org_id = ? AND id = ?
         """,
         stage,
         assignedUserId,
+        assignedUserId == null ? "" : assignedUserId,
         propertyId,
+        propertyId == null ? "" : propertyId,
         notes,
+        notes == null ? "" : notes,
         nextFollowUp,
+        nextFollowUp == null ? "" : nextFollowUp,
         orgId,
         leadId);
     return findLead(orgId, leadId).orElseThrow();
@@ -380,4 +385,5 @@ public class LeadStore {
             "SELECT COUNT(*) FROM lo_meta_launch_plans WHERE org_id = ?", Integer.class, orgId);
     return n == null ? 0 : n;
   }
+
 }

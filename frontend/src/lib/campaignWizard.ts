@@ -311,10 +311,10 @@ export function buildPack(brief: WizardBrief): CampaignPack {
     variants,
     leadFormFields: [
       "Full name",
+      "Email",
       "Phone",
       "Budget range",
       "Preferred size",
-      "Buying in: 1 month / 3 months / later",
     ],
     waReply,
     checks,

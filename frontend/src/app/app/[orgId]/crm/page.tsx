@@ -1,6 +1,13 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import {
+  DragEvent,
+  FormEvent,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -25,6 +32,8 @@ function CrmPageInner() {
   const [activities, setActivities] = useState<Array<Record<string, string>>>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [draggingId, setDraggingId] = useState("");
+  const [dropStage, setDropStage] = useState("");
 
   async function load() {
     if (!token) return;
@@ -107,8 +116,15 @@ function CrmPageInner() {
   }
 
   async function moveStage(leadId: string, stage: string) {
-    if (!token) return;
+    if (!token || !items) return;
+    const current = items.find((l) => l.id === leadId);
+    if (!current || (current.stage || "new") === stage) return;
+
+    const previous = items;
+    setItems(items.map((l) => (l.id === leadId ? { ...l, stage } : l)));
+    setSelectedId(leadId);
     setBusy(true);
+    setError("");
     try {
       await api(`/api/v1/orgs/${orgId}/leads/${leadId}`, {
         method: "PUT",
@@ -116,19 +132,58 @@ function CrmPageInner() {
         body: { stage },
       });
       await load();
-      setSelectedId(leadId);
+      const detail = await api<{ activities: Array<Record<string, string>> }>(
+        `/api/v1/orgs/${orgId}/leads/${leadId}`,
+        { token },
+      );
+      setActivities(detail.activities || []);
     } catch (err) {
+      setItems(previous);
       setError(err instanceof ApiError ? err.message : "Move failed");
     } finally {
       setBusy(false);
     }
   }
 
+  function onCardDragStart(e: DragEvent<HTMLButtonElement>, leadId: string) {
+    e.dataTransfer.setData("text/lead-id", leadId);
+    e.dataTransfer.setData("text/plain", leadId);
+    e.dataTransfer.effectAllowed = "move";
+    setDraggingId(leadId);
+  }
+
+  function onCardDragEnd() {
+    setDraggingId("");
+    setDropStage("");
+  }
+
+  function onColumnDragOver(e: DragEvent<HTMLDivElement>, stageId: string) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    if (dropStage !== stageId) setDropStage(stageId);
+  }
+
+  function onColumnDragLeave(e: DragEvent<HTMLDivElement>, stageId: string) {
+    const related = e.relatedTarget as Node | null;
+    if (related && e.currentTarget.contains(related)) return;
+    if (dropStage === stageId) setDropStage("");
+  }
+
+  function onColumnDrop(e: DragEvent<HTMLDivElement>, stageId: string) {
+    e.preventDefault();
+    const leadId =
+      e.dataTransfer.getData("text/lead-id") || e.dataTransfer.getData("text/plain");
+    setDraggingId("");
+    setDropStage("");
+    if (!leadId) return;
+    void moveStage(leadId, stageId);
+  }
+
   return (
     <div className="animate-rise">
       <PageHeader
         title="CRM pipeline"
-        subtitle="Kanban by stage. Select a lead to update notes, follow-ups and activity."
+        subtitle="Drag leads between stages, or use the stage buttons. Select a lead for notes and follow-ups."
       />
       {error ? <ErrorBanner message={error} /> : null}
       {items === null ? (
@@ -140,43 +195,85 @@ function CrmPageInner() {
         />
       ) : (
         <div className="space-y-4">
-          <div className="flex gap-3 overflow-x-auto pb-2">
-            {CRM_STAGES.map((s) => (
-              <div
-                key={s.id}
-                className="panel flex w-[240px] shrink-0 flex-col bg-electric-mist/40"
-              >
-                <div className="flex items-center justify-between border-b border-slate-line px-3 py-2.5">
-                  <p className="text-xs font-semibold uppercase tracking-[0.06em] text-slate-mute">
-                    {s.label}
-                  </p>
-                  <span className="rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold text-ink">
-                    {byStage[s.id]?.length || 0}
-                  </span>
-                </div>
-                <div className="max-h-[52vh] space-y-2 overflow-y-auto p-2">
-                  {(byStage[s.id] || []).map((l) => (
-                    <button
-                      key={l.id}
-                      type="button"
-                      onClick={() => setSelectedId(l.id)}
-                      className={`w-full rounded-lg border bg-white p-3 text-left shadow-soft transition ${
-                        selectedId === l.id
-                          ? "border-electric ring-2 ring-electric/20"
-                          : "border-slate-line hover:border-electric/40"
+          <p className="text-sm text-slate-mute">
+            Drag a lead card onto another column to change stage. Open stages and closed (Won / Lost) are
+            both shown below.
+          </p>
+          {(
+            [
+              {
+                title: "Open pipeline",
+                stages: CRM_STAGES.filter((s) => s.id !== "won" && s.id !== "lost"),
+              },
+              {
+                title: "Closed",
+                stages: CRM_STAGES.filter((s) => s.id === "won" || s.id === "lost"),
+              },
+            ] as const
+          ).map((group) => (
+            <div key={group.title} className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-mute">
+                {group.title}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                {group.stages.map((s) => {
+                  const isDropTarget = dropStage === s.id;
+                  return (
+                    <div
+                      key={s.id}
+                      onDragOver={(e) => onColumnDragOver(e, s.id)}
+                      onDragLeave={(e) => onColumnDragLeave(e, s.id)}
+                      onDrop={(e) => onColumnDrop(e, s.id)}
+                      className={`panel flex min-h-[180px] flex-col transition ${
+                        isDropTarget
+                          ? "border-electric bg-electric/10 ring-2 ring-electric/30"
+                          : "bg-electric-mist/40"
                       }`}
                     >
-                      <p className="text-sm font-semibold text-ink">{l.fullName || "Unnamed"}</p>
-                      <p className="mt-1 truncate text-xs text-slate-mute">
-                        {l.phone || l.email || "No contact"}
-                      </p>
-                      <p className="mt-2 text-[11px] text-slate-mute">{l.source || "—"}</p>
-                    </button>
-                  ))}
-                </div>
+                      <div className="flex items-center justify-between border-b border-slate-line px-3 py-2.5">
+                        <p className="text-xs font-semibold uppercase tracking-[0.06em] text-slate-mute">
+                          {s.label}
+                        </p>
+                        <span className="rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold text-ink">
+                          {byStage[s.id]?.length || 0}
+                        </span>
+                      </div>
+                      <div className="max-h-[40vh] min-h-[100px] space-y-2 overflow-y-auto p-2">
+                        {(byStage[s.id] || []).map((l) => (
+                          <button
+                            key={l.id}
+                            type="button"
+                            draggable
+                            onDragStart={(e) => onCardDragStart(e, l.id)}
+                            onDragEnd={onCardDragEnd}
+                            onClick={() => setSelectedId(l.id)}
+                            className={`w-full cursor-grab rounded-lg border bg-white p-3 text-left shadow-soft transition active:cursor-grabbing ${
+                              selectedId === l.id
+                                ? "border-electric ring-2 ring-electric/20"
+                                : "border-slate-line hover:border-electric/40"
+                            } ${draggingId === l.id ? "opacity-50" : ""}`}
+                          >
+                            <p className="text-sm font-semibold text-ink">
+                              {l.fullName || "Unnamed"}
+                            </p>
+                            <p className="mt-1 truncate text-xs text-slate-mute">
+                              {l.phone || l.email || "No contact"}
+                            </p>
+                            <p className="mt-2 text-[11px] text-slate-mute">{l.source || "—"}</p>
+                          </button>
+                        ))}
+                        {(byStage[s.id] || []).length === 0 ? (
+                          <p className="px-1 py-6 text-center text-xs text-slate-mute">
+                            Drop leads here
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
 
           {selected ? (
             <div className="panel grid gap-6 p-5 lg:grid-cols-2">
@@ -190,7 +287,13 @@ function CrmPageInner() {
                 </p>
                 <div>
                   <label className="label">Stage</label>
-                  <select className="field" name="stage" defaultValue={selected.stage || "new"} key={selected.id}>
+                  <select
+                    className="field"
+                    name="stage"
+                    value={selected.stage || "new"}
+                    key={`${selected.id}-${selected.stage || "new"}`}
+                    onChange={(e) => moveStage(selected.id, e.target.value)}
+                  >
                     {CRM_STAGES.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.label}
@@ -213,7 +316,12 @@ function CrmPageInner() {
                 </div>
                 <div>
                   <label className="label">Notes</label>
-                  <textarea className="field min-h-24" name="notes" defaultValue={selected.notes || ""} key={`n-${selected.id}`} />
+                  <textarea
+                    className="field min-h-24"
+                    name="notes"
+                    defaultValue={selected.notes || ""}
+                    key={`n-${selected.id}`}
+                  />
                 </div>
                 <div>
                   <label className="label">Next follow-up</label>
@@ -243,7 +351,10 @@ function CrmPageInner() {
                     <li className="text-slate-mute">No activity yet.</li>
                   ) : (
                     activities.map((a, i) => (
-                      <li key={i} className="rounded-lg border border-slate-line bg-electric-mist/40 px-3 py-2">
+                      <li
+                        key={a.id || String(i)}
+                        className="rounded-lg border border-slate-line bg-electric-mist/40 px-3 py-2"
+                      >
                         <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">
                           {a.activityType || a.type || "note"}
                         </p>

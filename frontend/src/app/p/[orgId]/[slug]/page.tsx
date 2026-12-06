@@ -48,6 +48,8 @@ export default function PublicLandingPage() {
           fullName: String(fd.get("fullName")),
           email: String(fd.get("email")),
           phone: String(fd.get("phone") || ""),
+          budgetRange: String(fd.get("budgetRange") || ""),
+          preferredSize: String(fd.get("preferredSize") || ""),
           pageId: page.id,
           campaignId: page.campaignId || "",
         },
@@ -115,6 +117,27 @@ export default function PublicLandingPage() {
               <div>
                 <label className="label">Phone</label>
                 <input className="field" name="phone" autoComplete="tel" />
+              </div>
+              <div>
+                <label className="label">Budget range</label>
+                <select className="field" name="budgetRange" defaultValue="">
+                  <option value="">Select…</option>
+                  <option value="Under 40L">Under ₹40 lakh</option>
+                  <option value="40-60L">₹40–60 lakh</option>
+                  <option value="60-90L">₹60–90 lakh</option>
+                  <option value="90L+">₹90 lakh+</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Preferred size</label>
+                <select className="field" name="preferredSize" defaultValue="">
+                  <option value="">Select…</option>
+                  <option value="1 BHK">1 BHK</option>
+                  <option value="2 BHK">2 BHK</option>
+                  <option value="3 BHK">3 BHK</option>
+                  <option value="4 BHK+">4 BHK+</option>
+                  <option value="Plot">Plot</option>
+                </select>
               </div>
               <button className="btn-primary w-full" disabled={busy}>
                 {busy ? "Sending…" : "Request details"}
