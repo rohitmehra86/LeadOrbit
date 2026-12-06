@@ -23,6 +23,7 @@ export default function MarketingPage() {
   const [plan, setPlan] = useState<Record<string, unknown> | null>(null);
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [analytics, setAnalytics] = useState<Record<string, unknown> | null>(null);
   const [form, setForm] = useState({
     name: "Flat by VRS — Rajpura Leads",
     geo: "Rajpura",
@@ -54,6 +55,13 @@ export default function MarketingPage() {
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (!token || !orgId) return;
+    api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/marketing-analytics`, { token })
+      .then((r) => setAnalytics(r))
+      .catch(() => setAnalytics(null));
+  }, [token, orgId]);
 
   function applyTemplate(key: string) {
     const t = templates.find((x) => x.id === key);
@@ -127,6 +135,69 @@ export default function MarketingPage() {
         subtitle="Prepare a PAUSED Meta website-lead campaign, review the plan, then approve to create objects in Ads Manager."
       />
       {error ? <ErrorBanner message={error} /> : null}
+
+      {analytics ? (
+        <div className="panel mb-6 space-y-3 p-5">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold text-ink">Campaign analytics</h2>
+              <p className="text-xs text-slate-mute">
+                Metrics shown only when Meta returns them. Missing values stay unavailable — never
+                invented.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              onClick={() => {
+                if (!token) return;
+                api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/marketing-analytics`, {
+                  token,
+                })
+                  .then((r) => setAnalytics(r))
+                  .catch((e) =>
+                    setError(e instanceof ApiError ? e.message : "Analytics refresh failed"),
+                  );
+              }}
+            >
+              Refresh
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(
+              [
+                ["leadsTotal", "Leads"],
+                ["spendTotal", "Spend"],
+                ["impressionsTotal", "Impressions"],
+                ["clicksTotal", "Clicks"],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key} className="rounded-lg border border-slate-line bg-white px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide text-slate-mute">{label}</p>
+                <p className="mt-1 text-lg font-semibold text-ink">
+                  {analytics[key] == null ? "Unavailable" : String(analytics[key])}
+                </p>
+              </div>
+            ))}
+          </div>
+          {Array.isArray(analytics.recommendations) &&
+          (analytics.recommendations as unknown[]).length > 0 ? (
+            <ul className="space-y-2 text-sm">
+              {(analytics.recommendations as Array<Record<string, unknown>>).map((r, i) => (
+                <li
+                  key={String(r.campaignId || i)}
+                  className="rounded-lg border border-slate-line bg-electric-mist/40 px-3 py-2"
+                >
+                  <p className="font-medium">{String(r.recommendation || "")}</p>
+                  <p className="mt-1 text-xs text-slate-mute">
+                    Evidence: {String(r.evidence || "—")} · Assumption: {String(r.assumption || "—")}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
 
       <form onSubmit={prepare} className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="panel space-y-4 p-5">

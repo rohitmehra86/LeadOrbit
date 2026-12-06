@@ -22,22 +22,29 @@ public class SupabaseStorageService {
   private static final Set<String> ALLOWED =
       Set.of("image/jpeg", "image/png", "image/webp", "application/pdf", "video/mp4");
 
-  public record UploadResult(boolean ok, String path, String publicUrl, String error) {}
+  public record UploadResult(boolean ok, String path, String publicUrl, String signedUrl, String error) {
+    public UploadResult(boolean ok, String path, String publicUrl, String error) {
+      this(ok, path, publicUrl, null, error);
+    }
+  }
 
   private final ObjectMapper mapper;
   private final String supabaseUrl;
   private final String serviceKey;
   private final String bucket;
+  private final boolean preferSignedUrls;
 
   public SupabaseStorageService(
       ObjectMapper mapper,
       @Value("${leadorbit.supabase.url:}") String supabaseUrl,
       @Value("${leadorbit.supabase.service-role-key:}") String serviceKey,
-      @Value("${leadorbit.supabase.storage-bucket:leadorbit-media}") String bucket) {
+      @Value("${leadorbit.supabase.storage-bucket:leadorbit-media}") String bucket,
+      @Value("${leadorbit.supabase.prefer-signed-urls:true}") boolean preferSignedUrls) {
     this.mapper = mapper;
     this.supabaseUrl = supabaseUrl == null ? "" : supabaseUrl.replaceAll("/$", "");
     this.serviceKey = serviceKey == null ? "" : serviceKey.trim();
     this.bucket = bucket;
+    this.preferSignedUrls = preferSignedUrls;
   }
 
   public boolean configured() {
@@ -83,13 +90,67 @@ public class SupabaseStorageService {
     HttpResponse<String> response =
         HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
     if (response.statusCode() >= 300) {
-      return new UploadResult(false, null, null, "storage_http_" + response.statusCode());
+      return new UploadResult(false, null, null, null, "storage_http_" + response.statusCode());
     }
     String publicUrl = supabaseUrl + "/storage/v1/object/public/" + bucket + "/" + path;
-    return new UploadResult(true, path, publicUrl, null);
+    String signed = null;
+    if (preferSignedUrls) {
+      signed = createSignedUrl(path, 3600).orElse(null);
+    }
+    // Prefer signed URL for app consumption when available; keep path for ACL checks.
+    String served = signed != null ? signed : publicUrl;
+    return new UploadResult(true, path, served, signed, null);
+  }
+
+  /** Creates a time-limited signed URL. Empty if Storage rejects (e.g. public-only bucket). */
+  public java.util.Optional<String> createSignedUrl(String path, int expiresSeconds) {
+    if (!configured() || path == null || path.isBlank()) {
+      return java.util.Optional.empty();
+    }
+    try {
+      String payload =
+          mapper.writeValueAsString(Map.of("expiresIn", Math.max(60, expiresSeconds)));
+      HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(
+                  URI.create(
+                      supabaseUrl
+                          + "/storage/v1/object/sign/"
+                          + bucket
+                          + "/"
+                          + path))
+              .timeout(Duration.ofSeconds(20))
+              .header("Authorization", "Bearer " + serviceKey)
+              .header("apikey", serviceKey)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString(payload))
+              .build();
+      HttpResponse<String> response =
+          HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() >= 300) {
+        return java.util.Optional.empty();
+      }
+      JsonNode root = mapper.readTree(response.body());
+      String signedPath = root.path("signedURL").asText(root.path("signedUrl").asText(""));
+      if (signedPath.isBlank()) {
+        return java.util.Optional.empty();
+      }
+      if (signedPath.startsWith("http")) {
+        return java.util.Optional.of(signedPath);
+      }
+      return java.util.Optional.of(supabaseUrl + "/storage/v1" + signedPath);
+    } catch (Exception e) {
+      return java.util.Optional.empty();
+    }
   }
 
   public Map<String, Object> status() {
-    return Map.of("configured", configured(), "bucket", bucket);
+    return Map.of(
+        "configured",
+        configured(),
+        "bucket",
+        bucket,
+        "preferSignedUrls",
+        preferSignedUrls);
   }
 }

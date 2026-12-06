@@ -20,11 +20,24 @@ export type Property = {
   id: string;
   orgId: string;
   name: string;
+  propertyType?: string | null;
   location?: string | null;
+  addressLine?: string | null;
   priceLabel?: string | null;
   description?: string | null;
   imageUrl?: string | null;
   status: string;
+  bedrooms?: number | null;
+  bathrooms?: number | null;
+  areaLabel?: string | null;
+  amenities?: string | null;
+  developerName?: string | null;
+  reraNumber?: string | null;
+  projectStatus?: string | null;
+  brochureUrl?: string | null;
+  videoUrl?: string | null;
+  photosJson?: string | null;
+  documentsJson?: string | null;
   createdAt: string;
 };
 

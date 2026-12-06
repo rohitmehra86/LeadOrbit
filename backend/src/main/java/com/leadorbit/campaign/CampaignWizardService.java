@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.billing.QuotaService;
 import com.leadorbit.meta.CreativeTemplates;
 import com.leadorbit.meta.MetaLaunchService;
+import com.leadorbit.meta.MetaTargetingAdapter;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.UserStore;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ public class CampaignWizardService {
   private final OrgAccessService access;
   private final QuotaService quotas;
   private final MetaLaunchService launch;
+  private final MetaTargetingAdapter targetingAdapter;
   private final UserStore users;
   private final JdbcTemplate jdbc;
   private final ObjectMapper mapper;
@@ -33,12 +35,14 @@ public class CampaignWizardService {
       OrgAccessService access,
       QuotaService quotas,
       MetaLaunchService launch,
+      MetaTargetingAdapter targetingAdapter,
       UserStore users,
       JdbcTemplate jdbc,
       ObjectMapper mapper) {
     this.access = access;
     this.quotas = quotas;
     this.launch = launch;
+    this.targetingAdapter = targetingAdapter;
     this.users = users;
     this.jdbc = jdbc;
     this.mapper = mapper;
@@ -256,6 +260,16 @@ public class CampaignWizardService {
   @SuppressWarnings("unchecked")
   public Map<String, Object> launch(
       String orgId, Map<String, Object> brief, String variantId, boolean approve) throws Exception {
+    return launch(orgId, brief, variantId, approve, false);
+  }
+
+  public Map<String, Object> launch(
+      String orgId,
+      Map<String, Object> brief,
+      String variantId,
+      boolean approve,
+      boolean approvePolygonConversion)
+      throws Exception {
     String userId = access.requireMembership(orgId);
     quotas.assertCanLaunchCampaign(orgId);
 
@@ -269,12 +283,27 @@ public class CampaignWizardService {
       }
     }
 
+    String audienceJson = str(brief.get("audienceJson"), "");
+    Map<String, Object> targeting =
+        audienceJson.isBlank()
+            ? Map.of()
+            : targetingAdapter.adapt(audienceJson, approvePolygonConversion);
+    if (!targeting.isEmpty() && Boolean.FALSE.equals(targeting.get("readyForMeta"))) {
+      throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+          "Audience contains polygons that Meta cannot target. Approve a radius conversion or remove polygons before publish.");
+    }
+
     Map<String, Object> draft = new LinkedHashMap<>((Map<String, Object>) pack.get("metaLaunchDraft"));
     draft.put("primaryText", chosen.get("primaryText"));
     draft.put("headline", chosen.get("headline"));
     draft.put("description", chosen.get("description"));
     draft.put("callToAction", chosen.get("metaCta"));
     draft.put("templateId", "local_proof");
+    if (!targeting.isEmpty()) {
+      draft.put("metaTargeting", targeting);
+      draft.put("specialAdCategories", List.of("HOUSING"));
+    }
 
     Map<String, Object> plan = launch.prepare(orgId, draft);
     plan.put("wizardVariantId", chosen.get("id"));
@@ -282,6 +311,7 @@ public class CampaignWizardService {
     plan.put("wizardBrief", brief);
     plan.put("audienceLine", pack.get("audienceLine"));
     plan.put("waReply", pack.get("waReply"));
+    plan.put("metaTargeting", targeting);
 
     String proposalId = UUID.randomUUID().toString();
     String status = "prepared";

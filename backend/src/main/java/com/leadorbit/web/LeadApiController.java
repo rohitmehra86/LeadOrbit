@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.billing.QuotaService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.LeadStore;
+import com.leadorbit.store.NotificationStore;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -23,13 +24,19 @@ public class LeadApiController {
   private final ObjectMapper mapper;
   private final OrgAccessService access;
   private final QuotaService quotas;
+  private final NotificationStore notifications;
 
   public LeadApiController(
-      LeadStore leads, ObjectMapper mapper, OrgAccessService access, QuotaService quotas) {
+      LeadStore leads,
+      ObjectMapper mapper,
+      OrgAccessService access,
+      QuotaService quotas,
+      NotificationStore notifications) {
     this.leads = leads;
     this.mapper = mapper;
     this.access = access;
     this.quotas = quotas;
+    this.notifications = notifications;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/leads")
@@ -109,6 +116,15 @@ public class LeadApiController {
     var lead =
         leads.createLead(
             orgId, campaignId, pageId, fullName, email, phone, mapper.writeValueAsString(body));
+    try {
+      notifications.notifyOrg(
+          orgId,
+          "lead",
+          "New website lead",
+          (fullName == null ? "Lead" : fullName) + " submitted a landing form");
+    } catch (Exception ignored) {
+      // Never fail lead capture on notification errors
+    }
     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("item", lead));
   }
 

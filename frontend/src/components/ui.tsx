@@ -150,3 +150,91 @@ export function Panel({
     </section>
   );
 }
+
+export function ConfirmDialog({
+  open,
+  title,
+  body,
+  confirmLabel = "Confirm",
+  danger,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  body: string;
+  confirmLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-graphite/50 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        className="w-full max-w-md rounded-xl border border-slate-line bg-white p-5 shadow-lg"
+      >
+        <h3 id="confirm-title" className="text-lg font-semibold text-ink">
+          {title}
+        </h3>
+        <p className="mt-2 text-sm text-slate-mute">{body}</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className="btn-ghost" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={danger ? "btn-signal bg-danger hover:bg-danger" : "btn-signal"}
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy ? "Working…" : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ToastStack({
+  items,
+  onDismiss,
+}: {
+  items: Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>;
+  onDismiss: (id: string) => void;
+}) {
+  if (!items.length) return null;
+  return (
+    <div className="pointer-events-none fixed bottom-4 right-4 z-[90] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2">
+      {items.map((t) => (
+        <div
+          key={t.id}
+          className={clsx(
+            "pointer-events-auto rounded-lg border px-4 py-3 text-sm shadow-lg",
+            t.tone === "error"
+              ? "border-danger/30 bg-danger-soft text-danger"
+              : t.tone === "ok"
+                ? "border-success/30 bg-success-soft text-success"
+                : "border-slate-line bg-white text-ink",
+          )}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <p>{t.message}</p>
+            <button
+              type="button"
+              className="text-xs font-semibold opacity-70"
+              onClick={() => onDismiss(t.id)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

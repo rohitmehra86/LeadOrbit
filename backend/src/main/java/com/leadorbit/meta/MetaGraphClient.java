@@ -208,6 +208,16 @@ public class MetaGraphClient {
     return id;
   }
 
+  /** Updates an existing Graph object (e.g. campaign status). */
+  public JsonNode updateObject(String objectId, String accessToken, Map<String, Object> body)
+      throws Exception {
+    JsonNode root = postForm(graphRoot() + "/" + objectId, accessToken, body);
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError(objectId, root.path("error")));
+    }
+    return root;
+  }
+
   public String uploadAdImage(String actId, String accessToken, String bytesBase64, String filename)
       throws Exception {
     String act = MetaIds.normalizeActId(actId);

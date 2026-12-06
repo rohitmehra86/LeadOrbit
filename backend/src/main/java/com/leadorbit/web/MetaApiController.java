@@ -456,6 +456,22 @@ public class MetaApiController {
     throw new IllegalArgumentException("action must be prepare or approve");
   }
 
+  @PostMapping("/api/v1/orgs/{orgId}/meta/campaigns/{metaCampaignId}/status")
+  public Map<String, Object> setCampaignStatus(
+      @PathVariable String orgId,
+      @PathVariable String metaCampaignId,
+      @RequestBody Map<String, Object> body)
+      throws Exception {
+    String userId = access.requireRole(orgId, "owner", "admin", "manager");
+    String status = String.valueOf(body.getOrDefault("status", "PAUSED"));
+    boolean confirm =
+        Boolean.TRUE.equals(body.get("confirmActivate"))
+            || "true".equalsIgnoreCase(String.valueOf(body.get("confirmActivate")));
+    Map<String, Object> result = launch.setCampaignStatus(orgId, metaCampaignId, status, confirm);
+    users.audit(orgId, userId, "meta.campaign.status", metaCampaignId + ":" + status);
+    return result;
+  }
+
   @GetMapping("/api/v1/orgs/{orgId}/meta/insights")
   public Map<String, Object> insights(
       @PathVariable String orgId, @RequestParam(required = false) String datePreset)

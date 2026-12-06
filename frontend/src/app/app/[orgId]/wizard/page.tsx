@@ -6,6 +6,15 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ErrorBanner } from "@/components/ui";
+import { AudienceMapEditor } from "@/components/audience/AudienceMapEditor";
+import {
+  AudienceFeatureCollection,
+  AudienceRegion,
+  fcFromRegions,
+  regionsFromFc,
+  seedPuneDemoRegions,
+} from "@/lib/audienceRegions";
+import type { Property } from "@/lib/types";
 import {
   BHKS,
   BUYERS,
@@ -14,13 +23,14 @@ import {
   HOURS,
   LANGS,
   PROPERTY_TYPES,
-  RADII,
   STATUSES,
+  WIZARD_STEPS,
   WizardBrief,
   buildPack,
   defaultBrief,
   formatDisplayRange,
   storageKey,
+  suggestObjective,
 } from "@/lib/campaignWizard";
 import clsx from "clsx";
 
@@ -58,7 +68,7 @@ function StepPill({
   active,
   done,
 }: {
-  n: string;
+  n: number;
   label: string;
   active: boolean;
   done: boolean;
@@ -66,22 +76,32 @@ function StepPill({
   return (
     <div
       className={clsx(
-        "flex items-center gap-2.5 rounded-full border px-4 py-2.5",
-        active ? "border-signal-dim bg-white" : "border-ink/15 bg-mist/80",
+        "flex items-center gap-2 rounded-full border px-3 py-2",
+        active ? "border-signal-dim bg-white shadow-sm" : "border-ink/15 bg-mist/80",
       )}
     >
       <span
         className={clsx(
-          "inline-flex h-[26px] w-[26px] items-center justify-center rounded-full text-[13px] font-extrabold",
+          "inline-flex h-[24px] w-[24px] items-center justify-center rounded-full text-[12px] font-extrabold",
           active || done ? "bg-signal-dim text-white" : "bg-white text-ink-mute",
         )}
       >
         {done ? "✓" : n}
       </span>
-      <span className="text-[15px] font-bold">{label}</span>
+      <span className="hidden text-[13px] font-bold sm:inline">{label}</span>
     </div>
   );
 }
+
+const OBJECTIVE_GOALS = GOALS.filter(
+  (g) =>
+    ![
+      "Get leads",
+      "Site visits",
+      "Launch awareness",
+      "Clear inventory",
+    ].includes(g),
+);
 
 export default function CampaignWizardPage() {
   const { orgId } = useParams<{ orgId: string }>();
@@ -94,14 +114,32 @@ export default function CampaignWizardPage() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [properties, setProperties] = useState<Property[]>([]);
+  const [regions, setRegions] = useState<AudienceRegion[]>([]);
+  const [draftId, setDraftId] = useState("");
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [creativeNote, setCreativeNote] = useState("");
 
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(storageKey(orgId));
       if (raw) {
-        const parsed = JSON.parse(raw) as { brief?: WizardBrief; step?: number };
+        const parsed = JSON.parse(raw) as {
+          brief?: WizardBrief;
+          step?: number;
+          draftId?: string;
+        };
         if (parsed.brief) setBrief({ ...defaultBrief(), ...parsed.brief });
-        if (parsed.step) setStep(parsed.step);
+        if (parsed.step) setStep(Math.min(6, Math.max(1, parsed.step)));
+        if (parsed.draftId) setDraftId(parsed.draftId);
+        if (parsed.brief?.audienceJson) {
+          try {
+            const fc = JSON.parse(parsed.brief.audienceJson) as AudienceFeatureCollection;
+            setRegions(regionsFromFc(fc));
+          } catch {
+            /* ignore */
+          }
+        }
       }
     } catch {
       /* ignore */
@@ -111,8 +149,44 @@ export default function CampaignWizardPage() {
 
   useEffect(() => {
     if (!hydrated) return;
-    sessionStorage.setItem(storageKey(orgId), JSON.stringify({ brief, step }));
-  }, [brief, step, orgId, hydrated]);
+    const audienceJson = JSON.stringify(fcFromRegions(regions));
+    const next = { ...brief, audienceJson };
+    sessionStorage.setItem(storageKey(orgId), JSON.stringify({ brief: next, step, draftId }));
+  }, [brief, step, orgId, hydrated, regions, draftId]);
+
+  useEffect(() => {
+    if (!token) return;
+    api<{ items: Property[] }>(`/api/v1/orgs/${orgId}/properties`, { token })
+      .then((r) => setProperties(r.items || []))
+      .catch(() => setProperties([]));
+    api<{ configured: boolean }>(`/api/v1/orgs/${orgId}/ai/status`, { token })
+      .then((s) => setAiConfigured(s.configured))
+      .catch(() => setAiConfigured(false));
+    api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts/latest`, { token })
+      .then((d) => {
+        if (d.empty) return;
+        if (d.id) setDraftId(String(d.id));
+        if (typeof d.briefJson === "string" && d.briefJson !== "{}") {
+          try {
+            const remote = JSON.parse(String(d.briefJson)) as WizardBrief;
+            setBrief((b) => ({ ...b, ...remote }));
+          } catch {
+            /* ignore */
+          }
+        }
+        if (typeof d.audienceJson === "string") {
+          try {
+            setRegions(regionsFromFc(JSON.parse(String(d.audienceJson)) as AudienceFeatureCollection));
+          } catch {
+            /* ignore */
+          }
+        }
+        if (typeof d.step === "number") setStep(Math.min(6, Math.max(1, d.step)));
+      })
+      .catch(() => {
+        /* drafts optional */
+      });
+  }, [orgId, token]);
 
   const pack = useMemo(() => buildPack(brief), [brief]);
   const preview = pack.variants.find((v) => v.id === selectedVariant) || pack.variants[0];
@@ -131,26 +205,62 @@ export default function CampaignWizardPage() {
     });
   }
 
+  function applyProperty(p: Property) {
+    const suggested = suggestObjective({
+      status: p.status === "ready" ? "Ready to move" : brief.status,
+      offer: brief.offer,
+      ptype: brief.ptype,
+    });
+    setBrief((b) => ({
+      ...b,
+      propertyId: p.id,
+      project: p.name,
+      city: (p.location || b.city).split(",")[0].trim() || b.city,
+      price: (p.priceLabel || "").replace(/[^\d.]/g, "") || b.price,
+      goalAiSuggested: suggested,
+      goal: b.goal || suggested,
+      campaignName: b.campaignName || `${p.name} · ${suggested}`,
+    }));
+  }
+
   const canContinue =
     step === 1
       ? Boolean(brief.project.trim() && brief.city.trim() && brief.price.trim())
       : step === 2
-        ? Boolean(brief.city.trim() && brief.goal)
-        : brief.budget >= 500;
+        ? Boolean(brief.goal)
+        : step === 3
+          ? regions.length > 0
+          : step === 4
+            ? brief.budget >= 500
+            : true;
 
-  async function saveDraft() {
+  async function persistDraft(silent = false) {
     if (!token) return;
     setBusy(true);
     setError("");
     try {
+      const audienceJson = JSON.stringify(fcFromRegions(regions));
+      const briefPayload = { ...brief, audienceJson };
       await api(`/api/v1/orgs/${orgId}/campaign-wizard/draft`, {
         method: "POST",
         token,
-        body: { brief },
+        body: { brief: briefPayload },
       });
-      setPhase("questions");
-      setError("");
-      alert("Draft saved. You can leave and come back — answers stay on this device too.");
+      const saved = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts`, {
+        method: "PUT",
+        token,
+        body: {
+          id: draftId || undefined,
+          propertyId: brief.propertyId,
+          title: brief.campaignName || brief.project,
+          step,
+          briefJson: JSON.stringify(briefPayload),
+          audienceJson,
+          creativeJson: JSON.stringify({ tone: brief.creativeTone, autoCreative: brief.autoCreative }),
+        },
+      });
+      if (saved.id) setDraftId(String(saved.id));
+      if (!silent) alert("Draft saved. Audience GeoJSON and answers will restore after reload.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save draft");
     } finally {
@@ -163,10 +273,22 @@ export default function CampaignWizardPage() {
     setBusy(true);
     setError("");
     try {
+      const audienceJson = JSON.stringify(fcFromRegions(regions));
+      const primary = regions.find((r) => r.regionType === "radius");
       const res = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-wizard/launch`, {
         method: "POST",
         token,
-        body: { brief, variantId: selectedVariant, approve: true },
+        body: {
+          brief: {
+            ...brief,
+            audienceJson,
+            city: brief.city || primary?.name || "Pune",
+            radius: primary?.radiusKm || brief.radius,
+          },
+          variantId: selectedVariant,
+          approve: true,
+          approvePolygonConversion: brief.approvePolygonConversion,
+        },
         timeoutMs: 60000,
       });
       setResult(res);
@@ -179,6 +301,36 @@ export default function CampaignWizardPage() {
           ? err.message
           : "Launch failed. Connect Meta (or demo mode) in Meta Connect, then retry.",
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function generateCreatives() {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    setCreativeNote("");
+    try {
+      const res = await api<{ items: unknown[]; note: string; aiConfigured?: boolean }>(
+        `/api/v1/orgs/${orgId}/creatives/generate`,
+        {
+          method: "POST",
+          token,
+          body: {
+            propertyName: brief.project,
+            location: brief.city,
+            tone: brief.creativeTone,
+            placement: "facebook_feed",
+            variations: 3,
+            requireAi: false,
+          },
+        },
+      );
+      setCreativeNote(res.note || "Creatives ready");
+      set("autoCreative", true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Creative generation failed");
     } finally {
       setBusy(false);
     }
@@ -232,10 +384,12 @@ export default function CampaignWizardPage() {
             className="btn-ghost"
             onClick={() => {
               setBrief(defaultBrief());
+              setRegions([]);
               setStep(1);
               setPhase("questions");
               setResult(null);
               setSelectedVariant("A");
+              setDraftId("");
             }}
           >
             + New campaign
@@ -245,7 +399,8 @@ export default function CampaignWizardPage() {
     );
   }
 
-  if (phase === "review") {
+  if (phase === "review" || step === 6) {
+    const polyCount = regions.filter((r) => r.regionType === "polygon").length;
     return (
       <div className="animate-rise space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -253,27 +408,30 @@ export default function CampaignWizardPage() {
             <button
               type="button"
               className="mb-3 text-sm font-semibold text-signal-dim"
-              onClick={() => setPhase("questions")}
+              onClick={() => {
+                setPhase("questions");
+                setStep(5);
+              }}
             >
-              ← Back to questions
+              ← Back to creatives
             </button>
             <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-4xl">
-              Review your campaign plan
+              Review & publish
             </h1>
             <p className="mt-2 max-w-2xl text-ink-mute">
-              Nothing is live yet. Approving creates everything as PAUSED in Ads Manager, so you can
-              switch it on when you are ready.
+              Nothing is live yet. Approving creates everything as PAUSED in Ads Manager.
             </p>
           </div>
         </div>
         {error ? <ErrorBanner message={error} /> : null}
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[
-            ["GOAL", brief.goal],
-            ["LOCATION", `${brief.city} + ${brief.radius} km`],
-            ["BUDGET", `₹${brief.budget.toLocaleString("en-IN")} / day`],
-            ["DURATION", formatDisplayRange(brief.startDate, brief.endDate)],
+            ["PROPERTY", brief.project],
+            ["OBJECTIVE", brief.goal],
+            ["AUDIENCE", `${regions.length} region(s)`],
+            ["BUDGET", `₹${brief.budget.toLocaleString("en-IN")} ${brief.budgetType}`],
+            ["SCHEDULE", formatDisplayRange(brief.startDate, brief.endDate)],
             ["ESTIMATE (NOT A PROMISE)", `${pack.leadsLow}–${pack.leadsHigh} leads`],
           ].map(([k, v]) => (
             <div key={k} className="panel p-4">
@@ -283,8 +441,41 @@ export default function CampaignWizardPage() {
           ))}
         </div>
 
+        <div className="panel space-y-2 p-5 text-sm">
+          <p className="label">Audience regions</p>
+          <ul className="list-disc space-y-1 pl-5">
+            {regions.map((r) => (
+              <li key={r.id}>
+                {r.name} —{" "}
+                {r.regionType === "radius" ? `${r.radiusKm} km radius` : "custom polygon (LeadOrbit)"}
+              </li>
+            ))}
+          </ul>
+          {polyCount > 0 ? (
+            <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
+              <p className="font-semibold text-amber-900">
+                {polyCount} polygon(s) cannot be sent directly to Meta
+              </p>
+              <p className="mt-1 text-amber-900/80">
+                LeadOrbit keeps your exact polygon. Meta only supports country/region/city/postal/radius
+                locations. Approve a radius approximation only if you accept the trade-off — we never
+                convert silently.
+              </p>
+              <label className="mt-3 flex items-center gap-2 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={brief.approvePolygonConversion}
+                  onChange={(e) => set("approvePolygonConversion", e.target.checked)}
+                  className="accent-signal"
+                />
+                I approve converting polygons to approximate radius targeting for Meta
+              </label>
+            </div>
+          ) : null}
+        </div>
+
         <div>
-          <p className="label mb-3">Ad variants (A/B test, 3 of 3)</p>
+          <p className="label mb-3">Ad variants</p>
           <div className="grid gap-4 lg:grid-cols-3">
             {pack.variants.map((v) => (
               <button
@@ -318,71 +509,21 @@ export default function CampaignWizardPage() {
           </div>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="panel space-y-3 p-5">
-            <p className="label">Audience in plain language</p>
-            <p className="text-sm leading-relaxed">{pack.audienceLine}</p>
-            <p className="label pt-2">Landing page form fields</p>
-            <ul className="list-disc space-y-1 pl-5 text-sm">
-              {pack.leadFormFields.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-            {brief.waOn ? (
-              <>
-                <p className="label pt-2">Auto WhatsApp reply (within 2 minutes)</p>
-                <p className="rounded-xl bg-mist/80 p-3 text-sm">{pack.waReply}</p>
-              </>
-            ) : null}
-          </div>
-          <div className="panel space-y-4 p-5">
-            <p className="label">Will be created in Ads Manager (all paused)</p>
-            <ol className="space-y-3 text-sm">
-              {[
-                "1 campaign · Leads objective",
-                `1 ad set · ${brief.city} +${brief.radius} km, age 28–55`,
-                "3 ads · variants ready (primary launches first)",
-                "1 landing page form (name, email, phone, budget, size) + Meta lead form when connected",
-              ].map((line, i) => (
-                <li key={line} className="flex gap-3">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-signal-dim text-xs font-bold text-white">
-                    {i + 1}
-                  </span>
-                  <span className="pt-1">{line}</span>
-                </li>
-              ))}
-            </ol>
-            <p className="label pt-2">3 things to check before you approve</p>
-            <ul className="space-y-3">
-              {pack.checks.map((c) => (
-                <li key={c.id} className="rounded-xl border border-ink/10 p-3 text-sm">
-                  <p className={clsx("font-semibold", c.ok ? "text-signal-dim" : "text-danger")}>
-                    {c.title}
-                  </p>
-                  <p className="mt-1 text-ink-mute">{c.detail}</p>
-                  {!c.ok && c.id === "rera" ? (
-                    <button
-                      type="button"
-                      className="mt-2 text-sm font-semibold text-signal-dim"
-                      onClick={() => setPhase("questions")}
-                    >
-                      Add it
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-
         <div className="flex flex-wrap gap-3">
           <button type="button" className="btn-signal" disabled={busy} onClick={approveLaunch}>
             {busy ? "Creating…" : "Approve and create (paused)"}
           </button>
-          <button type="button" className="btn-ghost" onClick={() => setPhase("questions")}>
-            Edit answers
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => {
+              setPhase("questions");
+              setStep(1);
+            }}
+          >
+            Edit any step
           </button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={saveDraft}>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => persistDraft()}>
             Save as draft
           </button>
         </div>
@@ -394,26 +535,57 @@ export default function CampaignWizardPage() {
     <div className="animate-rise">
       <div className="mb-6">
         <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-[40px] md:leading-tight">
-          Create a property campaign
+          Campaign Wizard
         </h1>
         <p className="mt-2 max-w-2xl text-base text-ink-mute">
-          Answer a few questions. We write the ads, pick the audience and prepare everything PAUSED in
-          Ads Manager for your approval.
+          Six guided steps from property to a PAUSED Meta campaign. Advanced map targeting and AI
+          creatives stay optional until you need them.
         </p>
       </div>
 
       {error ? <ErrorBanner message={error} /> : null}
 
-      <div className="mb-6 flex flex-wrap gap-3">
-        <StepPill n="1" label="Property" active={step === 1} done={step > 1} />
-        <StepPill n="2" label="Goal and area" active={step === 2} done={step > 2} />
-        <StepPill n="3" label="Budget and leads" active={step === 3} done={false} />
+      <div className="mb-6 flex flex-wrap gap-2">
+        {WIZARD_STEPS.map((s) => (
+          <button
+            key={s.n}
+            type="button"
+            onClick={() => {
+              if (s.n < step || canContinue || s.n === step) setStep(s.n);
+            }}
+          >
+            <StepPill n={s.n} label={s.label} active={step === s.n} done={step > s.n} />
+          </button>
+        ))}
       </div>
 
       <div className="flex flex-wrap items-start gap-6">
         <div className="panel min-w-0 flex-[999_1_560px] space-y-6 p-6 md:p-7">
           {step === 1 ? (
             <>
+              <div>
+                <p className="label">Select existing property</p>
+                {properties.length === 0 ? (
+                  <p className="text-sm text-ink-mute">
+                    No saved properties yet — fill in the details below, or{" "}
+                    <Link className="font-semibold text-signal-dim" href={`/app/${orgId}/properties`}>
+                      add a property
+                    </Link>
+                    .
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {properties.map((p) => (
+                      <Chip
+                        key={p.id}
+                        label={p.name}
+                        on={brief.propertyId === p.id}
+                        onClick={() => applyProperty(p)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
               <div>
                 <p className="label">Property type</p>
                 <div className="flex flex-wrap gap-2">
@@ -449,7 +621,7 @@ export default function CampaignWizardPage() {
                 </div>
               </div>
               <div>
-                <p className="label">Size</p>
+                <p className="label">Size / configuration</p>
                 <div className="flex flex-wrap gap-2">
                   {BHKS.map((t) => (
                     <Chip key={t} label={t} on={brief.bhk === t} onClick={() => set("bhk", t)} />
@@ -460,11 +632,20 @@ export default function CampaignWizardPage() {
                 <p className="label">Possession status</p>
                 <div className="flex flex-wrap gap-2">
                   {STATUSES.map((t) => (
-                    <Chip key={t} label={t} on={brief.status === t} onClick={() => set("status", t)} />
+                    <Chip
+                      key={t}
+                      label={t}
+                      on={brief.status === t}
+                      onClick={() => {
+                        set("status", t);
+                        const sug = suggestObjective({ status: t, offer: brief.offer, ptype: brief.ptype });
+                        set("goalAiSuggested", sug);
+                      }}
+                    />
                   ))}
                 </div>
               </div>
-              <div className="grid gap-4 md:grid-cols-[1fr_2fr]">
+              <div className="grid gap-4 md:grid-cols-3">
                 <div>
                   <label className="label" htmlFor="price">
                     Starting price (₹ lakh)
@@ -479,20 +660,52 @@ export default function CampaignWizardPage() {
                   />
                 </div>
                 <div>
+                  <label className="label" htmlFor="priceHigh">
+                    Price range high (optional)
+                  </label>
+                  <input
+                    id="priceHigh"
+                    type="number"
+                    min={1}
+                    className="field"
+                    value={brief.priceHigh}
+                    onChange={(e) => set("priceHigh", e.target.value)}
+                  />
+                </div>
+                <div>
                   <label className="label" htmlFor="offer">
-                    Special offer (optional)
+                    Special offer
                   </label>
                   <input
                     id="offer"
                     className="field"
                     placeholder="e.g. Booking ₹51k this weekend"
                     value={brief.offer}
-                    onChange={(e) => set("offer", e.target.value)}
+                    onChange={(e) => {
+                      set("offer", e.target.value);
+                      const sug = suggestObjective({
+                        status: brief.status,
+                        offer: e.target.value,
+                        ptype: brief.ptype,
+                      });
+                      set("goalAiSuggested", sug);
+                    }}
                   />
                 </div>
               </div>
               <div>
-                <p className="label">Top selling points (pick up to 3)</p>
+                <label className="label" htmlFor="city1">
+                  City / locality
+                </label>
+                <input
+                  id="city1"
+                  className="field max-w-md"
+                  value={brief.city}
+                  onChange={(e) => set("city", e.target.value)}
+                />
+              </div>
+              <div>
+                <p className="label">Verified amenities & selling points (up to 3)</p>
                 <div className="flex flex-wrap gap-2">
                   {FEATURES.map((t) => (
                     <Chip
@@ -509,10 +722,24 @@ export default function CampaignWizardPage() {
 
           {step === 2 ? (
             <>
+              <div className="rounded-xl bg-mist/70 p-4 text-sm">
+                <p className="font-semibold">AI recommendation</p>
+                <p className="mt-1 text-ink-mute">
+                  Based on possession and offers: <strong>{brief.goalAiSuggested}</strong>. You can
+                  override below — AI never locks the objective.
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 text-sm font-semibold text-signal-dim"
+                  onClick={() => set("goal", brief.goalAiSuggested)}
+                >
+                  Use recommendation
+                </button>
+              </div>
               <div>
-                <p className="label">Campaign goal</p>
+                <p className="label">Campaign objective</p>
                 <div className="flex flex-wrap gap-2">
-                  {GOALS.map((t) => (
+                  {OBJECTIVE_GOALS.map((t) => (
                     <Chip key={t} label={t} on={brief.goal === t} onClick={() => set("goal", t)} />
                   ))}
                 </div>
@@ -534,42 +761,57 @@ export default function CampaignWizardPage() {
                   ))}
                 </div>
               </div>
-              <div>
-                <label className="label" htmlFor="city">
-                  Main city
-                </label>
-                <input
-                  id="city"
-                  className="field max-w-md"
-                  value={brief.city}
-                  onChange={(e) => set("city", e.target.value)}
-                />
-              </div>
-              <div>
-                <p className="label">Radius around the city</p>
-                <div className="flex flex-wrap gap-2">
-                  {RADII.map((r) => (
-                    <Chip
-                      key={r}
-                      label={`${r} km`}
-                      on={brief.radius === r}
-                      onClick={() => set("radius", r)}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div className="rounded-xl bg-mist/70 p-4 text-sm">
-                <p className="font-semibold">Audience, filled in for you:</p>
-                <p className="mt-1 text-ink-mute">{pack.audienceLine}</p>
-              </div>
             </>
           ) : null}
 
           {step === 3 ? (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-xl font-semibold">Audience & location</h2>
+                  <p className="text-sm text-ink-mute">
+                    Multiple independent radius regions and custom polygons. Overlaps allowed.
+                  </p>
+                </div>
+                {regions.length === 0 ? (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => setRegions(seedPuneDemoRegions())}
+                  >
+                    Load Pune sample regions
+                  </button>
+                ) : null}
+              </div>
+              <AudienceMapEditor
+                regions={regions}
+                onChange={setRegions}
+                defaultRadiusKm={brief.radius || 5}
+                cityHint={brief.city || "Pune"}
+              />
+            </>
+          ) : null}
+
+          {step === 4 ? (
+            <>
+              <div>
+                <p className="label">Budget type</p>
+                <div className="flex flex-wrap gap-2">
+                  <Chip
+                    label="Daily budget"
+                    on={brief.budgetType === "daily"}
+                    onClick={() => set("budgetType", "daily")}
+                  />
+                  <Chip
+                    label="Lifetime budget"
+                    on={brief.budgetType === "lifetime"}
+                    onClick={() => set("budgetType", "lifetime")}
+                  />
+                </div>
+              </div>
               <div>
                 <label className="label" htmlFor="budget">
-                  Daily budget
+                  {brief.budgetType === "daily" ? "Daily budget" : "Lifetime budget"} (₹)
                 </label>
                 <div className="flex flex-wrap items-end gap-3">
                   <div className="flex items-center gap-2">
@@ -583,28 +825,23 @@ export default function CampaignWizardPage() {
                       value={brief.budget}
                       onChange={(e) => set("budget", Number(e.target.value) || 0)}
                     />
-                    <span className="text-sm text-ink-mute">/ day</span>
                   </div>
                   <input
                     type="range"
                     min={500}
-                    max={5000}
+                    max={brief.budgetType === "lifetime" ? 150000 : 5000}
                     step={100}
-                    value={Math.min(5000, Math.max(500, brief.budget))}
+                    value={Math.min(
+                      brief.budgetType === "lifetime" ? 150000 : 5000,
+                      Math.max(500, brief.budget),
+                    )}
                     onChange={(e) => set("budget", Number(e.target.value))}
                     className="w-full max-w-md accent-signal"
                   />
                 </div>
-                <p className="mt-1 text-xs text-ink-mute">₹500 · Recommended ₹1,000+ · ₹5,000</p>
-                <p
-                  className={clsx(
-                    "mt-2 text-sm font-semibold",
-                    brief.budget < 1000 ? "text-amber-800" : "text-signal-dim",
-                  )}
-                >
-                  {brief.budget < 1000
-                    ? "Below ₹1,000/day the ads may not get enough data to improve. Consider raising it."
-                    : "Good. Enough budget for Meta to learn and optimise."}
+                <p className="mt-2 text-sm text-ink-mute">
+                  Currency: {brief.currency}. Estimates below are planning guides — not guaranteed
+                  performance.
                 </p>
               </div>
               <div className="grid gap-4 md:grid-cols-2">
@@ -633,23 +870,20 @@ export default function CampaignWizardPage() {
                   />
                 </div>
               </div>
-              <div className="rounded-xl border border-dashed border-ink/20 bg-mist/40 p-5">
-                <p className="label">Creatives</p>
-                <p className="text-sm font-semibold">Drop project photos, walkthrough video, floor plan</p>
-                <p className="mt-1 text-sm text-ink-mute">
-                  JPG, PNG, MP4. Real site photos work best. Upload later in Creative Studio if needed.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Chip
-                    label="Auto-create a creative from my project details"
-                    on={brief.autoCreative}
-                    onClick={() => set("autoCreative", !brief.autoCreative)}
-                  />
-                </div>
+              <div>
+                <label className="label" htmlFor="cname">
+                  Campaign name
+                </label>
+                <input
+                  id="cname"
+                  className="field"
+                  value={brief.campaignName || pack.campaignName}
+                  onChange={(e) => set("campaignName", e.target.value)}
+                />
               </div>
               <div>
                 <label className="label" htmlFor="wa">
-                  Send lead alerts to (WhatsApp)
+                  Lead alerts (WhatsApp)
                 </label>
                 <input
                   id="wa"
@@ -667,12 +901,81 @@ export default function CampaignWizardPage() {
                   ))}
                 </div>
               </div>
+              <Chip
+                label="Auto WhatsApp reply within 2 minutes"
+                on={brief.waOn}
+                onClick={() => set("waOn", !brief.waOn)}
+              />
+            </>
+          ) : null}
+
+          {step === 5 ? (
+            <>
+              <h2 className="font-display text-xl font-semibold">AI Creative Studio</h2>
+              {aiConfigured === false ? (
+                <div className="rounded-xl border border-ink/15 bg-mist/60 p-5">
+                  <p className="font-semibold">AI configuration required for provider generation</p>
+                  <p className="mt-1 text-sm text-ink-mute">
+                    Template creatives still work. For OpenRouter / OpenAI / Anthropic / Gemini, add a
+                    key in Settings → AI Providers. Organization defaults are shared; personal keys
+                    override only when you add them.
+                  </p>
+                  <Link className="btn-signal mt-3 inline-flex" href={`/app/${orgId}/settings/ai`}>
+                    Configure AI
+                  </Link>
+                </div>
+              ) : (
+                <p className="text-sm text-signal-dim font-semibold">AI providers ready</p>
+              )}
               <div>
-                <Chip
-                  label="Auto WhatsApp reply within 2 minutes"
-                  on={brief.waOn}
-                  onClick={() => set("waOn", !brief.waOn)}
-                />
+                <p className="label">Tone</p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    "professional",
+                    "premium",
+                    "modern",
+                    "family-oriented",
+                    "investment-focused",
+                  ].map((t) => (
+                    <Chip
+                      key={t}
+                      label={t}
+                      on={brief.creativeTone === t}
+                      onClick={() => set("creativeTone", t)}
+                    />
+                  ))}
+                </div>
+              </div>
+              <Chip
+                label="Auto-create creative from project details"
+                on={brief.autoCreative}
+                onClick={() => set("autoCreative", !brief.autoCreative)}
+              />
+              <div className="flex flex-wrap gap-3">
+                <button type="button" className="btn-signal" disabled={busy} onClick={generateCreatives}>
+                  {busy ? "Generating…" : "Generate ad copy variations"}
+                </button>
+                <Link className="btn-ghost" href={`/app/${orgId}/studio`}>
+                  Open full AI Studio
+                </Link>
+              </div>
+              {creativeNote ? <p className="text-sm text-ink-mute">{creativeNote}</p> : null}
+              <div className="panel overflow-hidden">
+                <div
+                  className="px-4 py-6 text-white"
+                  style={{
+                    background: `linear-gradient(135deg, ${preview.accent}, #12303a)`,
+                    minHeight: 100,
+                  }}
+                >
+                  <p className="font-display text-xl font-bold">{preview.headline}</p>
+                </div>
+                <div className="space-y-2 p-4 text-sm">
+                  <p>{preview.primaryText}</p>
+                  <span className="inline-block rounded-full bg-signal-dim px-3 py-1 text-xs font-bold text-white">
+                    {preview.callToAction}
+                  </span>
+                </div>
               </div>
             </>
           ) : null}
@@ -686,13 +989,18 @@ export default function CampaignWizardPage() {
             >
               Back
             </button>
-            <p className="text-sm text-ink-mute">Takes about 3 minutes</p>
-            {step < 3 ? (
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => persistDraft()}>
+              Save draft
+            </button>
+            {step < 5 ? (
               <button
                 type="button"
                 className="btn-signal"
                 disabled={!canContinue}
-                onClick={() => setStep((s) => Math.min(3, s + 1))}
+                onClick={() => {
+                  void persistDraft(true);
+                  setStep((s) => Math.min(6, s + 1));
+                }}
               >
                 Continue
               </button>
@@ -700,14 +1008,14 @@ export default function CampaignWizardPage() {
               <button
                 type="button"
                 className="btn-signal"
-                disabled={!canContinue}
                 onClick={() => {
                   setSelectedVariant("A");
                   setPhase("review");
+                  setStep(6);
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
               >
-                Review my campaign plan
+                Continue to review →
               </button>
             )}
           </div>
@@ -745,15 +1053,15 @@ export default function CampaignWizardPage() {
             <p className="label">Generated for you</p>
             <div>
               <p className="text-xs text-ink-mute">Campaign name</p>
-              <p className="text-sm font-semibold">{pack.campaignName}</p>
+              <p className="text-sm font-semibold">{brief.campaignName || pack.campaignName}</p>
             </div>
             <div>
-              <p className="text-xs text-ink-mute">Call to action</p>
-              <p className="text-sm font-semibold">{pack.callToAction}</p>
-            </div>
-            <div>
-              <p className="text-xs text-ink-mute">Lead form questions</p>
-              <p className="text-sm">Name, phone, budget, preferred size, when to buy</p>
+              <p className="text-xs text-ink-mute">Audience</p>
+              <p className="text-sm font-semibold">
+                {regions.length
+                  ? `${regions.length} mapped region(s)`
+                  : `${brief.city} (add regions in step 3)`}
+              </p>
             </div>
             <div className="rounded-xl bg-mist/70 p-3">
               <p className="text-xs font-bold uppercase tracking-wide text-ink-mute">
@@ -761,9 +1069,6 @@ export default function CampaignWizardPage() {
               </p>
               <p className="mt-1 text-lg font-bold">
                 {pack.leadsLow}–{pack.leadsHigh} leads / month
-              </p>
-              <p className="text-xs text-ink-mute">
-                At roughly ₹150–300 per lead in {brief.city}
               </p>
             </div>
           </div>

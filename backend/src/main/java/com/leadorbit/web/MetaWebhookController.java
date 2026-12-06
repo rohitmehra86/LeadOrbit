@@ -6,6 +6,7 @@ import com.leadorbit.billing.QuotaService;
 import com.leadorbit.meta.MetaGraphClient;
 import com.leadorbit.store.LeadStore;
 import com.leadorbit.store.MetaConnectionStore;
+import com.leadorbit.store.NotificationStore;
 import com.leadorbit.store.UserStore;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
@@ -35,6 +36,7 @@ public class MetaWebhookController {
   private final LeadStore leads;
   private final UserStore users;
   private final QuotaService quotas;
+  private final NotificationStore notifications;
   private final JdbcTemplate jdbc;
   private final String appSecret;
   private final String verifyToken;
@@ -46,6 +48,7 @@ public class MetaWebhookController {
       LeadStore leads,
       UserStore users,
       QuotaService quotas,
+      NotificationStore notifications,
       JdbcTemplate jdbc,
       @Value("${leadorbit.meta.app-secret:}") String appSecret,
       @Value("${leadorbit.meta.webhook-verify-token:leadorbit-meta-verify}") String verifyToken) {
@@ -53,6 +56,7 @@ public class MetaWebhookController {
     this.connections = connections;
     this.graph = graph;
     this.leads = leads;
+    this.notifications = notifications;
     this.users = users;
     this.quotas = quotas;
     this.jdbc = jdbc;
@@ -118,16 +122,26 @@ public class MetaWebhookController {
           }
           JsonNode leadJson = graph.getLeadById(secrets.get().accessToken(), leadgenId);
           Map<String, String> fields = parseFieldData(leadJson.path("field_data"));
-          leads.createLead(
-              orgId,
-              leadJson.path("campaign_id").asText(null),
-              pageId,
-              fields.getOrDefault("full_name", fields.get("name")),
-              fields.get("email"),
-              fields.getOrDefault("phone_number", fields.get("phone")),
-              "meta_instant_form",
-              leadJson.toString());
+          var created =
+              leads.createLead(
+                  orgId,
+                  leadJson.path("campaign_id").asText(null),
+                  pageId,
+                  fields.getOrDefault("full_name", fields.get("name")),
+                  fields.get("email"),
+                  fields.getOrDefault("phone_number", fields.get("phone")),
+                  "meta_instant_form",
+                  leadJson.toString());
           users.audit(orgId, null, "meta.leadgen.ingest", leadgenId);
+          try {
+            notifications.notifyOrg(
+                orgId,
+                "lead",
+                "New Meta Instant Form lead",
+                (created.fullName() == null ? "Lead" : created.fullName())
+                    + " via Instant Form");
+          } catch (Exception ignored) {
+          }
           ingested++;
         }
       }

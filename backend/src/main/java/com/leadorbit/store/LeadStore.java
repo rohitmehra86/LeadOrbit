@@ -143,6 +143,19 @@ public class LeadStore {
       String phone,
       String source,
       String payloadJson) {
+    Optional<Lead> existing = findDuplicate(orgId, email, phone);
+    if (existing.isPresent()) {
+      Lead e = existing.get();
+      // Merge source attribution into notes — do not create a second tenant row.
+      String note =
+          (e.notes() == null ? "" : e.notes() + "\n")
+              + "Duplicate ingest from "
+              + (source == null ? "unknown" : source)
+              + " at "
+              + java.time.Instant.now();
+      updateCrm(orgId, e.id(), e.stage(), e.assignedUserId(), e.propertyId(), note, e.nextFollowUp());
+      return findLead(orgId, e.id()).orElse(e);
+    }
     String id = UUID.randomUUID().toString();
     jdbc.update(
         """
@@ -160,6 +173,43 @@ public class LeadStore {
         source == null || source.isBlank() ? "landing_page" : source,
         payloadJson == null ? "{}" : payloadJson);
     return listLeads(orgId).stream().filter(l -> l.id().equals(id)).findFirst().orElseThrow();
+  }
+
+  /** Same-org email or phone match within recent history — used for Instant Form / form dedup. */
+  public Optional<Lead> findDuplicate(String orgId, String email, String phone) {
+    String em = email == null ? "" : email.trim().toLowerCase();
+    String ph = phone == null ? "" : phone.trim();
+    if (em.isBlank() && ph.isBlank()) {
+      return Optional.empty();
+    }
+    try {
+      return jdbc
+          .query(
+              """
+              SELECT id, org_id, campaign_id, page_id, full_name, email, phone, source,
+                     COALESCE(stage, 'new') AS stage, assigned_user_id, property_id, notes,
+                     CAST(next_follow_up AS VARCHAR) AS next_follow_up,
+                     CAST(created_at AS VARCHAR) AS created_at
+              FROM lo_leads
+              WHERE org_id = ?
+                AND (
+                  (? <> '' AND lower(coalesce(email,'')) = ?)
+                  OR (? <> '' AND coalesce(phone,'') = ?)
+                )
+              ORDER BY created_at DESC
+              LIMIT 1
+              """,
+              (rs, i) -> mapLead(rs),
+              orgId,
+              em,
+              em,
+              ph,
+              ph)
+          .stream()
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
   }
 
   public List<Lead> listLeads(String orgId) {
@@ -411,6 +461,18 @@ public class LeadStore {
         jdbc.queryForObject(
             "SELECT COUNT(*) FROM lo_meta_launch_plans WHERE org_id = ?", Integer.class, orgId);
     return n == null ? 0 : n;
+  }
+
+  public boolean updateLaunchPlanStatus(String orgId, String metaCampaignId, String status) {
+    return jdbc.update(
+            """
+            UPDATE lo_meta_launch_plans SET status = ?
+            WHERE org_id = ? AND meta_campaign_id = ?
+            """,
+            status,
+            orgId,
+            metaCampaignId)
+        > 0;
   }
 
 }

@@ -24,8 +24,9 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { api } from "@/lib/api";
 import clsx from "clsx";
 
 type NavItem = {
@@ -85,15 +86,32 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, organizations, setOrgId, logout } = useAuth();
+  const { user, token, organizations, setOrgId, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [search, setSearch] = useState("");
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const [notifs, setNotifs] = useState<
+    Array<{ id: string; title: string; body: string; kind: string; readAt?: string | null }>
+  >([]);
 
   const org = useMemo(
     () => organizations.find((o) => o.orgId === orgId),
     [organizations, orgId],
   );
+
+  useEffect(() => {
+    if (!token || !orgId) return;
+    api<{ items: typeof notifs; unread: number }>(`/api/v1/orgs/${orgId}/notifications`, {
+      token,
+    })
+      .then((r) => {
+        setNotifs(r.items || []);
+        setUnread(r.unread || 0);
+      })
+      .catch(() => undefined);
+  }, [token, orgId, pathname]);
 
   function onSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -270,9 +288,71 @@ export function AppShell({
                 <Plus size={14} />
                 <span className="hidden sm:inline">New campaign</span>
               </Link>
-              <button type="button" className="btn-ghost h-9 w-9 px-0" aria-label="Notifications">
-                <Bell size={15} />
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  className="btn-ghost relative h-9 w-9 px-0"
+                  aria-label="Notifications"
+                  onClick={() => setNotifOpen((v) => !v)}
+                >
+                  <Bell size={15} />
+                  {unread > 0 ? (
+                    <span className="absolute right-1 top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-electric px-1 text-[10px] font-bold text-white">
+                      {unread > 9 ? "9+" : unread}
+                    </span>
+                  ) : null}
+                </button>
+                {notifOpen ? (
+                  <div className="absolute right-0 top-11 z-50 w-80 rounded-xl border border-slate-line bg-white p-2 shadow-lg">
+                    <div className="mb-2 flex items-center justify-between px-2 py-1">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">
+                        Notifications
+                      </p>
+                      <button
+                        type="button"
+                        className="text-xs font-semibold text-electric"
+                        onClick={() => {
+                          if (!token) return;
+                          api(`/api/v1/orgs/${orgId}/notifications/read-all`, {
+                            method: "POST",
+                            token,
+                          })
+                            .then(() => {
+                              setUnread(0);
+                              setNotifs((n) => n.map((x) => ({ ...x, readAt: "now" })));
+                            })
+                            .catch(() => undefined);
+                        }}
+                      >
+                        Mark all read
+                      </button>
+                    </div>
+                    <ul className="max-h-72 space-y-1 overflow-y-auto">
+                      {notifs.length === 0 ? (
+                        <li className="px-2 py-6 text-center text-xs text-slate-mute">
+                          No notifications yet
+                        </li>
+                      ) : (
+                        notifs.slice(0, 12).map((n) => (
+                          <li
+                            key={n.id}
+                            className={clsx(
+                              "rounded-lg px-2 py-2 text-sm",
+                              n.readAt ? "opacity-70" : "bg-electric-mist/50",
+                            )}
+                          >
+                            <p className="font-medium text-ink">{n.title}</p>
+                            <p className="text-xs text-slate-mute">{n.body}</p>
+                          </li>
+                        ))
+                      )}
+                    </ul>
+                    <p className="mt-2 px-2 text-[11px] text-slate-mute">
+                      In-app only. Email/WhatsApp delivery requires a configured provider.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
               <div className="hidden items-center gap-2 rounded-lg border border-slate-line px-2 py-1 sm:flex">
                 <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-electric-soft text-xs font-semibold text-electric-dim">
                   {(user?.fullName || "U").slice(0, 1).toUpperCase()}
