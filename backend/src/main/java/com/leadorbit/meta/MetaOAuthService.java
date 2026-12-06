@@ -18,8 +18,13 @@ public class MetaOAuthService {
           "pages_show_list",
           "pages_read_engagement",
           "pages_manage_ads",
+          "pages_manage_metadata",
           "business_management",
           "leads_retrieval");
+
+  /** Permissions required specifically for Page leadgen subscribed_apps. */
+  public static final List<String> LEADGEN_SUBSCRIPTION_PERMISSIONS =
+      List.of("pages_show_list", "pages_manage_metadata", "leads_retrieval");
 
   private final AppProperties appProperties;
   private final MetaProperties meta;

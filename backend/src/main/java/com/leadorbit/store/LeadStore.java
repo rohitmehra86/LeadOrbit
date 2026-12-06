@@ -143,6 +143,25 @@ public class LeadStore {
       String phone,
       String source,
       String payloadJson) {
+    return createLead(orgId, campaignId, pageId, fullName, email, phone, source, payloadJson, null);
+  }
+
+  public Lead createLead(
+      String orgId,
+      String campaignId,
+      String pageId,
+      String fullName,
+      String email,
+      String phone,
+      String source,
+      String payloadJson,
+      String metaLeadgenId) {
+    if (metaLeadgenId != null && !metaLeadgenId.isBlank()) {
+      Optional<Lead> byMeta = findByMetaLeadgenId(orgId, metaLeadgenId.trim());
+      if (byMeta.isPresent()) {
+        return byMeta.get();
+      }
+    }
     Optional<Lead> existing = findDuplicate(orgId, email, phone);
     if (existing.isPresent()) {
       Lead e = existing.get();
@@ -154,25 +173,76 @@ public class LeadStore {
               + " at "
               + java.time.Instant.now();
       updateCrm(orgId, e.id(), e.stage(), e.assignedUserId(), e.propertyId(), note, e.nextFollowUp());
+      if (metaLeadgenId != null && !metaLeadgenId.isBlank()) {
+        try {
+          jdbc.update(
+              """
+              UPDATE lo_leads SET meta_leadgen_id = COALESCE(meta_leadgen_id, ?)
+              WHERE id = ? AND org_id = ?
+              """,
+              metaLeadgenId.trim(),
+              e.id(),
+              orgId);
+        } catch (Exception ignored) {
+        }
+      }
       return findLead(orgId, e.id()).orElse(e);
     }
     String id = UUID.randomUUID().toString();
-    jdbc.update(
-        """
-        INSERT INTO lo_leads
-          (id, org_id, campaign_id, page_id, full_name, email, phone, source, payload)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        id,
-        orgId,
-        campaignId,
-        pageId,
-        fullName,
-        email,
-        phone,
-        source == null || source.isBlank() ? "landing_page" : source,
-        payloadJson == null ? "{}" : payloadJson);
+    try {
+      jdbc.update(
+          """
+          INSERT INTO lo_leads
+            (id, org_id, campaign_id, page_id, full_name, email, phone, source, payload, meta_leadgen_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """,
+          id,
+          orgId,
+          campaignId,
+          pageId,
+          fullName,
+          email,
+          phone,
+          source == null || source.isBlank() ? "landing_page" : source,
+          payloadJson == null ? "{}" : payloadJson,
+          metaLeadgenId == null || metaLeadgenId.isBlank() ? null : metaLeadgenId.trim());
+    } catch (Exception e) {
+      // Unique (org, meta_leadgen_id) race — return the winner
+      if (metaLeadgenId != null && !metaLeadgenId.isBlank()) {
+        Optional<Lead> raced = findByMetaLeadgenId(orgId, metaLeadgenId.trim());
+        if (raced.isPresent()) {
+          return raced.get();
+        }
+      }
+      throw e;
+    }
     return listLeads(orgId).stream().filter(l -> l.id().equals(id)).findFirst().orElseThrow();
+  }
+
+  public Optional<Lead> findByMetaLeadgenId(String orgId, String metaLeadgenId) {
+    if (metaLeadgenId == null || metaLeadgenId.isBlank()) {
+      return Optional.empty();
+    }
+    try {
+      return jdbc
+          .query(
+              """
+              SELECT id, org_id, campaign_id, page_id, full_name, email, phone, source,
+                     COALESCE(stage, 'new') AS stage, assigned_user_id, property_id, notes,
+                     CAST(next_follow_up AS VARCHAR) AS next_follow_up,
+                     CAST(created_at AS VARCHAR) AS created_at
+              FROM lo_leads
+              WHERE org_id = ? AND meta_leadgen_id = ?
+              LIMIT 1
+              """,
+              (rs, i) -> mapLead(rs),
+              orgId,
+              metaLeadgenId.trim())
+          .stream()
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
   }
 
   /** Same-org email or phone match within recent history — used for Instant Form / form dedup. */
