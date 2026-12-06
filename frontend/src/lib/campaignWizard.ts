@@ -1,26 +1,36 @@
 /** Dealer Campaign Wizard — pack builders matching the product UX brief. */
 
 export type WizardBrief = {
+  propertyId: string;
   ptype: string;
   bhk: string;
   status: string;
   project: string;
   rera: string;
   price: string;
+  priceHigh: string;
   offer: string;
   feats: string[];
   goal: string;
+  goalAiSuggested: string;
   buyer: string;
   lang: string;
   city: string;
   radius: number;
+  /** Serialized AudienceFeatureCollection JSON string for persistence */
+  audienceJson: string;
   budget: number;
+  budgetType: "daily" | "lifetime";
+  currency: string;
+  campaignName: string;
   autoCreative: boolean;
+  creativeTone: string;
   waOn: boolean;
   waPhone: string;
   hours: string;
   startDate: string;
   endDate: string;
+  approvePolygonConversion: boolean;
 };
 
 export type AdVariant = {
@@ -74,7 +84,28 @@ export type CampaignPack = {
 export const PROPERTY_TYPES = ["Flat", "Plot", "Villa", "Commercial"] as const;
 export const BHKS = ["1 BHK", "2 BHK", "3 BHK", "2 and 3 BHK"] as const;
 export const STATUSES = ["Pre-launch", "Under construction", "Ready to move"] as const;
-export const GOALS = ["Get leads", "Site visits", "Launch awareness", "Clear inventory"] as const;
+export const GOALS = [
+  "Generate property enquiries",
+  "Book site visits",
+  "Generate qualified leads",
+  "Promote a project launch",
+  "Promote a special offer",
+  "Increase brand awareness",
+  // legacy labels kept for drafts
+  "Get leads",
+  "Site visits",
+  "Launch awareness",
+  "Clear inventory",
+] as const;
+
+export const WIZARD_STEPS = [
+  { n: 1, label: "Property" },
+  { n: 2, label: "Objective" },
+  { n: 3, label: "Audience & location" },
+  { n: 4, label: "Budget & schedule" },
+  { n: 5, label: "Creatives (AI)" },
+  { n: 6, label: "Review & publish" },
+] as const;
 export const BUYERS = ["Self-use", "Investor", "NRI"] as const;
 export const LANGS = ["English", "Hindi", "Punjabi"] as const;
 export const FEATURES = [
@@ -94,27 +125,44 @@ export function defaultBrief(): WizardBrief {
   const end = new Date();
   end.setDate(end.getDate() + 30);
   return {
+    propertyId: "",
     ptype: "Flat",
     bhk: "2 BHK",
     status: "Under construction",
     project: "Flat by VRS",
     rera: "",
     price: "35",
+    priceHigh: "",
     offer: "",
     feats: ["Gated society", "Bank loan approved"],
-    goal: "Site visits",
+    goal: "Book site visits",
+    goalAiSuggested: "Book site visits",
     buyer: "Self-use",
     lang: "English",
-    city: "Rajpura",
-    radius: 25,
+    city: "Pune",
+    radius: 5,
+    audienceJson: "{\"type\":\"FeatureCollection\",\"features\":[]}",
     budget: 1000,
+    budgetType: "daily",
+    currency: "INR",
+    campaignName: "",
     autoCreative: true,
+    creativeTone: "professional",
     waOn: true,
     waPhone: "",
     hours: "10am–7pm",
     startDate: toInputDate(start),
     endDate: toInputDate(end),
+    approvePolygonConversion: false,
   };
+}
+
+/** Map possession / inventory signals to a recommended objective (overridable). */
+export function suggestObjective(brief: Pick<WizardBrief, "status" | "offer" | "ptype">): string {
+  if (brief.offer.trim()) return "Promote a special offer";
+  if (brief.status === "Pre-launch") return "Promote a project launch";
+  if (brief.status === "Ready to move") return "Generate qualified leads";
+  return "Book site visits";
 }
 
 export function toInputDate(d: Date): string {
@@ -145,6 +193,12 @@ export function emiFromLakh(priceLakh: string | number): string {
 function goalShort(goal: string): string {
   return (
     {
+      "Generate property enquiries": "Enquiries",
+      "Book site visits": "Site Visit",
+      "Generate qualified leads": "Qualified",
+      "Promote a project launch": "Launch",
+      "Promote a special offer": "Offer",
+      "Increase brand awareness": "Awareness",
       "Get leads": "Leads",
       "Site visits": "Site Visit",
       "Launch awareness": "Launch",
@@ -156,6 +210,12 @@ function goalShort(goal: string): string {
 function ctaLabel(goal: string): string {
   return (
     {
+      "Generate property enquiries": "Get Quote",
+      "Book site visits": "Book Now",
+      "Generate qualified leads": "Get Quote",
+      "Promote a project launch": "Learn More",
+      "Promote a special offer": "Call Now",
+      "Increase brand awareness": "Learn More",
       "Get leads": "Get Quote",
       "Site visits": "Book Now",
       "Launch awareness": "Learn More",
