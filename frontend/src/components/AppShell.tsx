@@ -4,43 +4,76 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  Bell,
   Building2,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   LayoutDashboard,
   LineChart,
-  Megaphone,
-  MessageSquareText,
-  Settings,
-  Sparkles,
-  Users,
-  Workflow,
   Link2,
   LogOut,
   Menu,
+  MessageSquareText,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Users,
   Wand2,
+  Workflow,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import clsx from "clsx";
 
-const links = [
-  { href: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "properties", label: "Properties", icon: Building2 },
-  { href: "meta", label: "Meta Connect", icon: Link2 },
-  { href: "wizard", label: "Campaign Wizard", icon: Wand2 },
-  { href: "studio", label: "Creative Studio", icon: Sparkles },
-  { href: "marketing", label: "Campaign Builder", icon: Megaphone },
-  { href: "campaigns", label: "Campaigns", icon: Workflow },
-  { href: "leads", label: "Lead inbox", icon: Users },
-  { href: "copilot", label: "AI Copilot", icon: Sparkles },
-  { href: "crm", label: "CRM Pipeline", icon: Workflow },
-  { href: "sales-copilot", label: "Sales Copilot", icon: MessageSquareText },
-  { href: "analyst", label: "Marketing Analyst", icon: LineChart },
-  { href: "team", label: "Team", icon: Users },
-  { href: "reports", label: "Reports", icon: BarChart3 },
-  { href: "billing", label: "Billing", icon: CreditCard },
-  { href: "settings", label: "Settings", icon: Settings },
+type NavItem = {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+};
+
+type NavGroup = { title: string; items: NavItem[] };
+
+const NAV: NavGroup[] = [
+  {
+    title: "Overview",
+    items: [{ href: "dashboard", label: "Dashboard", icon: LayoutDashboard }],
+  },
+  {
+    title: "AI & Marketing",
+    items: [
+      { href: "studio", label: "AI Studio", icon: Sparkles },
+      { href: "wizard", label: "Campaign Wizard", icon: Wand2 },
+      { href: "campaigns", label: "Campaigns", icon: Workflow },
+      { href: "analyst", label: "Marketing Analytics", icon: LineChart },
+    ],
+  },
+  {
+    title: "Sales",
+    items: [
+      { href: "leads", label: "Leads", icon: Users },
+      { href: "crm", label: "CRM Pipeline", icon: Workflow },
+      { href: "sales-copilot", label: "Follow-ups", icon: MessageSquareText },
+      { href: "properties", label: "Properties", icon: Building2 },
+    ],
+  },
+  {
+    title: "Management",
+    items: [
+      { href: "team", label: "Team", icon: Users },
+      { href: "reports", label: "Reports", icon: BarChart3 },
+      { href: "meta", label: "Integrations", icon: Link2 },
+    ],
+  },
+  {
+    title: "Configuration",
+    items: [
+      { href: "billing", label: "Billing", icon: CreditCard },
+      { href: "settings", label: "Settings", icon: Settings },
+    ],
+  },
 ];
 
 export function AppShell({
@@ -53,98 +86,217 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { user, organizations, setOrgId, logout } = useAuth();
-  const [open, setOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const org = useMemo(
+    () => organizations.find((o) => o.orgId === orgId),
+    [organizations, orgId],
+  );
+
+  function onSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const q = search.trim().toLowerCase();
+    if (!q) return;
+    if (q.includes("lead")) router.push(`/app/${orgId}/leads`);
+    else if (q.includes("campaign") || q.includes("wizard")) router.push(`/app/${orgId}/wizard`);
+    else if (q.includes("crm") || q.includes("pipeline")) router.push(`/app/${orgId}/crm`);
+    else if (q.includes("propert")) router.push(`/app/${orgId}/properties`);
+    else if (q.includes("meta") || q.includes("integrat")) router.push(`/app/${orgId}/meta`);
+    else if (q.includes("bill")) router.push(`/app/${orgId}/billing`);
+    else if (q.includes("ai") || q.includes("studio")) router.push(`/app/${orgId}/studio`);
+    else router.push(`/app/${orgId}/leads`);
+  }
+
+  const sidebarWidth = collapsed ? "w-[72px]" : "w-[260px]";
 
   return (
     <div className="min-h-screen bg-orbit text-ink">
-      <div className="mx-auto flex min-h-screen max-w-[1440px]">
+      <div className="flex min-h-screen">
         <aside
           className={clsx(
-            "fixed inset-y-0 left-0 z-40 w-72 border-r border-ink/10 bg-white/80 p-5 backdrop-blur-xl transition lg:static lg:translate-x-0",
-            open ? "translate-x-0" : "-translate-x-full",
+            "fixed inset-y-0 left-0 z-40 flex flex-col bg-graphite text-white transition-all duration-200 lg:static",
+            sidebarWidth,
+            mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
           )}
         >
-          <div className="mb-8 flex items-center justify-between">
-            <Link href={`/app/${orgId}/dashboard`} className="font-display text-2xl font-bold tracking-tight">
-              Lead<span className="text-signal">Orbit</span>
+          <div className={clsx("flex h-14 items-center border-b border-white/10", collapsed ? "justify-center px-2" : "justify-between px-4")}>
+            <Link href={`/app/${orgId}/dashboard`} className="flex items-center gap-2.5">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-electric text-sm font-bold">
+                LO
+              </span>
+              {!collapsed ? (
+                <span className="text-[15px] font-semibold tracking-tight">
+                  Lead<span className="text-electric">Orbit</span>
+                </span>
+              ) : null}
             </Link>
-            <button className="lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu">
+            <button
+              type="button"
+              className="rounded-md p-1 text-white/60 hover:bg-white/5 hover:text-white lg:hidden"
+              onClick={() => setMobileOpen(false)}
+              aria-label="Close menu"
+            >
               <X size={18} />
             </button>
           </div>
 
-          <label className="label">Organization</label>
-          <select
-            className="field mb-6"
-            value={orgId}
-            onChange={(e) => {
-              setOrgId(e.target.value);
-              router.push(`/app/${e.target.value}/dashboard`);
-            }}
-          >
-            {organizations.map((o) => (
-              <option key={o.orgId} value={o.orgId}>
-                {o.orgName} ({o.role})
-              </option>
-            ))}
-          </select>
+          {!collapsed ? (
+            <div className="border-b border-white/10 px-3 py-3">
+              <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.08em] text-white/40">
+                Organization
+              </label>
+              <select
+                className="w-full rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-xs text-white outline-none focus:border-electric"
+                value={orgId}
+                onChange={(e) => {
+                  setOrgId(e.target.value);
+                  router.push(`/app/${e.target.value}/dashboard`);
+                }}
+              >
+                {organizations.map((o) => (
+                  <option key={o.orgId} value={o.orgId} className="text-ink">
+                    {o.orgName} ({o.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
 
-          <nav className="space-y-1">
-            {links.map((link) => {
-              const href = `/app/${orgId}/${link.href}`;
-              const active = pathname?.startsWith(href);
-              const Icon = link.icon;
-              return (
-                <Link
-                  key={link.href}
-                  href={href}
-                  onClick={() => setOpen(false)}
-                  className={clsx("nav-link", active && "nav-link-active")}
-                >
-                  <Icon size={16} />
-                  {link.label}
-                </Link>
-              );
-            })}
+          <nav className="flex-1 space-y-5 overflow-y-auto px-2 py-4">
+            {NAV.map((group) => (
+              <div key={group.title}>
+                {!collapsed ? (
+                  <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
+                    {group.title}
+                  </p>
+                ) : null}
+                <div className="space-y-0.5">
+                  {group.items.map((link) => {
+                    const href = `/app/${orgId}/${link.href}`;
+                    const active = Boolean(pathname?.startsWith(href));
+                    const Icon = link.icon;
+                    return (
+                      <Link
+                        key={link.href}
+                        href={href}
+                        title={link.label}
+                        onClick={() => setMobileOpen(false)}
+                        className={clsx(
+                          "nav-link",
+                          active && "nav-link-active",
+                          collapsed && "justify-center px-0",
+                        )}
+                      >
+                        <Icon size={16} className="shrink-0" />
+                        {!collapsed ? <span>{link.label}</span> : null}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </nav>
 
-          <div className="mt-8 border-t border-ink/10 pt-4">
-            <p className="truncate text-sm font-medium">{user?.fullName}</p>
-            <p className="truncate text-xs text-ink-mute">{user?.email}</p>
+          <div className="border-t border-white/10 p-3">
             <button
-              className="btn-ghost mt-3 w-full"
-              onClick={() => {
-                logout();
-                router.push("/login");
-              }}
+              type="button"
+              className="mb-2 hidden w-full items-center justify-center gap-2 rounded-lg border border-white/10 px-2 py-2 text-xs text-white/70 hover:bg-white/5 lg:flex"
+              onClick={() => setCollapsed((c) => !c)}
             >
-              <LogOut size={14} /> Sign out
+              {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+              {!collapsed ? "Collapse" : null}
             </button>
+            {!collapsed ? (
+              <div className="rounded-lg bg-white/5 px-3 py-2.5">
+                <p className="truncate text-sm font-medium">{user?.fullName}</p>
+                <p className="truncate text-xs text-white/50">{user?.email}</p>
+                <p className="mt-1 text-[11px] text-white/40">
+                  {org?.role ? `${org.role} · ` : ""}
+                  {org?.orgName || "Organization"}
+                </p>
+                <button
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 px-2 py-1.5 text-xs font-medium text-white/80 hover:bg-white/5"
+                  onClick={() => {
+                    logout();
+                    router.push("/login");
+                  }}
+                >
+                  <LogOut size={13} /> Sign out
+                </button>
+              </div>
+            ) : (
+              <button
+                className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-white/70 hover:bg-white/5"
+                onClick={() => {
+                  logout();
+                  router.push("/login");
+                }}
+                aria-label="Sign out"
+              >
+                <LogOut size={14} />
+              </button>
+            )}
           </div>
         </aside>
 
-        <div className="flex min-h-screen flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex items-center justify-between border-b border-ink/10 bg-white/70 px-4 py-3 backdrop-blur-md lg:px-8">
-            <button className="btn-ghost lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
-              <Menu size={16} /> Menu
+        <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-slate-line bg-white/95 px-3 backdrop-blur lg:px-6">
+            <button
+              type="button"
+              className="btn-ghost lg:hidden"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu size={16} />
             </button>
-            <p className="hidden text-sm text-ink-mute lg:block">
-              Real estate ads → leads → revenue
-            </p>
-            <span className="rounded-full bg-signal/15 px-3 py-1 text-xs font-semibold text-signal-dim">
-              Org {orgId.slice(0, 8)}…
-            </span>
+
+            <form onSubmit={onSearchSubmit} className="relative mx-auto hidden w-full max-w-xl md:block">
+              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-mute" />
+              <input
+                className="field h-9 pl-9 pr-16"
+                placeholder="Search properties, leads, campaigns…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-line px-1.5 py-0.5 text-[10px] font-medium text-slate-mute">
+                ⌘ K
+              </span>
+            </form>
+
+            <div className="ml-auto flex items-center gap-2">
+              <Link href={`/app/${orgId}/wizard`} className="btn-signal h-9 px-3">
+                <Plus size={14} />
+                <span className="hidden sm:inline">New campaign</span>
+              </Link>
+              <button type="button" className="btn-ghost h-9 w-9 px-0" aria-label="Notifications">
+                <Bell size={15} />
+              </button>
+              <div className="hidden items-center gap-2 rounded-lg border border-slate-line px-2 py-1 sm:flex">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-electric-soft text-xs font-semibold text-electric-dim">
+                  {(user?.fullName || "U").slice(0, 1).toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold">{user?.fullName}</p>
+                  <p className="truncate text-[10px] text-slate-mute">{org?.orgName}</p>
+                </div>
+              </div>
+            </div>
           </header>
-          <main className="flex-1 px-4 py-6 lg:px-8 lg:py-8">{children}</main>
+
+          <main className="flex-1 px-4 py-5 lg:px-6 lg:py-6">{children}</main>
         </div>
       </div>
-      {open && (
+
+      {mobileOpen ? (
         <button
-          className="fixed inset-0 z-30 bg-ink/40 lg:hidden"
+          type="button"
+          className="fixed inset-0 z-30 bg-graphite/50 lg:hidden"
           aria-label="Close overlay"
-          onClick={() => setOpen(false)}
+          onClick={() => setMobileOpen(false)}
         />
-      )}
+      ) : null}
     </div>
   );
 }
