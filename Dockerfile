@@ -27,8 +27,13 @@ WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+# NEXT_PUBLIC_* must be present at `next build` (inlined into the client bundle).
+# Render Docker: declare ARG so dashboard/env vars are available as build-args.
+ARG NEXT_PUBLIC_API_BASE_URL=/api-proxy
+ARG NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=
 ENV API_PROXY_TARGET=http://127.0.0.1:8081
-ENV NEXT_PUBLIC_API_BASE_URL=/api-proxy
+ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
+ENV NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=$NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
 RUN npm run build \
   && test -f .next/standalone/server.js
 
@@ -59,5 +64,6 @@ ENV SPRING_PROFILES_ACTIVE=supabase
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=55.0 -XX:+UseContainerSupport -Xms64m"
 ENV NEXT_PUBLIC_API_BASE_URL=/api-proxy
 ENV API_PROXY_TARGET=http://127.0.0.1:8081
+# Runtime copy is harmless; Maps key for the browser was already inlined at build.
 EXPOSE 8080
 ENTRYPOINT ["/app/render-start.sh"]

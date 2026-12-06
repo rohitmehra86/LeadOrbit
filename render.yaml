@@ -60,6 +60,9 @@ services:
         sync: false
       - key: OPENAI_API_KEY
         sync: false
+      # Must exist at Docker build time (ARG in Dockerfile) — runtime-only is not enough for Next.
+      - key: NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
+        sync: false
 
   - type: web
     name: leadorbit-frontend
@@ -76,6 +79,8 @@ services:
       - key: PORT
         value: "34127"
       - key: NEXT_PUBLIC_API_BASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
         sync: false
 
   # Optional dedicated staging twin of leadorbit (same main branch / Docker image).
@@ -146,5 +151,7 @@ services:
         value: "false"
       - key: NEXT_PUBLIC_API_BASE_URL
         value: /api-proxy
+      - key: NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
+        sync: false
 
 # After merge: leadorbit (leadorbit-tsaf.onrender.com) auto-deploys from GitHub main.
