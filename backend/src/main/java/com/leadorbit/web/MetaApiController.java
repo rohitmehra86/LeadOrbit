@@ -4,18 +4,22 @@ import com.leadorbit.billing.QuotaService;
 import com.leadorbit.config.MetaProductionValidator;
 import com.leadorbit.config.MetaProperties;
 import com.leadorbit.meta.CreativeTemplates;
+import com.leadorbit.meta.InsufficientMetaPermissionException;
 import com.leadorbit.meta.MetaDemoSupport;
 import com.leadorbit.meta.MetaGraphClient;
 import com.leadorbit.meta.MetaLaunchService;
+import com.leadorbit.meta.MetaLeadgenSubscriptionService;
 import com.leadorbit.meta.MetaOAuthService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.MetaConnectionStore;
 import com.leadorbit.store.UserStore;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,6 +28,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.view.RedirectView;
 
 @RestController
@@ -33,6 +38,7 @@ public class MetaApiController {
   private final MetaGraphClient graph;
   private final MetaConnectionStore connections;
   private final MetaLaunchService launch;
+  private final MetaLeadgenSubscriptionService leadgenSubscriptions;
   private final OrgAccessService access;
   private final UserStore users;
   private final QuotaService quotas;
@@ -45,6 +51,7 @@ public class MetaApiController {
       MetaGraphClient graph,
       MetaConnectionStore connections,
       MetaLaunchService launch,
+      MetaLeadgenSubscriptionService leadgenSubscriptions,
       OrgAccessService access,
       UserStore users,
       QuotaService quotas,
@@ -55,6 +62,7 @@ public class MetaApiController {
     this.graph = graph;
     this.connections = connections;
     this.launch = launch;
+    this.leadgenSubscriptions = leadgenSubscriptions;
     this.access = access;
     this.users = users;
     this.quotas = quotas;
@@ -68,6 +76,7 @@ public class MetaApiController {
   public Map<String, Object> status(@PathVariable String orgId) {
     access.requireMembership(orgId);
     var pub = connections.toPublic(orgId);
+    // leadgen subscription fields are on PublicConnection; also expose nested map for UI
     boolean demo =
         metaGate.allowDemoConnect()
             || connections
@@ -85,7 +94,41 @@ public class MetaApiController {
         "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
     item.put("platformAppReady", metaGate.isLiveMetaReady());
     item.put("optional", true);
+    item.put("leadgenSubscription", leadgenSubscriptions.statusMap(orgId, null));
+    item.put(
+        "leadIntegrationReady",
+        pub.connected()
+            && MetaLeadgenSubscriptionService.STATUS_SUBSCRIBED.equals(
+                pub.leadgenSubscriptionStatus()));
     return Map.of("item", item);
+  }
+
+  @GetMapping("/api/v1/orgs/{orgId}/meta/leadgen-subscription")
+  public Map<String, Object> leadgenSubscriptionStatus(@PathVariable String orgId) {
+    access.requireMembership(orgId);
+    return Map.of("item", leadgenSubscriptions.statusMap(orgId, null));
+  }
+
+  @PostMapping("/api/v1/orgs/{orgId}/meta/leadgen-subscription/retry")
+  public Map<String, Object> retryLeadgenSubscription(@PathVariable String orgId) {
+    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
+    try {
+      return Map.of("item", leadgenSubscriptions.retrySubscription(orgId, userId));
+    } catch (InsufficientMetaPermissionException e) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
+    } catch (IllegalStateException e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+  }
+
+  @PostMapping("/api/v1/orgs/{orgId}/meta/leadgen-subscription/verify")
+  public Map<String, Object> verifyLeadgenSubscription(@PathVariable String orgId) {
+    access.requireAuthenticatedRole(orgId, "owner", "admin");
+    try {
+      return Map.of("item", leadgenSubscriptions.verifySubscription(orgId));
+    } catch (IllegalStateException e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/start")
@@ -400,11 +443,29 @@ public class MetaApiController {
             + ";metaUser="
             + metaUserId
             + (metaUserName == null || metaUserName.isBlank() ? "" : ";metaName=" + metaUserName));
-    return Map.of(
-        "item",
-        connections.toPublic(orgId),
+
+    Map<String, Object> leadgenSub;
+    try {
+      leadgenSub =
+          leadgenSubscriptions.subscribeAfterPageSave(
+              orgId, userId, token, pageId, MetaDemoSupport.isDemoToken(token));
+    } catch (InsufficientMetaPermissionException e) {
+      leadgenSub = leadgenSubscriptions.statusMap(orgId, e.getMessage());
+    } catch (RuntimeException e) {
+      leadgenSub = leadgenSubscriptions.statusMap(orgId, e.getMessage());
+    }
+
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("item", connections.toPublic(orgId));
+    out.put("leadgenSubscription", leadgenSub);
+    out.put(
+        "leadIntegrationReady",
+        MetaLeadgenSubscriptionService.STATUS_SUBSCRIBED.equals(
+            String.valueOf(leadgenSub.get("status"))));
+    out.put(
         "billingNotice",
         "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
+    return out;
   }
 
   @PatchMapping("/api/v1/orgs/{orgId}/meta/connection")
