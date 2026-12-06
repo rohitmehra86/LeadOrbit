@@ -218,29 +218,56 @@ public class LeadStore {
       String propertyId,
       String notes,
       String nextFollowUp) {
-    // Null field = leave unchanged (stage-only moves). Empty string = clear nullable columns.
+    // Null request field = leave unchanged (stage-only drag/drop). Blank string = clear.
+    // Resolve in Java so next_follow_up (timestamptz) is never assigned a TRIM()'d text expression.
+    Lead existing = findLead(orgId, leadId).orElseThrow();
+    String newStage = stage != null ? stage : existing.stage();
+    String newAssigned =
+        assignedUserId == null ? existing.assignedUserId() : emptyToNull(assignedUserId);
+    String newProperty = propertyId == null ? existing.propertyId() : emptyToNull(propertyId);
+    String newNotes = notes == null ? existing.notes() : notes;
+    String newFollowUp =
+        nextFollowUp == null ? existing.nextFollowUp() : emptyToNull(nextFollowUp);
+
     jdbc.update(
         """
         UPDATE lo_leads
-        SET stage = COALESCE(?, stage),
-            assigned_user_id = CASE WHEN ? IS NULL THEN assigned_user_id ELSE NULLIF(TRIM(?), '') END,
-            property_id = CASE WHEN ? IS NULL THEN property_id ELSE NULLIF(TRIM(?), '') END,
-            notes = CASE WHEN ? IS NULL THEN notes ELSE ? END,
-            next_follow_up = CASE WHEN ? IS NULL THEN next_follow_up ELSE NULLIF(TRIM(?), '') END
+        SET stage = ?,
+            assigned_user_id = ?,
+            property_id = ?,
+            notes = ?,
+            next_follow_up = CAST(? AS TIMESTAMP WITH TIME ZONE)
         WHERE org_id = ? AND id = ?
         """,
-        stage,
-        assignedUserId,
-        assignedUserId == null ? "" : assignedUserId,
-        propertyId,
-        propertyId == null ? "" : propertyId,
-        notes,
-        notes == null ? "" : notes,
-        nextFollowUp,
-        nextFollowUp == null ? "" : nextFollowUp,
+        newStage,
+        newAssigned,
+        newProperty,
+        newNotes,
+        normalizeFollowUp(newFollowUp),
         orgId,
         leadId);
     return findLead(orgId, leadId).orElseThrow();
+  }
+
+  private static String emptyToNull(String value) {
+    if (value == null) {
+      return null;
+    }
+    String trimmed = value.trim();
+    return trimmed.isEmpty() ? null : trimmed;
+  }
+
+  /** datetime-local / ISO strings → Postgres-friendly timestamptz input; null clears. */
+  private static String normalizeFollowUp(String value) {
+    if (value == null) {
+      return null;
+    }
+    String trimmed = value.trim();
+    if (trimmed.isEmpty()) {
+      return null;
+    }
+    // HTML datetime-local uses "yyyy-MM-ddTHH:mm"; Postgres accepts space separator more reliably.
+    return trimmed.replace('T', ' ');
   }
 
   public void addActivity(
