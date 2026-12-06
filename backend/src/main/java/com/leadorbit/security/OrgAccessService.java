@@ -11,6 +11,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class OrgAccessService {
 
+  public record OrgAccess(String orgId, String userId, OrgRole role) {}
+
   private final UserStore users;
   private final boolean apiAuthRequired;
 
@@ -33,14 +35,35 @@ public class OrgAccessService {
   }
 
   public String requireMembership(String orgId) {
+    return requireOrgAccess(orgId).userId();
+  }
+
+  /** Membership + role for APIs that need both (e.g. AI BYOK, drafts). */
+  public OrgAccess requireOrgAccess(String orgId) {
     UserPrincipal user = requireUser();
     if ("legacy-local".equals(user.id())) {
-      return user.id();
+      return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
     }
     if (!users.isMember(orgId, user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
-    return user.id();
+    OrgRole role = requireOrgRole(orgId);
+    return new OrgAccess(orgId, user.id(), role);
+  }
+
+  /** Explicit user+org check used by controllers that already resolved the user id. */
+  public OrgAccess requireMembership(String orgId, String userId) {
+    UserPrincipal user = requireUser();
+    if (!"legacy-local".equals(user.id()) && !user.id().equals(userId)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "User mismatch");
+    }
+    if ("legacy-local".equals(user.id())) {
+      return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
+    }
+    if (!users.isMember(orgId, userId)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
+    }
+    return new OrgAccess(orgId, userId, requireOrgRole(orgId));
   }
 
   public OrgRole requireOrgRole(String orgId) {
