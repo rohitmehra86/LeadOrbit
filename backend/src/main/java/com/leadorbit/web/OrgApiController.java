@@ -84,7 +84,8 @@ public class OrgApiController {
     out.put("campaignCount", leads.countLaunchPlans(orgId));
     out.put("propertyCount", properties.list(orgId).size());
     out.put("meta", connections.toPublic(orgId));
-    out.put("recentCampaigns", leads.listLaunchPlans(orgId).stream().limit(5).toList());
+    // Show enough recent plans so the dashboard matches campaignCount for typical orgs.
+    out.put("recentCampaigns", leads.listLaunchPlans(orgId).stream().limit(10).toList());
     out.put("recentLeads", leads.listLeads(orgId).stream().limit(8).toList());
     out.put("pipeline", leads.pipelineCounts(orgId));
     return out;
