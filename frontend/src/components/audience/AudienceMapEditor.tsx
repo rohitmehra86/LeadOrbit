@@ -373,7 +373,7 @@ export function AudienceMapEditor({
         </p>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)_260px]">
+      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)_220px] xl:grid-cols-[280px_minmax(0,1fr)_260px]">
         {/* Left: tools + search + list */}
         <aside className="panel flex flex-col gap-3 p-4">
           <p className="label">Targeting tools</p>

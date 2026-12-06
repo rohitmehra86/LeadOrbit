@@ -424,3 +424,21 @@ CREATE TABLE IF NOT EXISTS lo_notification_prefs (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (org_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS lo_campaign_drafts (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  property_id VARCHAR(64),
+  title VARCHAR(255),
+  step INT NOT NULL DEFAULT 1,
+  brief_json CLOB NOT NULL,
+  audience_json CLOB NOT NULL,
+  creative_json CLOB NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'draft',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS lo_campaign_drafts_org_user_idx
+  ON lo_campaign_drafts (org_id, user_id, updated_at);

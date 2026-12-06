@@ -606,8 +606,18 @@ export default function CampaignWizardPage() {
         ))}
       </div>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <div className="panel min-w-0 flex-[999_1_560px] space-y-6 p-6 md:p-7">
+      <div
+        className={clsx(
+          "flex flex-wrap items-start gap-6",
+          step === 3 && "audience-workspace-full",
+        )}
+      >
+        <div
+          className={clsx(
+            "panel min-w-0 space-y-6 p-6 md:p-7",
+            step === 3 ? "w-full flex-[1_1_100%]" : "flex-[999_1_560px]",
+          )}
+        >
           {step === 1 ? (
             <>
               <div>
@@ -1069,6 +1079,7 @@ export default function CampaignWizardPage() {
           </div>
         </div>
 
+        {step === 3 ? null : (
         <aside className="w-full flex-[1_1_320px] space-y-4 lg:sticky lg:top-6 lg:max-w-md">
           <div className="panel overflow-hidden">
             <div className="border-b border-ink/10 px-4 py-3">
@@ -1121,6 +1132,7 @@ export default function CampaignWizardPage() {
             </div>
           </div>
         </aside>
+        )}
       </div>
     </div>
   );
