@@ -21,7 +21,7 @@ services:
       - key: JAVA_TOOL_OPTIONS
         value: "-XX:MaxRAMPercentage=75.0"
       - key: API_AUTH_REQUIRED
-        value: "false"
+        value: "true"
       - key: SUPABASE_URL
         value: https://kqmuxocbmtydkxdvmypy.supabase.co
       - key: SUPABASE_PROJECT_REF
