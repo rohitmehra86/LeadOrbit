@@ -1,8 +1,10 @@
 # LeadOrbit product readiness
 
-**Updated:** 7 Dec 2026, 12:15 AM Asia/Calcutta  
+**Updated:** 7 Dec 2026, 12:07 AM Asia/Calcutta  
 **Render test URL:** `https://leadorbit-tsaf.onrender.com`  
-**Meta leadgen subscription:** implemented on `main` (encrypted Page token, `subscribed_apps`, durable webhook lifecycle). Live Graph subscription success is **not** claimed until verified against Meta with real credentials.
+**Origin `main` tip:** `11b4bb91fec8435df8985435136dff0248ca0ba2` (feature commit `1fa5ca42b787ed0d2ad02539ab54db2d85497f19`)  
+**GitHub `main` tip (Render source):** `09a7d8f391d32d4099eb7711da83e52d7d4e1dd0`  
+**Meta leadgen subscription:** code on `main` + Render staging routes verified (`/meta/leadgen-subscription` **200**, status includes `leadgenSubscription` / `leadIntegrationReady`). Live Graph `subscribed_apps` success is **not** claimed until verified against Meta with real credentials (`platformAppReady` still false on staging until Meta env is complete).
 
 ## Verdict
 
@@ -38,7 +40,7 @@ Register → Org → Property → AI BYOK → Creative Studio → Wizard (maps) 
 | Campaign drafts `/latest` | **200** |
 | Cross-org properties / studio / AI | **403** |
 
-Confirm the Render dashboard **Commit** equals GitHub `main` tip `0cc3f44…` (or at least `e1e4a2a…` property hotfix). No Render API key here to read SHA directly.
+Confirm the Render dashboard **Commit** equals GitHub `main` tip `09a7d8f…` (leadgen). No Render API key here to read SHA directly.
 
 ## Meta leadgen subscription (code complete; live Graph gated)
 
