@@ -1,5 +1,6 @@
 package com.leadorbit.web;
 
+import com.leadorbit.campaign.AudienceGeoValidator;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgAccessService.OrgAccess;
 import com.leadorbit.store.CampaignDraftStore;
@@ -16,10 +17,13 @@ public class CampaignDraftApiController {
 
   private final OrgAccessService access;
   private final CampaignDraftStore drafts;
+  private final AudienceGeoValidator audienceGeoValidator;
 
-  public CampaignDraftApiController(OrgAccessService access, CampaignDraftStore drafts) {
+  public CampaignDraftApiController(
+      OrgAccessService access, CampaignDraftStore drafts, AudienceGeoValidator audienceGeoValidator) {
     this.access = access;
     this.drafts = drafts;
+    this.audienceGeoValidator = audienceGeoValidator;
   }
 
   @GetMapping("/latest")
@@ -45,6 +49,9 @@ public class CampaignDraftApiController {
   public Map<String, Object> save(
       @PathVariable String orgId, @RequestBody Map<String, Object> body, HttpServletRequest request) {
     OrgAccess oa = requireMember(orgId, request);
+    String audienceJson =
+        str(body, "audienceJson", "{\"type\":\"FeatureCollection\",\"features\":[]}");
+    audienceGeoValidator.validateOrThrow(audienceJson);
     CampaignDraft d =
         drafts.upsert(
             oa.orgId(),
@@ -54,7 +61,7 @@ public class CampaignDraftApiController {
             str(body, "title", "Untitled campaign"),
             intVal(body, "step", 1),
             str(body, "briefJson", "{}"),
-            str(body, "audienceJson", "{\"type\":\"FeatureCollection\",\"features\":[]}"),
+            audienceJson,
             str(body, "creativeJson", "{}"));
     return toMap(d);
   }

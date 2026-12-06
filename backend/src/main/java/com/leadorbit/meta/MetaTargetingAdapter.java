@@ -66,7 +66,12 @@ public class MetaTargetingAdapter {
 
           // Bounding circle proposal — never applied silently
           double[] centroid = polygonCentroid(f.path("geometry"));
-          double proposedKm = f.path("properties").path("proposedRadiusKm").asDouble(5);
+          double autoKm = enclosingRadiusKm(f.path("geometry"), centroid);
+          double proposedKm = f.path("properties").path("proposedRadiusKm").asDouble(Double.NaN);
+          if (Double.isNaN(proposedKm) || proposedKm <= 0) {
+            proposedKm = autoKm;
+          }
+          proposedKm = Math.max(1, Math.min(80, proposedKm));
           Map<String, Object> proposal = new LinkedHashMap<>();
           proposal.put("regionId", id);
           proposal.put("name", name);
@@ -82,7 +87,7 @@ public class MetaTargetingAdapter {
             Map<String, Object> loc = new LinkedHashMap<>();
             loc.put("latitude", centroid[1]);
             loc.put("longitude", centroid[0]);
-            loc.put("radius", Math.max(1, Math.min(80, proposedKm)));
+            loc.put("radius", proposedKm);
             loc.put("distance_unit", "kilometer");
             loc.put("name", name + " (approx)");
             loc.put("leadorbitRegionId", id);
@@ -124,5 +129,35 @@ public class MetaTargetingAdapter {
     }
     if (n == 0) return new double[] {0, 0};
     return new double[] {sx / n, sy / n};
+  }
+
+  /** Haversine max distance from centroid to any ring vertex, rounded up to 0.1 km. */
+  private static double enclosingRadiusKm(JsonNode geometry, double[] centroidLngLat) {
+    JsonNode rings = geometry.path("coordinates");
+    if (!rings.isArray() || rings.isEmpty()) {
+      return 5;
+    }
+    JsonNode ring = rings.get(0);
+    double maxKm = 0;
+    for (JsonNode c : ring) {
+      if (c.isArray() && c.size() >= 2) {
+        maxKm = Math.max(maxKm, haversineKm(centroidLngLat[1], centroidLngLat[0], c.get(1).asDouble(), c.get(0).asDouble()));
+      }
+    }
+    if (maxKm <= 0) return 5;
+    return Math.ceil(maxKm * 10) / 10.0;
+  }
+
+  private static double haversineKm(double lat1, double lng1, double lat2, double lng2) {
+    double R = 6371.0;
+    double dLat = Math.toRadians(lat2 - lat1);
+    double dLng = Math.toRadians(lng2 - lng1);
+    double a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2)
+            + Math.cos(Math.toRadians(lat1))
+                * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLng / 2)
+                * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
   }
 }
