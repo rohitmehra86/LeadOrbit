@@ -34,6 +34,8 @@ function CrmPageInner() {
   const [busy, setBusy] = useState(false);
   const [draggingId, setDraggingId] = useState("");
   const [dropStage, setDropStage] = useState("");
+  const [score, setScore] = useState<Record<string, unknown> | null>(null);
+  const [scoreBusy, setScoreBusy] = useState(false);
 
   async function load() {
     if (!token) return;
@@ -65,6 +67,7 @@ function CrmPageInner() {
 
   useEffect(() => {
     if (!token || !selectedId) return;
+    setScore(null);
     api<{ activities: Array<Record<string, string>> }>(
       `/api/v1/orgs/${orgId}/leads/${selectedId}`,
       { token },
@@ -72,6 +75,40 @@ function CrmPageInner() {
       .then((r) => setActivities(r.activities || []))
       .catch(() => setActivities([]));
   }, [orgId, token, selectedId]);
+
+  async function runScore(useAi: boolean) {
+    if (!token || !selectedId) return;
+    setScoreBusy(true);
+    setError("");
+    try {
+      const res = await api<Record<string, unknown>>(
+        `/api/v1/orgs/${orgId}/leads/${selectedId}/score`,
+        { method: "POST", token, body: { useAi } },
+      );
+      setScore(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Scoring failed");
+    } finally {
+      setScoreBusy(false);
+    }
+  }
+
+  async function overrideSegment(segment: string) {
+    if (!token || !selectedId) return;
+    setScoreBusy(true);
+    try {
+      await api(`/api/v1/orgs/${orgId}/leads/${selectedId}/score/override`, {
+        method: "POST",
+        token,
+        body: { segment, feedback: "Human override from CRM" },
+      });
+      setScore((prev) => (prev ? { ...prev, humanOverrideSegment: segment } : prev));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Override failed");
+    } finally {
+      setScoreBusy(false);
+    }
+  }
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -338,31 +375,98 @@ function CrmPageInner() {
                 </button>
               </form>
 
-              <div>
-                <h3 className="section-title mb-3">Activity</h3>
-                <form onSubmit={addNote} className="mb-4 flex gap-2">
-                  <input className="field" name="body" required placeholder="Add a note…" />
-                  <button className="btn-ghost shrink-0" type="submit">
-                    Add
-                  </button>
-                </form>
-                <ul className="max-h-72 space-y-2 overflow-y-auto text-sm">
-                  {activities.length === 0 ? (
-                    <li className="text-slate-mute">No activity yet.</li>
-                  ) : (
-                    activities.map((a, i) => (
-                      <li
-                        key={a.id || String(i)}
-                        className="rounded-lg border border-slate-line bg-electric-mist/40 px-3 py-2"
-                      >
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">
-                          {a.activityType || a.type || "note"}
-                        </p>
-                        <p className="mt-1">{a.body || a.note || JSON.stringify(a)}</p>
-                      </li>
-                    ))
-                  )}
-                </ul>
+              <div className="space-y-6">
+                <div>
+                  <h3 className="section-title mb-3">AI lead intelligence</h3>
+                  <p className="mb-3 text-xs text-slate-mute">
+                    Scores are predictions to assist sales — not observed conversion outcomes.
+                  </p>
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn-ghost text-xs"
+                      disabled={scoreBusy}
+                      onClick={() => runScore(false)}
+                    >
+                      Rule score
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-signal text-xs"
+                      disabled={scoreBusy}
+                      onClick={() => runScore(true)}
+                    >
+                      {scoreBusy ? "Scoring…" : "Score with AI"}
+                    </button>
+                  </div>
+                  {score ? (
+                    <div className="space-y-2 rounded-lg border border-slate-line bg-electric-mist/40 p-3 text-sm">
+                      <p>
+                        <span className="font-semibold">Score:</span> {String(score.score ?? "—")} ·{" "}
+                        <span className="font-semibold">Segment:</span>{" "}
+                        {String(score.humanOverrideSegment || score.segment || "—")}
+                      </p>
+                      <p>
+                        <span className="font-semibold">Intent:</span> {String(score.intent ?? "—")}
+                      </p>
+                      <p>
+                        <span className="font-semibold">Conversion probability (prediction):</span>{" "}
+                        {score.conversionProbability != null
+                          ? `${Math.round(Number(score.conversionProbability) * 100)}%`
+                          : "—"}
+                      </p>
+                      <p>
+                        <span className="font-semibold">Next action:</span>{" "}
+                        {String(score.nextAction ?? "—")}
+                      </p>
+                      <p className="whitespace-pre-wrap text-slate-mute">
+                        {String(score.followUpSuggestion ?? "")}
+                      </p>
+                      <p className="text-[11px] italic text-slate-mute">
+                        {String(score.disclaimer ?? "")}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {(["hot", "warm", "cold"] as const).map((seg) => (
+                          <button
+                            key={seg}
+                            type="button"
+                            className="btn-ghost px-2 py-1 text-xs capitalize"
+                            disabled={scoreBusy}
+                            onClick={() => overrideSegment(seg)}
+                          >
+                            Override → {seg}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+                <div>
+                  <h3 className="section-title mb-3">Activity</h3>
+                  <form onSubmit={addNote} className="mb-4 flex gap-2">
+                    <input className="field" name="body" required placeholder="Add a note…" />
+                    <button className="btn-ghost shrink-0" type="submit">
+                      Add
+                    </button>
+                  </form>
+                  <ul className="max-h-72 space-y-2 overflow-y-auto text-sm">
+                    {activities.length === 0 ? (
+                      <li className="text-slate-mute">No activity yet.</li>
+                    ) : (
+                      activities.map((a, i) => (
+                        <li
+                          key={a.id || String(i)}
+                          className="rounded-lg border border-slate-line bg-electric-mist/40 px-3 py-2"
+                        >
+                          <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">
+                            {a.activityType || a.type || "note"}
+                          </p>
+                          <p className="mt-1">{a.body || a.note || JSON.stringify(a)}</p>
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                </div>
               </div>
             </div>
           ) : null}
