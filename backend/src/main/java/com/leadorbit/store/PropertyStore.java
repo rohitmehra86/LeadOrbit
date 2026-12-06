@@ -109,7 +109,7 @@ public class PropertyStore {
                    COALESCE(developer_name, builder_name) AS developer_name,
                    rera_number, project_status, brochure_url, video_url,
                    photos_json, documents_json,
-                   CAST(created_at AS VARCHAR) AS created_at
+                   created_at::text AS created_at
             FROM lo_properties WHERE org_id = ? AND id = ?
             """,
             (rs, i) -> map(rs),
@@ -123,10 +123,9 @@ public class PropertyStore {
     String query = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
     String st = status == null || status.isBlank() ? null : status.trim();
     String pt =
-        propertyType == null || propertyType.isBlank()
-            ? null
-            : normalizeType(propertyType);
-    return jdbc.query(
+        propertyType == null || propertyType.isBlank() ? null : normalizeType(propertyType);
+
+    StringBuilder sql = new StringBuilder(
         """
         SELECT id, org_id, name,
                COALESCE(property_type, category) AS property_type,
@@ -136,29 +135,36 @@ public class PropertyStore {
                COALESCE(developer_name, builder_name) AS developer_name,
                rera_number, project_status, brochure_url, video_url,
                photos_json, documents_json,
-               CAST(created_at AS VARCHAR) AS created_at
+               created_at::text AS created_at
         FROM lo_properties
         WHERE org_id = ?
-          AND (? IS NULL OR status = ?)
-          AND (? IS NULL OR COALESCE(property_type, category) = ?)
-          AND (
-            ? = ''
-            OR lower(coalesce(name,'')) LIKE '%' || ? || '%'
-            OR lower(coalesce(location,'')) LIKE '%' || ? || '%'
-            OR lower(coalesce(address_line,'')) LIKE '%' || ? || '%'
-          )
-        ORDER BY created_at DESC
-        """,
-        (rs, i) -> map(rs),
-        orgId,
-        st,
-        st,
-        pt,
-        pt,
-        query,
-        query,
-        query,
-        query);
+        """);
+    java.util.ArrayList<Object> args = new java.util.ArrayList<>();
+    args.add(orgId);
+    if (st != null) {
+      sql.append(" AND status = ?");
+      args.add(st);
+    }
+    if (pt != null) {
+      sql.append(" AND COALESCE(property_type, category) = ?");
+      args.add(pt);
+    }
+    if (!query.isEmpty()) {
+      sql.append(
+          """
+           AND (
+             lower(coalesce(name,'')) LIKE ?
+             OR lower(coalesce(location,'')) LIKE ?
+             OR lower(coalesce(address_line,'')) LIKE ?
+           )
+          """);
+      String like = "%" + query + "%";
+      args.add(like);
+      args.add(like);
+      args.add(like);
+    }
+    sql.append(" ORDER BY created_at DESC");
+    return jdbc.query(sql.toString(), (rs, i) -> map(rs), args.toArray());
   }
 
   public List<Property> list(String orgId) {
