@@ -6,20 +6,32 @@ import clsx from "clsx";
 import * as turf from "@turf/turf";
 import {
   AudienceRegion,
+  DEFAULT_RADIUS_KM,
+  META_RADIUS_MAX_KM,
+  META_RADIUS_MIN_KM,
+  RadiusUnit,
+  clampRadiusKm,
   createPolygonRegion,
   createRadiusRegion,
+  displayRadius,
+  duplicateRegion,
+  findNearDuplicateRadius,
+  radiusFromDisplay,
   unionCoverageKm2,
+  validateRadiusKm,
 } from "@/lib/audienceRegions";
 import {
   geocodeWithGoogle,
   resolvePlaceIdWithGoogle,
   suggestPlacesWithGoogle,
+  type GoogleAudienceMapHandle,
+  type MapTool,
   type PlaceSuggestion,
 } from "./GoogleAudienceMap";
 
 const GoogleAudienceMap = dynamic(
   () => import("./GoogleAudienceMap").then((m) => m.GoogleAudienceMap),
-  { ssr: false, loading: () => <div className="min-h-[360px] rounded-xl bg-mist/80" /> },
+  { ssr: false, loading: () => <div className="min-h-[420px] rounded-xl bg-mist/80 md:min-h-[560px]" /> },
 );
 
 type Props = {
@@ -27,20 +39,28 @@ type Props = {
   onChange: (regions: AudienceRegion[]) => void;
   defaultRadiusKm?: number;
   cityHint?: string;
+  /** Optional autosave status from parent wizard */
+  saveStatus?: "idle" | "saving" | "saved" | "error";
 };
 
+/**
+ * Professional audience targeting workspace:
+ * left controls · center map · right details
+ */
 export function AudienceMapEditor({
   regions,
   onChange,
-  defaultRadiusKm = 5,
+  defaultRadiusKm = DEFAULT_RADIUS_KM,
   cityHint = "Pune",
+  saveStatus = "idle",
 }: Props) {
   const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
+  const mapRef = useRef<GoogleAudienceMapHandle | null>(null);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [radiusForNew, setRadiusForNew] = useState(defaultRadiusKm);
-  const [includeNearby, setIncludeNearby] = useState(true);
-  const [drawMode, setDrawMode] = useState<"none" | "radius" | "polygon">("none");
+  const [radiusForNew, setRadiusForNew] = useState(clampRadiusKm(defaultRadiusKm));
+  const [radiusUnit, setRadiusUnit] = useState<RadiusUnit>("km");
+  const [tool, setTool] = useState<MapTool>("select");
   const [polyDraft, setPolyDraft] = useState("");
   const [undoStack, setUndoStack] = useState<AudienceRegion[][]>([]);
   const [redoStack, setRedoStack] = useState<AudienceRegion[][]>([]);
@@ -55,6 +75,7 @@ export function AudienceMapEditor({
   } | null>(null);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [suggestOpen, setSuggestOpen] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
   const suggestSeq = useRef(0);
 
   const coverage = useMemo(() => {
@@ -65,6 +86,8 @@ export function AudienceMapEditor({
     }
   }, [regions]);
 
+  const selected = regions.find((r) => r.id === selectedId) || null;
+
   const pushHistory = useCallback(
     (next: AudienceRegion[]) => {
       setUndoStack((s) => [...s.slice(-29), regions]);
@@ -73,6 +96,26 @@ export function AudienceMapEditor({
     },
     [onChange, regions],
   );
+
+  /** Live map patches — no undo entry (drag/resize). */
+  const patchRegion = useCallback(
+    (id: string, patch: Partial<AudienceRegion>) => {
+      onChange(
+        regions.map((r) =>
+          r.id === id ? { ...r, ...patch, updatedAt: new Date().toISOString() } : r,
+        ),
+      );
+    },
+    [onChange, regions],
+  );
+
+  function commitRegion(id: string, patch: Partial<AudienceRegion>) {
+    pushHistory(
+      regions.map((r) =>
+        r.id === id ? { ...r, ...patch, updatedAt: new Date().toISOString() } : r,
+      ),
+    );
+  }
 
   function undo() {
     setUndoStack((stack) => {
@@ -95,28 +138,51 @@ export function AudienceMapEditor({
   }
 
   function removeRegion(id: string) {
+    if (!confirm("Remove this targeting area?")) return;
     pushHistory(regions.filter((r) => r.id !== id));
     if (selectedId === id) setSelectedId(null);
   }
 
-  function updateRegion(id: string, patch: Partial<AudienceRegion>) {
-    pushHistory(
-      regions.map((r) =>
-        r.id === id ? { ...r, ...patch, updatedAt: new Date().toISOString() } : r,
-      ),
-    );
-  }
-
   function addRadiusRegion(region: AudienceRegion) {
-    pushHistory([...regions, region]);
+    const dup = findNearDuplicateRadius(
+      regions,
+      region.center!.lat,
+      region.center!.lng,
+      region.placeId,
+    );
+    if (dup) {
+      setError(`Similar location already added (“${dup.name}”). Select it to edit.`);
+      setSelectedId(dup.id);
+      setTool("select");
+      return;
+    }
+    pushHistory([...regions, { ...region, radiusUnit }]);
     setSelectedId(region.id);
-    setDrawMode("none");
+    setTool("select");
+    setPendingPlace(null);
   }
 
   function addPolygonRegion(region: AudienceRegion) {
     pushHistory([...regions, region]);
     setSelectedId(region.id);
-    setDrawMode("none");
+    setTool("select");
+  }
+
+  function duplicateSelected() {
+    if (!selected) return;
+    const copy = duplicateRegion(selected);
+    if (copy.regionType === "radius" && copy.center) {
+      copy.center = {
+        lat: copy.center.lat + 0.01,
+        lng: copy.center.lng + 0.01,
+      };
+      copy.geometry = {
+        type: "Point",
+        coordinates: [copy.center.lng, copy.center.lat],
+      };
+    }
+    pushHistory([...regions, copy]);
+    setSelectedId(copy.id);
   }
 
   useEffect(() => {
@@ -130,16 +196,20 @@ export function AudienceMapEditor({
       return;
     }
     const seq = ++suggestSeq.current;
+    setSearchLoading(true);
     const timer = window.setTimeout(() => {
       void suggestPlacesWithGoogle(mapsKey, q)
         .then((items) => {
           if (seq !== suggestSeq.current) return;
-          setSuggestions(items.slice(0, 6));
+          setSuggestions(items.slice(0, 7));
           setSuggestOpen(true);
+          setSearchLoading(false);
         })
-        .catch(() => {
+        .catch((e) => {
           if (seq !== suggestSeq.current) return;
           setSuggestions([]);
+          setSearchLoading(false);
+          setError(e instanceof Error ? e.message : "Places suggestions failed");
         });
     }, 280);
     return () => window.clearTimeout(timer);
@@ -160,6 +230,8 @@ export function AudienceMapEditor({
         return;
       }
       setPendingPlace(place);
+      mapRef.current?.panTo(place.lat, place.lng, 12);
+      setTool("radius");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Place lookup failed");
     }
@@ -171,18 +243,23 @@ export function AudienceMapEditor({
     const q = search.trim();
     if (!q) return;
     if (mapsKey) {
+      setSearchLoading(true);
       try {
         const place = await geocodeWithGoogle(mapsKey, q);
+        setSearchLoading(false);
         if (!place) {
           setError("No results for that search.");
           return;
         }
         setPendingPlace(place);
+        mapRef.current?.panTo(place.lat, place.lng, 12);
+        setTool("radius");
       } catch (e) {
+        setSearchLoading(false);
         setError(
           e instanceof Error
             ? e.message
-            : "Location search failed. Check Maps API key, Places/Geocoding enablement, and billing.",
+            : "Location search failed. Check Maps API key, Places enablement, and billing.",
         );
       }
       return;
@@ -195,15 +272,17 @@ export function AudienceMapEditor({
       aundh: { lat: 18.558, lng: 73.8077 },
       pashan: { lat: 18.5362, lng: 73.792 },
       pune: { lat: 18.5204, lng: 73.8567 },
+      mohali: { lat: 30.7046, lng: 76.7179 },
     };
     const key = q.toLowerCase().split(/[\s,]+/)[0];
     const hit = catalog[key];
     if (hit) {
       setPendingPlace({ name: q, lat: hit.lat, lng: hit.lng });
+      setTool("radius");
       return;
     }
     setError(
-      "No Maps API key — try Baner, Hinjawadi, Wakad, Aundh, or Pune. Set NEXT_PUBLIC_GOOGLE_MAPS_API_KEY for live Places search.",
+      "No Maps API key — try Baner, Hinjawadi, Wakad, Aundh, Mohali, or Pune.",
     );
   }
 
@@ -212,13 +291,13 @@ export function AudienceMapEditor({
     try {
       const pairs = polyDraft
         .split(/[;\n]+/)
-        .map((line) => line.trim())
+        .map((l) => l.trim())
         .filter(Boolean)
         .map((line) => {
-          const [a, b] = line.split(/[,\s]+/).map(Number);
-          if (Number.isNaN(a) || Number.isNaN(b)) throw new Error("Invalid coordinate pair");
-          if (Math.abs(a) <= 90 && Math.abs(b) <= 180) return [b, a] as [number, number];
-          return [a, b] as [number, number];
+          const [a, b] = line.split(",").map((x) => Number(x.trim()));
+          if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error(`Bad vertex: ${line}`);
+          // accept lat,lng → GeoJSON lng,lat
+          return [b, a] as [number, number];
         });
       if (pairs.length < 3) throw new Error("Need at least 3 vertices");
       const closed =
@@ -232,6 +311,7 @@ export function AudienceMapEditor({
         }),
       );
       setPolyDraft("");
+      setTool("select");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Invalid polygon");
     }
@@ -244,296 +324,455 @@ export function AudienceMapEditor({
     setSelectedId(null);
   }
 
-  const selected = regions.find((r) => r.id === selectedId) || null;
+  function confirmPendingRadius() {
+    if (!pendingPlace) return;
+    addRadiusRegion(
+      createRadiusRegion({
+        name: pendingPlace.name,
+        lat: pendingPlace.lat,
+        lng: pendingPlace.lng,
+        radiusKm: radiusForNew,
+        radiusUnit,
+        placeId: pendingPlace.placeId,
+        address: pendingPlace.address,
+      }),
+    );
+  }
+
+  const saveLabel =
+    saveStatus === "saving"
+      ? "Saving…"
+      : saveStatus === "saved"
+        ? "Draft saved"
+        : saveStatus === "error"
+          ? "Save failed"
+          : null;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1">
-          <input
-            className="field w-full"
-            placeholder="Search city, locality or address"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setSuggestOpen(true);
-            }}
-            onFocus={() => {
-              if (suggestions.length) setSuggestOpen(true);
-            }}
-            onBlur={() => {
-              window.setTimeout(() => setSuggestOpen(false), 150);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void searchLocation();
-              }
-              if (e.key === "Escape") setSuggestOpen(false);
-            }}
-            autoComplete="off"
-          />
-          {suggestOpen && suggestions.length > 0 ? (
-            <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-ink/10 bg-white py-1 shadow-lg">
-              {suggestions.map((s) => (
-                <li key={s.placeId}>
-                  <button
-                    type="button"
-                    className="block w-full px-3 py-2 text-left text-sm hover:bg-mist/80"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => void pickSuggestion(s)}
-                  >
-                    {s.description}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-        <button type="button" className="btn-ghost" onClick={() => void searchLocation()}>
-          Search
-        </button>
-        <button
-          type="button"
-          className={clsx("btn-ghost", drawMode === "radius" && "ring-2 ring-signal")}
-          onClick={() => setDrawMode(drawMode === "radius" ? "none" : "radius")}
-        >
-          Add radius
-        </button>
-        <button
-          type="button"
-          className={clsx("btn-ghost", drawMode === "polygon" && "ring-2 ring-signal")}
-          onClick={() => setDrawMode(drawMode === "polygon" ? "none" : "polygon")}
-        >
-          Draw area
-        </button>
-        <button type="button" className="btn-ghost" onClick={undo} disabled={!undoStack.length}>
-          Undo
-        </button>
-        <button type="button" className="btn-ghost" onClick={redo} disabled={!redoStack.length}>
-          Redo
-        </button>
-        <button type="button" className="btn-ghost" onClick={clearAll} disabled={!regions.length}>
-          Clear all
-        </button>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-ink-mute">
+          Search places, add independent radii, or draw polygons. Meta publish uses radius locations
+          only — polygons stay in LeadOrbit unless you approve conversion on Review.
+        </p>
+        {saveLabel ? (
+          <span
+            className={clsx(
+              "rounded-full px-3 py-1 text-xs font-semibold",
+              saveStatus === "error" ? "bg-danger/10 text-danger" : "bg-mist text-ink-mute",
+            )}
+          >
+            {saveLabel}
+          </span>
+        ) : null}
       </div>
 
-      {error ? <p className="text-sm text-danger">{error}</p> : null}
-      {mapsKey && mapsReady ? (
-        <p className="text-xs font-semibold text-signal-dim">
-          Google Maps + Terra Draw active · circles are native overlays · polygons via Terra Draw
-        </p>
-      ) : null}
-      {!mapsKey ? (
-        <p className="text-xs text-ink-mute">
-          Set <code>NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code> for live Maps/Places. Fallback panel remains
-          fully editable for drafts.
+      {error ? (
+        <p className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">
+          {error}
         </p>
       ) : null}
 
-      {!mapsKey && pendingPlace ? (
-        <div className="rounded-xl border border-signal/40 bg-mist/60 p-4 text-sm">
-          <p className="font-semibold">{pendingPlace.name}</p>
-          <p className="text-ink-mute">
-            {pendingPlace.lat.toFixed(5)}, {pendingPlace.lng.toFixed(5)} — not added yet
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
+      <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)_260px]">
+        {/* Left: tools + search + list */}
+        <aside className="panel flex flex-col gap-3 p-4">
+          <p className="label">Targeting tools</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ["select", "Select"],
+                ["radius", "Add radius"],
+                ["polygon", "Draw polygon"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={clsx(
+                  "rounded-lg border px-2 py-2 text-xs font-semibold",
+                  tool === id
+                    ? "border-signal bg-signal/10 text-signal-dim"
+                    : "border-ink/10 text-ink hover:border-signal/40",
+                )}
+                onClick={() => {
+                  setTool(id);
+                  setError("");
+                }}
+              >
+                {label}
+              </button>
+            ))}
             <button
               type="button"
-              className="btn-signal"
-              onClick={() => {
-                addRadiusRegion(
-                  createRadiusRegion({
-                    name: pendingPlace.name,
-                    lat: pendingPlace.lat,
-                    lng: pendingPlace.lng,
-                    radiusKm: radiusForNew,
-                  }),
-                );
-                setPendingPlace(null);
-              }}
+              className="rounded-lg border border-ink/10 px-2 py-2 text-xs font-semibold hover:border-signal/40"
+              onClick={() => mapRef.current?.fitAll()}
+              disabled={!regions.length}
             >
-              Add {radiusForNew} km radius
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setPendingPlace(null)}>
-              Dismiss
+              Fit all
             </button>
           </div>
-        </div>
-      ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
-        {mapsKey ? (
-          <GoogleAudienceMap
-            apiKey={mapsKey}
-            regions={regions}
-            selectedId={selectedId}
-            radiusForNew={radiusForNew}
-            drawMode={drawMode}
-            cityHint={cityHint}
-            onSelect={setSelectedId}
-            onAddRadius={addRadiusRegion}
-            onUpdateRegion={updateRegion}
-            onAddPolygon={addPolygonRegion}
-            onError={setError}
-            onMapReady={setMapsReady}
-            pendingPlace={pendingPlace}
-            onPendingPlace={setPendingPlace}
-            searchQuery={search}
-          />
-        ) : (
-          <FallbackSchematicMap
-            regions={regions}
-            selectedId={selectedId}
-            cityHint={cityHint}
-            onSelect={setSelectedId}
-          />
-        )}
-
-        <aside className="panel flex flex-col p-4">
-          <p className="label mb-2">Selected regions</p>
-          <ul className="max-h-64 space-y-2 overflow-y-auto">
-            {regions.length === 0 ? (
-              <li className="text-sm text-ink-mute">No areas yet. Search and add a radius.</li>
-            ) : (
-              regions.map((r) => (
-                <li
-                  key={r.id}
-                  className={clsx(
-                    "flex items-start justify-between gap-2 rounded-lg border px-3 py-2 text-sm",
-                    selectedId === r.id ? "border-signal bg-mist/80" : "border-ink/10",
-                  )}
-                >
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 text-left"
-                    onClick={() => setSelectedId(r.id)}
-                  >
-                    <span className="font-semibold">{r.name}</span>
-                    <span className="block text-xs text-ink-mute">
-                      {r.regionType === "radius"
-                        ? `${r.radiusKm} km · Radius`
-                        : "Custom area · Polygon"}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="text-xs font-semibold text-danger"
-                    onClick={() => removeRegion(r.id)}
-                    aria-label={`Delete ${r.name}`}
-                  >
-                    Delete
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-          <button
-            type="button"
-            className="btn-ghost mt-3 w-full"
-            onClick={() => {
-              setSearch(cityHint);
-              setDrawMode("radius");
-            }}
-          >
-            + Add another region
+          <div className="relative">
+            <label className="label" htmlFor="audience-search">
+              Search locations
+            </label>
+            <input
+              id="audience-search"
+              className="field w-full"
+              placeholder="City, locality, address…"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setSuggestOpen(true);
+                setError("");
+              }}
+              onFocus={() => suggestions.length && setSuggestOpen(true)}
+              onBlur={() => window.setTimeout(() => setSuggestOpen(false), 150)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void searchLocation();
+                }
+                if (e.key === "Escape") setSuggestOpen(false);
+              }}
+              autoComplete="off"
+            />
+            {searchLoading ? (
+              <p className="mt-1 text-[11px] text-ink-mute">Searching…</p>
+            ) : null}
+            {suggestOpen && suggestions.length > 0 ? (
+              <ul className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-ink/10 bg-white py-1 shadow-lg">
+                {suggestions.map((s) => (
+                  <li key={s.placeId}>
+                    <button
+                      type="button"
+                      className="block w-full px-3 py-2 text-left text-sm hover:bg-mist/80"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void pickSuggestion(s)}
+                    >
+                      {s.description}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {suggestOpen && !searchLoading && search.trim().length >= 2 && suggestions.length === 0 ? (
+              <p className="mt-1 text-[11px] text-ink-mute">No suggestions</p>
+            ) : null}
+          </div>
+          <button type="button" className="btn-ghost w-full" onClick={() => void searchLocation()}>
+            Search
           </button>
-          <label className="mt-4 flex items-center justify-between gap-2 text-sm">
-            <span>Include nearby areas</span>
-            <input
-              type="checkbox"
-              checked={includeNearby}
-              onChange={(e) => setIncludeNearby(e.target.checked)}
-              className="accent-signal"
-            />
-          </label>
-          <p className="mt-4 rounded-lg bg-mist/80 px-3 py-2 text-xs font-semibold text-ink">
-            {regions.length} area{regions.length === 1 ? "" : "s"} selected · ~{coverage} km²
-            combined coverage (Turf union)
-          </p>
-        </aside>
-      </div>
 
-      <div className="flex flex-wrap items-end gap-4 rounded-xl border border-ink/10 bg-white p-4">
-        <div>
-          <label className="label" htmlFor="radius-new">
-            Radius (for new locations)
-          </label>
-          <div className="flex items-center gap-3">
-            <input
-              id="radius-new"
-              type="range"
-              min={1}
-              max={50}
-              value={radiusForNew}
-              onChange={(e) => setRadiusForNew(Number(e.target.value))}
-              className="w-40 accent-signal"
-            />
-            <span className="text-sm font-semibold">{radiusForNew} km</span>
-          </div>
-        </div>
-        {selected?.regionType === "radius" ? (
           <div>
-            <label className="label" htmlFor="radius-edit">
-              Edit selected radius
+            <label className="label" htmlFor="radius-new">
+              Default radius
             </label>
             <div className="flex items-center gap-2">
               <input
-                id="radius-edit"
-                type="number"
-                min={1}
-                max={80}
-                className="field w-24"
-                value={selected.radiusKm ?? 5}
-                onChange={(e) =>
-                  updateRegion(selected.id, { radiusKm: Number(e.target.value) || 1 })
-                }
-              />
-              <span className="text-sm">km</span>
-              <input
-                className="field w-40"
-                value={selected.name}
-                onChange={(e) => updateRegion(selected.id, { name: e.target.value })}
-                aria-label="Region name"
+                id="radius-new"
+                type="range"
+                min={META_RADIUS_MIN_KM}
+                max={META_RADIUS_MAX_KM}
+                value={radiusForNew}
+                onChange={(e) => setRadiusForNew(Number(e.target.value))}
+                className="w-full accent-signal"
               />
             </div>
+            <div className="mt-2 flex items-center gap-2">
+              <input
+                type="number"
+                className="field w-20"
+                min={META_RADIUS_MIN_KM}
+                max={META_RADIUS_MAX_KM}
+                step={0.1}
+                value={displayRadius(radiusForNew, radiusUnit)}
+                onChange={(e) =>
+                  setRadiusForNew(radiusFromDisplay(Number(e.target.value) || 1, radiusUnit))
+                }
+              />
+              <select
+                className="field w-20"
+                value={radiusUnit}
+                onChange={(e) => setRadiusUnit(e.target.value as RadiusUnit)}
+              >
+                <option value="km">km</option>
+                <option value="mi">mi</option>
+              </select>
+            </div>
+            <p className="mt-1 text-[11px] text-ink-mute">
+              Meta allows {META_RADIUS_MIN_KM}–{META_RADIUS_MAX_KM} km
+            </p>
           </div>
-        ) : null}
-        <p className="max-w-sm text-xs text-ink-mute">
-          Each region is independent. Overlaps are allowed. Polygons stay in LeadOrbit; Meta publish
-          requires an approved radius conversion.
-        </p>
-      </div>
 
-      {drawMode === "polygon" && !mapsKey ? (
-        <div className="panel space-y-3 p-4">
-          <p className="font-semibold">Draw custom area</p>
-          <p className="text-sm text-ink-mute">
-            Enter vertices as <code>lat,lng</code> per line (min 3). With Google Maps enabled, draw on
-            the map with Terra Draw instead.
-          </p>
-          <textarea
-            className="field min-h-[100px] font-mono text-xs"
-            placeholder={"18.55,73.80\n18.56,73.82\n18.58,73.81"}
-            value={polyDraft}
-            onChange={(e) => setPolyDraft(e.target.value)}
-          />
-          <div className="flex gap-2">
-            <button type="button" className="btn-signal" onClick={addPolygonFromText}>
-              Save polygon
+          {pendingPlace ? (
+            <div className="rounded-xl border border-signal/30 bg-signal/5 p-3 text-sm">
+              <p className="font-semibold">{pendingPlace.name}</p>
+              <p className="text-xs text-ink-mute">
+                {pendingPlace.lat.toFixed(5)}, {pendingPlace.lng.toFixed(5)}
+              </p>
+              <button type="button" className="btn-signal mt-2 w-full" onClick={confirmPendingRadius}>
+                Add {displayRadius(radiusForNew, radiusUnit)} {radiusUnit} radius
+              </button>
+              <button
+                type="button"
+                className="btn-ghost mt-1 w-full"
+                onClick={() => setPendingPlace(null)}
+              >
+                Clear pin
+              </button>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-ghost" onClick={undo} disabled={!undoStack.length}>
+              Undo
             </button>
-            <button type="button" className="btn-ghost" onClick={() => setDrawMode("none")}>
-              Cancel
+            <button type="button" className="btn-ghost" onClick={redo} disabled={!redoStack.length}>
+              Redo
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={clearAll}
+              disabled={!regions.length}
+            >
+              Clear
             </button>
           </div>
+
+          <div className="min-h-0 flex-1">
+            <p className="label mb-2">Selected areas ({regions.length})</p>
+            <ul className="max-h-56 space-y-2 overflow-y-auto">
+              {regions.length === 0 ? (
+                <li className="text-sm text-ink-mute">
+                  Search a place, then add a radius — or draw a polygon.
+                </li>
+              ) : (
+                regions.map((r) => (
+                  <li
+                    key={r.id}
+                    className={clsx(
+                      "rounded-lg border px-3 py-2 text-sm",
+                      selectedId === r.id ? "border-signal bg-mist/80" : "border-ink/10",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      className="w-full text-left"
+                      onClick={() => {
+                        setSelectedId(r.id);
+                        setTool("select");
+                        if (r.center) mapRef.current?.panTo(r.center.lat, r.center.lng, 11);
+                      }}
+                    >
+                      <span className="font-semibold">{r.name}</span>
+                      <span className="block text-xs text-ink-mute">
+                        {r.regionType === "radius"
+                          ? `${displayRadius(r.radiusKm || DEFAULT_RADIUS_KM, r.radiusUnit || radiusUnit)} ${r.radiusUnit || radiusUnit} · Radius`
+                          : "Polygon · LeadOrbit only"}
+                      </span>
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+
+          <p className="rounded-lg bg-mist/80 px-3 py-2 text-xs font-semibold text-ink">
+            ~{coverage} km² combined geometric coverage
+          </p>
+        </aside>
+
+        {/* Center: map */}
+        <div className="min-w-0">
+          {mapsKey ? (
+            <GoogleAudienceMap
+              ref={(h) => {
+                mapRef.current = h;
+              }}
+              apiKey={mapsKey}
+              regions={regions}
+              selectedId={selectedId}
+              radiusForNew={radiusForNew}
+              tool={tool}
+              cityHint={cityHint}
+              onSelect={setSelectedId}
+              onAddRadius={addRadiusRegion}
+              onPatchRegion={patchRegion}
+              onAddPolygon={addPolygonRegion}
+              onError={setError}
+              onMapReady={setMapsReady}
+              onToolChange={setTool}
+              pendingPlace={pendingPlace}
+              onPendingPlace={setPendingPlace}
+            />
+          ) : (
+            <FallbackSchematicMap
+              regions={regions}
+              selectedId={selectedId}
+              cityHint={cityHint}
+              onSelect={setSelectedId}
+            />
+          )}
+          {mapsKey && mapsReady ? (
+            <p className="mt-2 text-[11px] text-ink-mute">
+              Google Maps active · Circles are native overlays · Polygons via Terra Draw
+            </p>
+          ) : null}
+          {tool === "polygon" && !mapsKey ? (
+            <div className="panel mt-3 space-y-3 p-4">
+              <p className="font-semibold">Draw custom area (no Maps key)</p>
+              <textarea
+                className="field min-h-[100px] font-mono text-xs"
+                placeholder={"18.55,73.80\n18.56,73.82\n18.58,73.81"}
+                value={polyDraft}
+                onChange={(e) => setPolyDraft(e.target.value)}
+              />
+              <div className="flex gap-2">
+                <button type="button" className="btn-signal" onClick={addPolygonFromText}>
+                  Save polygon
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setTool("select")}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {tool === "polygon" && mapsKey ? (
+            <p className="mt-2 text-sm text-ink-mute">
+              Click the map to place vertices. Finish the ring to save. Press Esc to cancel drawing.
+            </p>
+          ) : null}
+          {tool === "radius" ? (
+            <p className="mt-2 text-sm text-ink-mute">
+              Click the map to drop a pin, or search a place — then add a radius.
+            </p>
+          ) : null}
         </div>
-      ) : null}
-      {drawMode === "polygon" && mapsKey ? (
-        <p className="text-sm text-ink-mute">
-          Click the map to place polygon vertices. Double-click or close the ring to finish. Use
-          Select mode (exit Draw area) to edit vertices.
-        </p>
-      ) : null}
+
+        {/* Right: details */}
+        <aside className="panel flex flex-col gap-3 p-4">
+          <p className="label">Selection details</p>
+          {!selected ? (
+            <p className="text-sm text-ink-mute">
+              Select a circle or polygon on the map or from the list to edit it.
+            </p>
+          ) : (
+            <>
+              <div>
+                <label className="label" htmlFor="region-name">
+                  Display name
+                </label>
+                <input
+                  id="region-name"
+                  className="field w-full"
+                  value={selected.name}
+                  onChange={(e) => commitRegion(selected.id, { name: e.target.value })}
+                />
+              </div>
+              {selected.regionType === "radius" && selected.center ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <p className="label">Latitude</p>
+                      <p className="font-mono font-semibold">{selected.center.lat.toFixed(6)}</p>
+                    </div>
+                    <div>
+                      <p className="label">Longitude</p>
+                      <p className="font-mono font-semibold">{selected.center.lng.toFixed(6)}</p>
+                    </div>
+                  </div>
+                  {selected.placeId ? (
+                    <p className="truncate text-[11px] text-ink-mute">Place ID: {selected.placeId}</p>
+                  ) : null}
+                  <div>
+                    <label className="label" htmlFor="radius-edit">
+                      Radius
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="radius-edit"
+                        type="range"
+                        min={META_RADIUS_MIN_KM}
+                        max={META_RADIUS_MAX_KM}
+                        value={selected.radiusKm ?? DEFAULT_RADIUS_KM}
+                        onChange={(e) => {
+                          const km = Number(e.target.value);
+                          const err = validateRadiusKm(km);
+                          if (err) {
+                            setError(err);
+                            return;
+                          }
+                          commitRegion(selected.id, { radiusKm: km });
+                        }}
+                        className="w-full accent-signal"
+                      />
+                    </div>
+                    <div className="mt-2 flex items-center gap-2">
+                      <input
+                        type="number"
+                        className="field w-24"
+                        min={META_RADIUS_MIN_KM}
+                        max={META_RADIUS_MAX_KM}
+                        step={0.1}
+                        value={displayRadius(
+                          selected.radiusKm ?? DEFAULT_RADIUS_KM,
+                          selected.radiusUnit || radiusUnit,
+                        )}
+                        onChange={(e) => {
+                          const km = radiusFromDisplay(
+                            Number(e.target.value) || 1,
+                            selected.radiusUnit || radiusUnit,
+                          );
+                          const err = validateRadiusKm(km);
+                          if (err) {
+                            setError(err);
+                            return;
+                          }
+                          commitRegion(selected.id, { radiusKm: km });
+                        }}
+                      />
+                      <select
+                        className="field w-20"
+                        value={selected.radiusUnit || radiusUnit}
+                        onChange={(e) =>
+                          commitRegion(selected.id, {
+                            radiusUnit: e.target.value as RadiusUnit,
+                          })
+                        }
+                      >
+                        <option value="km">km</option>
+                        <option value="mi">mi</option>
+                      </select>
+                    </div>
+                    <p className="mt-1 text-[11px] text-ink-mute">
+                      ~{Math.round(Math.PI * (selected.radiusKm || 0) ** 2)} km² individual area
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-ink-mute">
+                  Custom polygon stored as GeoJSON in LeadOrbit. Meta requires an approved radius
+                  approximation before publish.
+                </p>
+              )}
+              <div className="mt-auto flex flex-col gap-2">
+                <button type="button" className="btn-ghost w-full" onClick={duplicateSelected}>
+                  Duplicate
+                </button>
+                <button
+                  type="button"
+                  className="w-full rounded-lg border border-danger/40 px-3 py-2 text-sm font-semibold text-danger hover:bg-danger/5"
+                  onClick={() => removeRegion(selected.id)}
+                >
+                  Delete
+                </button>
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }
@@ -550,7 +789,7 @@ function FallbackSchematicMap({
   onSelect: (id: string) => void;
 }) {
   return (
-    <div className="relative min-h-[360px] overflow-hidden rounded-xl border border-ink/10 bg-[#e8eef5]">
+    <div className="relative min-h-[420px] overflow-hidden rounded-xl border border-ink/10 bg-[#e8eef5] md:min-h-[560px]">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_40%,#c5d8f0,transparent_55%),linear-gradient(180deg,#dfeaf6,#cfdceb)]" />
       <div className="absolute left-4 top-4 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-semibold shadow-sm">
         Map preview · {cityHint}
@@ -568,8 +807,8 @@ function FallbackSchematicMap({
                   cx={x}
                   cy={y}
                   r={rad}
-                  fill={active ? "rgba(37,99,235,0.28)" : "rgba(37,99,235,0.16)"}
-                  stroke={active ? "#1d4ed8" : "#3b82f6"}
+                  fill={active ? "rgba(8,120,249,0.28)" : "rgba(8,120,249,0.16)"}
+                  stroke={active ? "#172B4D" : "#0878F9"}
                   strokeWidth={active ? 3 : 2}
                 />
                 <text
@@ -596,8 +835,8 @@ function FallbackSchematicMap({
               <g key={r.id} onClick={() => onSelect(r.id)} className="cursor-pointer">
                 <polygon
                   points={pts}
-                  fill={active ? "rgba(37,99,235,0.22)" : "rgba(37,99,235,0.1)"}
-                  stroke={active ? "#1d4ed8" : "#2563eb"}
+                  fill={active ? "rgba(8,120,249,0.22)" : "rgba(8,120,249,0.1)"}
+                  stroke={active ? "#172B4D" : "#0878F9"}
                   strokeWidth={2}
                   strokeDasharray="6 4"
                 />
@@ -628,10 +867,10 @@ function turfUnionCoverageKm2(regions: AudienceRegion[]): number | null {
     }
   }
   if (!features.length) return 0;
-  let merged = features[0];
+  let unioned = features[0];
   for (let i = 1; i < features.length; i++) {
-    const u = turf.union(turf.featureCollection([merged, features[i]]));
-    if (u) merged = u;
+    const next = turf.union(turf.featureCollection([unioned, features[i]]));
+    if (next) unioned = next;
   }
-  return Math.round(turf.area(merged) / 1_000_000);
+  return Math.round(turf.area(unioned) / 1_000_000);
 }

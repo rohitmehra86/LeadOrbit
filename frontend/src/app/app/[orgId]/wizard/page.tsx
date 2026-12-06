@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
@@ -10,6 +10,7 @@ import { AudienceMapEditor } from "@/components/audience/AudienceMapEditor";
 import {
   AudienceFeatureCollection,
   AudienceRegion,
+  displayRadius,
   fcFromRegions,
   regionsFromFc,
   seedPuneDemoRegions,
@@ -119,6 +120,12 @@ export default function CampaignWizardPage() {
   const [draftId, setDraftId] = useState("");
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [creativeNote, setCreativeNote] = useState("");
+  const [audienceSaveStatus, setAudienceSaveStatus] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const draftSaveSeq = useRef(0);
+  const draftIdRef = useRef(draftId);
+  draftIdRef.current = draftId;
 
   useEffect(() => {
     try {
@@ -153,6 +160,44 @@ export default function CampaignWizardPage() {
     const next = { ...brief, audienceJson };
     sessionStorage.setItem(storageKey(orgId), JSON.stringify({ brief: next, step, draftId }));
   }, [brief, step, orgId, hydrated, regions, draftId]);
+
+  // Debounced remote draft autosave (prevents stale overwrites via seq token).
+  useEffect(() => {
+    if (!hydrated || !token || step !== 3) return;
+    const seq = ++draftSaveSeq.current;
+    setAudienceSaveStatus("saving");
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const audienceJson = JSON.stringify(fcFromRegions(regions));
+          const briefPayload = { ...brief, audienceJson };
+          const saved = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts`, {
+            method: "PUT",
+            token,
+            body: {
+              id: draftIdRef.current || undefined,
+              propertyId: brief.propertyId,
+              title: brief.campaignName || brief.project,
+              step,
+              briefJson: JSON.stringify(briefPayload),
+              audienceJson,
+              creativeJson: JSON.stringify({
+                tone: brief.creativeTone,
+                autoCreative: brief.autoCreative,
+              }),
+            },
+          });
+          if (seq !== draftSaveSeq.current) return;
+          if (saved.id) setDraftId(String(saved.id));
+          setAudienceSaveStatus("saved");
+        } catch {
+          if (seq !== draftSaveSeq.current) return;
+          setAudienceSaveStatus("error");
+        }
+      })();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [regions, hydrated, token, orgId, step, brief]);
 
   useEffect(() => {
     if (!token) return;
@@ -447,7 +492,9 @@ export default function CampaignWizardPage() {
             {regions.map((r) => (
               <li key={r.id}>
                 {r.name} —{" "}
-                {r.regionType === "radius" ? `${r.radiusKm} km radius` : "custom polygon (LeadOrbit)"}
+                {r.regionType === "radius"
+                  ? `${displayRadius(r.radiusKm || 5, r.radiusUnit || "km")} ${r.radiusUnit || "km"} radius @ ${r.center?.lat.toFixed(4) ?? "—"}, ${r.center?.lng.toFixed(4) ?? "—"}`
+                  : "custom polygon (LeadOrbit only — Meta needs approved radius conversion)"}
               </li>
             ))}
           </ul>
@@ -788,6 +835,7 @@ export default function CampaignWizardPage() {
                 onChange={setRegions}
                 defaultRadiusKm={brief.radius || 5}
                 cityHint={brief.city || "Pune"}
+                saveStatus={audienceSaveStatus}
               />
             </>
           ) : null}
