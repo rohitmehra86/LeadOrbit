@@ -1,17 +1,14 @@
 # LeadOrbit product readiness
 
-**Updated:** 6 Dec 2026, 10:30 PM Asia/Calcutta  
-**GitHub `main` tip (deploy source):** `e1e4a2a2c052a000e99f143f47334957d50b50b7`  
-**Merge into main (squash PR #12):** `84bfc54a5ea0a653c21a8ea1961ac0286e64b586`  
-**Origin feature / main tip:** `5bd91e8b64b3b3e983759015ba80fa43a7916674`  
-**Render test URL:** `https://leadorbit-tsaf.onrender.com`
+**Updated:** 7 Dec 2026, 12:15 AM Asia/Calcutta  
+**Render test URL:** `https://leadorbit-tsaf.onrender.com`  
+**Meta leadgen subscription:** implemented on `main` (encrypted Page token, `subscribed_apps`, durable webhook lifecycle). Live Graph subscription success is **not** claimed until verified against Meta with real credentials.
 
 ## Verdict
 
-**Ready for your manual testing on Render `main`.**  
-Core APIs that previously 404’d (Studio, AI, analytics, notifications) return **200** on the live host after merge + property list hotfix.  
+**Ready for your manual testing on Render `main`**, including Meta Connect → Page save → leadgen subscription status UI.  
 
-**Not unrestricted production-ready** until you complete live Maps / BYOK / Storage / Meta Graph / payment smokes with real credentials and any Meta App Review items you need for lead ads.
+**Not unrestricted production-ready** until you complete live Maps / BYOK / Storage / Meta Graph (including Page `subscribed_apps`) / payment smokes with real credentials and Meta App Review for Instant Forms / `pages_manage_metadata`.
 
 ## Customer journey covered
 
@@ -21,10 +18,10 @@ Register → Org → Property → AI BYOK → Creative Studio → Wizard (maps) 
 
 | Check | Result |
 |-------|--------|
-| `backend` `mvn test` | Pass (57) |
+| `backend` `mvn test` | Pass (74) including Meta leadgen subscription / webhook lifecycle |
 | Frontend typecheck / lint / build | Pass |
 | Stale root `src/` removed; aggregator `pom.xml` → `backend/` | Done |
-| Supabase migrations (AI/creative/notifications/property) | Applied |
+| Supabase migrations (incl. `meta_leadgen_subscription`) | Applied |
 
 ## Post-deploy Render smoke (behavioral; 6 Dec 2026)
 
@@ -41,11 +38,24 @@ Register → Org → Property → AI BYOK → Creative Studio → Wizard (maps) 
 | Campaign drafts `/latest` | **200** |
 | Cross-org properties / studio / AI | **403** |
 
-Confirm the Render dashboard **Commit** equals GitHub `main` tip `e1e4a2a…` (no Render API key in this environment to read SHA directly).
+Confirm the Render dashboard **Commit** equals GitHub `main` tip `0cc3f44…` (or at least `e1e4a2a…` property hotfix). No Render API key here to read SHA directly.
+
+## Meta leadgen subscription (code complete; live Graph gated)
+
+| Step | Status |
+|------|--------|
+| OAuth permissions include `pages_manage_metadata` + runtime scope check | Code |
+| Encrypted Page access token (`enc:v2:` AAD) | Code + migration |
+| `POST/GET …/subscribed_apps` + retry/status APIs | Code |
+| UI status + Retry Subscription | Code |
+| Webhook RECEIVED→PROCESSING→SUCCEEDED/FAILED/RETRY_PENDING | Code |
+| Live Meta confirmation on a customer Page | **Pending your staging smoke** |
+
+Guide: [`docs/META_LEADGEN_SUBSCRIPTION.md`](./META_LEADGEN_SUBSCRIPTION.md).
 
 ## Integrations — do not mark verified without live success
 
-Maps, BYOK providers, Storage upload, Meta Graph create/activate, Stripe/Razorpay — **code complete**, credential-gated. Meta campaigns stay **PAUSED** until explicit UI approval.
+Maps, BYOK providers, Storage upload, Meta Graph create/activate/Page subscription, Stripe/Razorpay — **code complete**, credential-gated. Meta campaigns stay **PAUSED** until explicit UI approval.
 
 ## Env
 

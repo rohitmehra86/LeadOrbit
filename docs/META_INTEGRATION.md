@@ -68,9 +68,11 @@ LeadOrbit’s OAuth callback (`/api/v1/meta/oauth/callback`) is unchanged. Fix t
 Listed in Java for documentation; **Login config + App Review** must actually grant them:
 
 - `ads_management`, `ads_read`
-- `pages_show_list`, `pages_read_engagement`, `pages_manage_ads`
+- `pages_show_list`, `pages_read_engagement`, `pages_manage_ads`, `pages_manage_metadata`
 - `business_management`
 - `leads_retrieval`
+
+Leadgen Page subscription also requires runtime-granted `pages_manage_metadata`, `pages_show_list`, and `leads_retrieval`. See [`META_LEADGEN_SUBSCRIPTION.md`](./META_LEADGEN_SUBSCRIPTION.md).
 
 Do not assume listing permissions in code grants them.
 
