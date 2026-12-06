@@ -58,7 +58,7 @@ Register body must use `organizationName` (not `orgName`).
 |------|--------|
 | Do not merge to `main` / do not change production | **Honored** |
 | Sync feature branch to GitHub (Render’s git source) | **Done** — `https://github.com/rohitmehra86/LeadOrbit/tree/cursor/ultimate-ai-platform-8bda` |
-| GitHub branch tip after content sync | `376b73e66aa7015c86b90ce8d14fbd45e70bdded` (MCP `push_files` rewrite of Origin content through docs + `render.yaml`; **not** byte-identical Origin SHA) |
+| GitHub branch tip after content sync | `42507d0bb838d9f1cb4c325f4958ad90c38246c3` (MCP `push_files` rewrite of Origin content through docs + `render.yaml`; **not** byte-identical Origin SHA) |
 | Origin freeze content included | Controllers/migrations/UI from `4b62d25` + later docs commits |
 | `render.yaml` staging service | Added **`leadorbit-staging`** on branch `cursor/ultimate-ai-platform-8bda` (production `leadorbit` stays `main`) |
 | Render staging deploy | **Blocked** — needs dashboard Blueprint/manual create or `RENDER_API_KEY` |
@@ -79,7 +79,7 @@ Register body must use `organizationName` (not `orgName`).
 | Item | Value |
 |------|--------|
 | Implementation freeze SHA (Origin) | `4b62d25d527a1818b3261540080967fa93fc4bfb` |
-| GitHub staging branch tip (synced content) | `376b73e66aa7015c86b90ce8d14fbd45e70bdded` |
+| GitHub staging branch tip (synced content) | `42507d0bb838d9f1cb4c325f4958ad90c38246c3` |
 | Production-like live host (do not treat as freeze) | `https://leadorbit-tsaf.onrender.com` |
 | Planned staging service name | `leadorbit-staging` (not created yet) |
 | Local staging backend (verified this run) | `http://127.0.0.1:45219` |
