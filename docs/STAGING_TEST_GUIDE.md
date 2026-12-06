@@ -50,7 +50,7 @@ Not claimed without live credentials: Maps tiles, BYOK generation, Storage uploa
 3. Settings → AI Providers → BYOK (needs your key).  
 4. Studio → concepts / refine / image job (needs AI + Storage).  
 5. Wizard → six steps; drafts via `/campaign-drafts/latest` + `PUT /campaign-drafts`.  
-6. Maps → needs `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`.  
+6. Maps / Audience → needs `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` baked at Docker build. Verify: Places typeahead, multiple radii (drag center + resize), Terra Draw polygon, Esc cancel, Fit all, draft restore after refresh, Review polygon conversion checkbox. See [`AUDIENCE_MAP_TARGETING.md`](./AUDIENCE_MAP_TARGETING.md).  
 7. Meta Connect → select Page → save. Confirm UI shows **Leadgen subscription** (Subscribing → Subscribed, or Failed / Reauthorization required).  
 8. If Failed: **Retry Subscription**. If Reauthorization required: reconnect Meta with `pages_manage_metadata` / `leads_retrieval`, then retry.  
 9. Confirm **Lead integration ready = Yes** only when Subscribed (do not treat Connected alone as lead-ready).  

@@ -29,7 +29,7 @@ Aligned to the master prompt phases. **Ship order = dependency order.**
 - [x] Meta targeting adapter (radius → Meta custom locations; polygon requires approval)
 - [x] Housing Special Ad Category flag on adapter output
 - [x] Draft API persistence (`lo_campaign_drafts`) + sessionStorage
-- [ ] Terra Draw Google adapter (map-native vertex edit)
+- [x] Terra Draw Google adapter (map-native vertex edit)
 - [ ] Turf.js exact multipolygon union coverage
 
 ## Phase 4 — AI Creative Studio

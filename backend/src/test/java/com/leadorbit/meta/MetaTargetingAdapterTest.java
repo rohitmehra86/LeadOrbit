@@ -56,4 +56,42 @@ class MetaTargetingAdapterTest {
     List<?> locs = (List<?>) geo.get("custom_locations");
     assertEquals(1, locs.size());
   }
+
+  @Test
+  void autoProposesEnclosingRadiusWhenMissing() throws Exception {
+    String json =
+        """
+        {"type":"FeatureCollection","features":[{
+          "type":"Feature","id":"p1",
+          "properties":{"id":"p1","name":"Wide","regionType":"polygon"},
+          "geometry":{"type":"Polygon","coordinates":[[[73.8,18.55],[73.9,18.55],[73.9,18.65],[73.8,18.65],[73.8,18.55]]]}
+        }]}
+        """;
+    Map<String, Object> out = adapter.adapt(json, false);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> proposals = (List<Map<String, Object>>) out.get("proposedConversions");
+    assertEquals(1, proposals.size());
+    double proposed = ((Number) proposals.get(0).get("proposedRadiusKm")).doubleValue();
+    assertTrue(proposed >= 1 && proposed <= 80);
+    assertTrue(proposed > 1);
+  }
+
+  @Test
+  void clampsRadiusToMetaLimits() throws Exception {
+    String json =
+        """
+        {"type":"FeatureCollection","features":[{
+          "type":"Feature","id":"1",
+          "properties":{"id":"1","name":"Far","regionType":"radius","radiusKm":999,
+            "center":{"lat":18.55,"lng":73.78}},
+          "geometry":{"type":"Point","coordinates":[73.78,18.55]}
+        }]}
+        """;
+    Map<String, Object> out = adapter.adapt(json, false);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> geo = (Map<String, Object>) out.get("geoLocations");
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> locs = (List<Map<String, Object>>) geo.get("custom_locations");
+    assertEquals(80.0, ((Number) locs.get(0).get("radius")).doubleValue());
+  }
 }
