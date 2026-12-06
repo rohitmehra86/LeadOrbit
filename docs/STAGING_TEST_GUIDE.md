@@ -1,15 +1,15 @@
 # LeadOrbit — Main / Render Test Guide
 
-**Updated:** 6 Dec 2026, 10:30 PM Asia/Calcutta  
+**Updated:** 7 Dec 2026, 1:15 AM Asia/Calcutta  
 
 | Item | Value |
 |------|--------|
 | Test URL | `https://leadorbit-tsaf.onrender.com` |
-| GitHub `main` tip | `0cc3f44a2b9282cc351a31e6cfc15064639f8cca` |
+| GitHub `main` tip | `fa9f17f0f11567163414a346d68b8f88544dc2b1` |
 | Squash merge (#12) | `84bfc54a5ea0a653c21a8ea1961ac0286e64b586` |
 | Property hotfix | `e1e4a2a2c052a000e99f143f47334957d50b50b7` |
 | PR | https://github.com/rohitmehra86/LeadOrbit/pull/12 (**merged**) |
-| Origin `main` tip | `d3af1c7c651132162b1ac4d5928bc54cd4bb30fe` |
+| Origin `main` tip | `16de7626827d931500b8b2cee19cc4bd4abe050e` |
 
 Use **`main`** only for QA — not feature branches.
 

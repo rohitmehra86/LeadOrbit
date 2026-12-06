@@ -788,18 +788,34 @@ function FallbackSchematicMap({
   cityHint: string;
   onSelect: (id: string) => void;
 }) {
+  const anchors = regions.flatMap((r) => {
+    if (r.regionType === "radius" && r.center) return [r.center];
+    if (r.geometry.type === "Polygon") {
+      return r.geometry.coordinates[0].map(([lng, lat]) => ({ lat, lng }));
+    }
+    return [];
+  });
+  const midLat =
+    anchors.length > 0 ? anchors.reduce((s, a) => s + a.lat, 0) / anchors.length : 18.56;
+  const midLng =
+    anchors.length > 0 ? anchors.reduce((s, a) => s + a.lng, 0) / anchors.length : 73.78;
+  const project = (lat: number, lng: number) => ({
+    x: 400 + (lng - midLng) * 4200,
+    y: 240 - (lat - midLat) * 4800,
+  });
+
   return (
     <div className="relative min-h-[420px] overflow-hidden rounded-xl border border-ink/10 bg-[#e8eef5] md:min-h-[560px]">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_40%,#c5d8f0,transparent_55%),linear-gradient(180deg,#dfeaf6,#cfdceb)]" />
-      <div className="absolute left-4 top-4 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-semibold shadow-sm">
+      <div className="absolute left-4 top-4 z-10 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-semibold shadow-sm">
         Map preview · {cityHint}
+        <span className="ml-2 font-normal text-ink-mute">(schematic — add Maps API key for live tiles)</span>
       </div>
       <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 480" aria-hidden>
         {regions.map((r) => {
           if (r.regionType === "radius" && r.center && r.radiusKm) {
-            const x = 400 + (r.center.lng - 73.85) * 2800;
-            const y = 240 - (r.center.lat - 18.52) * 3200;
-            const rad = Math.min(120, r.radiusKm * 10);
+            const { x, y } = project(r.center.lat, r.center.lng);
+            const rad = Math.min(110, Math.max(28, r.radiusKm * 9));
             const active = r.id === selectedId;
             return (
               <g key={r.id} onClick={() => onSelect(r.id)} className="cursor-pointer">
@@ -813,9 +829,9 @@ function FallbackSchematicMap({
                 />
                 <text
                   x={x}
-                  y={y}
+                  y={y + 4}
                   textAnchor="middle"
-                  className="fill-slate-800 text-[12px] font-semibold"
+                  className="fill-slate-800 text-[11px] font-semibold"
                 >
                   {r.name} ({r.radiusKm} km)
                 </text>
@@ -825,9 +841,8 @@ function FallbackSchematicMap({
           if (r.regionType === "polygon" && r.geometry.type === "Polygon") {
             const pts = r.geometry.coordinates[0]
               .map(([lng, lat]) => {
-                const x = 400 + (lng - 73.85) * 2800;
-                const y = 240 - (lat - 18.52) * 3200;
-                return `${x},${y}`;
+                const p = project(lat, lng);
+                return `${p.x},${p.y}`;
               })
               .join(" ");
             const active = r.id === selectedId;
