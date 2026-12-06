@@ -42,9 +42,6 @@ export default function LeadsPage() {
         subtitle="Call new leads first. Source-attributed website and Instant Form enquiries."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link className="btn-signal" href={`/app/${orgId}/wizard`}>
-              + New campaign
-            </Link>
             <a
               className="btn-ghost"
               href={`${apiBase()}/api/v1/orgs/${orgId}/leads.csv`}
@@ -57,8 +54,7 @@ export default function LeadsPage() {
                   .then(async (r) => {
                     const blob = await r.blob();
                     const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
+                    const a = document.createElement("a");                    a.href = url;
                     a.download = `leads-${orgId}.csv`;
                     a.click();
                     URL.revokeObjectURL(url);

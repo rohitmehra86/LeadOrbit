@@ -233,7 +233,8 @@ export default function StudioPage() {
       ) : (
         <form onSubmit={generateImage} className="panel grid gap-3 p-5">
           <p className="text-sm text-slate-mute">
-            Calls the configured image provider. Failures are reported honestly — no fake assets.
+            Requires <code className="text-xs">OPENAI_API_KEY</code> on the server. Failures are
+            reported honestly — no fake assets. Ad copy templates still work without OpenAI.
           </p>
           <label className="label">Prompt</label>
           <textarea
@@ -245,7 +246,11 @@ export default function StudioPage() {
           <button className="btn-signal w-fit" disabled={busy}>
             {busy ? "Requesting…" : "Generate image"}
           </button>
-          {imageNote ? <p className="text-sm text-slate-mute">{imageNote}</p> : null}
+          {imageNote ? (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {imageNote}
+            </p>
+          ) : null}
           {imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={imageUrl} alt="Generated creative" className="mt-2 max-h-80 rounded-lg object-cover" />

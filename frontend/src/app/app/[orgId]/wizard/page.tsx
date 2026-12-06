@@ -322,7 +322,7 @@ export default function CampaignWizardPage() {
           <div className="panel space-y-3 p-5">
             <p className="label">Audience in plain language</p>
             <p className="text-sm leading-relaxed">{pack.audienceLine}</p>
-            <p className="label pt-2">Lead form</p>
+            <p className="label pt-2">Landing page form fields</p>
             <ul className="list-disc space-y-1 pl-5 text-sm">
               {pack.leadFormFields.map((f) => (
                 <li key={f}>{f}</li>
@@ -342,7 +342,7 @@ export default function CampaignWizardPage() {
                 "1 campaign · Leads objective",
                 `1 ad set · ${brief.city} +${brief.radius} km, age 28–55`,
                 "3 ads · variants ready (primary launches first)",
-                "1 lead form with 5 questions + landing page",
+                "1 landing page form (name, email, phone, budget, size) + Meta lead form when connected",
               ].map((line, i) => (
                 <li key={line} className="flex gap-3">
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-signal-dim text-xs font-bold text-white">

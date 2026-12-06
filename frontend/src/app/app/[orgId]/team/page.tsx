@@ -23,6 +23,7 @@ export default function TeamPage() {
 
   useEffect(() => {
     load().catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load team"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId, token]);
 
   async function invite(e: FormEvent<HTMLFormElement>) {
