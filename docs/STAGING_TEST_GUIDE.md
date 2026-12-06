@@ -1,94 +1,83 @@
-# LeadOrbit — Staging / Main Test Guide
+# LeadOrbit — Main / Render Test Guide
 
-**Updated:** 6 Dec 2026, 10:45 PM Asia/Calcutta  
-**Test target after merge:** GitHub **`main`** deployed on Render  
-**Primary URL:** `https://leadorbit-tsaf.onrender.com`  
-**Implementation content:** Origin freeze `4b62d25` + platform commits on `cursor/ultimate-ai-platform-8bda`
+**Updated:** 6 Dec 2026, 10:30 PM Asia/Calcutta  
 
-Do not wipe shared Supabase customer-like data. Do not treat mocked AI/Meta/payment calls as live verification.
+| Item | Value |
+|------|--------|
+| Test URL | `https://leadorbit-tsaf.onrender.com` |
+| GitHub `main` tip | `e1e4a2a2c052a000e99f143f47334957d50b50b7` |
+| Squash merge (#12) | `84bfc54a5ea0a653c21a8ea1961ac0286e64b586` |
+| PR | https://github.com/rohitmehra86/LeadOrbit/pull/12 (**merged**) |
+| Origin tip | `5bd91e8b64b3b3e983759015ba80fa43a7916674` |
 
----
-
-## 1. Pre-merge verification (completed in this pass)
-
-| Check | Result |
-|-------|--------|
-| Backend `mvn test` | Pass (57) |
-| Frontend typecheck / lint / build | Pass |
-| Stale root `src/` removed; root `pom.xml` aggregates `backend/` | Done |
-| Supabase migrations through property/notifications/AI | Applied |
-| AI worker | In-process `@Scheduled` (`AI_JOBS_POLL_MS`) |
-| Local freeze smoke (Studio/AI/analytics/notifications routed; cross-org 403) | Pass |
+Use **`main`** only for QA — not feature branches.
 
 ---
 
-## 2. After merge — confirm Render deploy
+## 1. Confirm deploy SHA
 
-1. Open Render → service that serves `leadorbit-tsaf.onrender.com`.  
-2. Confirm **branch = `main`** and **deployed commit SHA = GitHub `main` HEAD** (merge commit).  
-3. Env (names only): see `.env.example` — especially `API_AUTH_REQUIRED=true`, `SPRING_PROFILES_ACTIVE=supabase`, DB + Supabase + Meta + `TOKEN_ENCRYPTION_KEY`.  
-4. Health: `GET /api/v1/health` → `db=up`; `GET /livez` → ok; `GET /actuator/health` → UP.
-
-If Studio/AI/analytics/notifications still **404**, the host is **not** on the merge SHA — do not continue journey QA until SHA matches.
+In Render → service for `leadorbit-tsaf` → confirm **branch `main`** and **commit `e1e4a2a…`** (or newer hotfix on main).  
+If Studio/AI/analytics/notifications 404, the host is not on this main yet.
 
 ---
 
-## 3. Manual journey (exact)
+## 2. Verified on live host after merge (API smoke)
 
-Use a **new email** each full run. Register body field: **`organizationName`**.
+Register with JSON field **`organizationName`**.
 
-1. **Health / DB** — `/api/v1/health` shows supabase + db up.  
-2. **Register / login / me** — JWT; org in shell.  
-3. **Property CRUD** — create with `name` (and type/location); edit; archive.  
-4. **AI providers** — Settings → AI; save BYOK; list shows masked key only.  
-5. **Creative Studio** — concepts + refine; enqueue image job; poll job (needs Storage + provider).  
-6. **Storage upload** — media API; signed URL; org-prefixed path.  
-7. **Campaign wizard** — six steps; draft restore after refresh.  
-8. **Maps** — needs `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`; else SVG editor still saves GeoJSON.  
-9. **Meta OAuth** — Connect; pick assets; demo mode must be **false** for real Graph.  
-10. **PAUSED create** — launch plan creates paused campaign only.  
-11. **Activate / pause** — confirm dialog required; Ads Manager matches; **do not skip approval**.  
-12. **Lead webhook / landing** — lead appears in CRM; dedup behavior.  
-13. **CRM + AI score** — assign, stage drag, score labeled.  
-14. **Notifications** — bell unread after lead.  
-15. **Analytics** — CRM counts; Meta metrics Unavailable until insights.  
-16. **Billing** — checkout pending until signed webhook.  
-17. **Cross-tenant** — org B APIs → **403**.
+| Flow | Result |
+|------|--------|
+| Health / DB | Pass |
+| Register / login / me | Pass |
+| Property create + list | Pass |
+| Creative Studio `/creative-studio/assets` | Pass (200) |
+| AI `/ai/status`, `/ai/credentials` | Pass |
+| Marketing analytics | Pass |
+| Notifications | Pass |
+| Meta `/meta/status` | Pass |
+| Campaign drafts `/campaign-drafts/latest` | Pass |
+| Cross-tenant access | **403** Pass |
+
+Not claimed without live credentials: Maps tiles, BYOK generation, Storage upload, Meta OAuth/Graph create/activate, Stripe/Razorpay webhooks.
 
 ---
 
-## 4. Environment checklist (names)
+## 3. Manual journey checklist
 
-| Area | Variables |
-|------|-----------|
-| Render combined | `SPRING_PROFILES_ACTIVE`, `API_AUTH_REQUIRED`, `JWT_SECRET`, `APP_URL`, `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, `DATABASE_*`, `JAVA_TOOL_OPTIONS` |
-| Worker (same process) | `AI_JOBS_POLL_MS`, AI/Meta keys above |
+1. Open `https://leadorbit-tsaf.onrender.com` → Register.  
+2. Add property (name, type, location, price).  
+3. Settings → AI Providers → BYOK (needs your key).  
+4. Studio → concepts / refine / image job (needs AI + Storage).  
+5. Wizard → six steps; drafts via `/campaign-drafts/latest` + `PUT /campaign-drafts`.  
+6. Maps → needs `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`.  
+7. Meta Connect → create **PAUSED** campaign only.  
+8. Activate only with explicit confirm.  
+9. Landing/webhook lead → CRM score → notifications bell.  
+10. Reports / analytics → Unavailable Meta metrics until insights.  
+11. Billing → pending until signed webhook.  
+12. Second org → expect **403** on first org’s APIs.
+
+---
+
+## 4. Env names (no values)
+
+| Area | Vars |
+|------|------|
+| Render | `SPRING_PROFILES_ACTIVE=supabase`, `API_AUTH_REQUIRED=true`, `JWT_SECRET`, `APP_URL`, `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, `DATABASE_*` |
+| Worker (same JVM) | `AI_JOBS_POLL_MS` |
 | Supabase | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET` |
-| Meta | `META_ADS_APP_ID/SECRET`, `META_ADS_LOGIN_CONFIG_ID`, `META_ADS_OAUTH_REDIRECT_URI`, `META_WEBHOOK_VERIFY_TOKEN`, `META_ADS_DEMO_MODE=false`, `TOKEN_ENCRYPTION_KEY` |
-| AI | `LEADORBIT_MANAGED_AI_ENABLED`, optional `OPENAI_API_KEY`, BYOK via UI |
+| Meta | `META_ADS_*`, `TOKEN_ENCRYPTION_KEY`, `META_WEBHOOK_VERIFY_TOKEN`, `META_ADS_DEMO_MODE=false` |
+| AI | `LEADORBIT_MANAGED_AI_ENABLED=false`, optional `OPENAI_API_KEY` |
 | Billing | `STRIPE_*`, `RAZORPAY_*` |
-| Frontend public | `NEXT_PUBLIC_API_BASE_URL` (`/api-proxy` on combined), `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` |
+| Frontend | `NEXT_PUBLIC_API_BASE_URL=/api-proxy`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` |
 
-Never put backend secrets in `NEXT_PUBLIC_*`.
-
----
-
-## 5. Integration honesty
-
-| Integration | Mark verified only if |
-|-------------|------------------------|
-| Maps | Map tiles + draw persist with real key |
-| BYOK / image gen | Real provider HTTP success |
-| Storage | Upload + signed GET |
-| Meta | OAuth + PAUSED create IDs in Ads Manager |
-| Activate | Explicit confirm → ACTIVE |
-| Stripe/Razorpay | Signed webhook flips entitlement |
+Full template: [`.env.example`](../.env.example).
 
 ---
 
-## 6. Known blockers for full production
+## 5. Remaining blockers
 
-1. Missing browser Maps key / BYOK keys / Storage service role / payment secrets in some environments.  
-2. Meta App Review for lead ads.  
-3. In-memory rate limits — single instance only.  
-4. Confirm Render deployed SHA after every promote.
+1. Confirm Render dashboard commit SHA visually.  
+2. Provide Maps / BYOK / Storage / Meta / payment secrets for full integration smokes.  
+3. Meta App Review for Instant Forms / lead ads as required.  
+4. In-memory rate limits — single instance only.
