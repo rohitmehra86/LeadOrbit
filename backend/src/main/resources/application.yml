@@ -68,6 +68,9 @@ leadorbit:
     page-id: ${META_ADS_PAGE_ID:}
     pixel-id: ${META_ADS_PIXEL_ID:}
     lead-gen-form-id: ${META_ADS_LEAD_GEN_FORM_ID:}
+    leadgen:
+      poll-ms: ${META_LEADGEN_POLL_MS:4000}
+      abandoned-seconds: ${META_LEADGEN_ABANDONED_SECONDS:300}
 
 management:
   endpoints:

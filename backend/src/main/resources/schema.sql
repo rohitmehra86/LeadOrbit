@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS lo_orgs (
 CREATE TABLE IF NOT EXISTS lo_meta_connections (
   org_id VARCHAR(64) PRIMARY KEY,
   access_token CLOB NOT NULL,
+  page_access_token CLOB,
   ad_account_id VARCHAR(64),
   page_id VARCHAR(64),
   pixel_id VARCHAR(64),
@@ -22,6 +23,13 @@ CREATE TABLE IF NOT EXISTS lo_meta_connections (
   connection_label VARCHAR(255),
   meta_user_id VARCHAR(64),
   meta_user_name VARCHAR(255),
+  leadgen_sub_status VARCHAR(32) DEFAULT 'none',
+  leadgen_subscribed_fields VARCHAR(255),
+  leadgen_last_attempt_at TIMESTAMP,
+  leadgen_last_success_at TIMESTAMP,
+  leadgen_last_error_code VARCHAR(64),
+  leadgen_last_error_message CLOB,
+  leadgen_retry_status VARCHAR(32),
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -70,6 +78,7 @@ CREATE TABLE IF NOT EXISTS lo_leads (
   phone VARCHAR(64),
   source VARCHAR(64) DEFAULT 'landing_page',
   payload CLOB,
+  meta_leadgen_id VARCHAR(128),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -276,6 +285,18 @@ CREATE TABLE IF NOT EXISTS lo_billing_events (
 CREATE TABLE IF NOT EXISTS lo_meta_webhook_events (
   id VARCHAR(64) PRIMARY KEY,
   leadgen_id VARCHAR(128) NOT NULL UNIQUE,
+  status VARCHAR(32) NOT NULL DEFAULT 'RECEIVED',
+  org_id VARCHAR(64),
+  page_id VARCHAR(64),
+  form_id VARCHAR(64),
+  attempt_count INT NOT NULL DEFAULT 0,
+  max_attempts INT NOT NULL DEFAULT 8,
+  next_attempt_at TIMESTAMP,
+  last_error CLOB,
+  processing_started_at TIMESTAMP,
+  succeeded_at TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  payload_json CLOB,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -367,6 +388,10 @@ CREATE TABLE IF NOT EXISTS lo_campaign_insights_cache (
   unavailable_reason VARCHAR(512),
   fetched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS meta_leadgen_id VARCHAR(128);
+CREATE UNIQUE INDEX IF NOT EXISTS lo_leads_org_meta_leadgen_uidx
+  ON lo_leads (org_id, meta_leadgen_id);
 
 ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_score INT;
 ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_segment VARCHAR(32);
