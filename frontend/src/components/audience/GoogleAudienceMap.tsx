@@ -97,85 +97,101 @@ export function GoogleAudienceMap({
         });
         mapRef.current = map;
 
-        const adapter = new TerraDrawGoogleMapsAdapter({
-          map,
-          lib: google.maps,
-          coordinatePrecision: 6,
-        });
-        draw = new TerraDraw({
-          adapter,
-          modes: [
-            new TerraDrawSelectMode({
-              flags: {
-                polygon: {
-                  feature: {
-                    draggable: true,
-                    coordinates: {
-                      midpoints: true,
-                      draggable: true,
-                      deletable: true,
+        // Terra Draw binds to Maps' internal z-index:3 pane via addEventListener.
+        // That pane is null until the map finishes its first layout/idle.
+        await waitForMapIdle(map);
+        if (cancelled) return;
+        const paneReady = await waitForMapEventPane(map, 8000);
+        if (cancelled) return;
+
+        if (paneReady) {
+          try {
+            const adapter = new TerraDrawGoogleMapsAdapter({
+              map,
+              lib: google.maps,
+              coordinatePrecision: 6,
+            });
+            draw = new TerraDraw({
+              adapter,
+              modes: [
+                new TerraDrawSelectMode({
+                  flags: {
+                    polygon: {
+                      feature: {
+                        draggable: true,
+                        coordinates: {
+                          midpoints: true,
+                          draggable: true,
+                          deletable: true,
+                        },
+                      },
                     },
                   },
-                },
-              },
-            }),
-            new TerraDrawPolygonMode({
-              pointerDistance: 24,
-            }),
-          ],
-        });
-        draw.start();
-        draw.setMode("select");
-        drawRef.current = draw;
-
-        draw.on("finish", (id) => {
-          const snapshot = draw!.getSnapshot();
-          const feature = snapshot.find((f) => f.id === id);
-          if (!feature || feature.geometry.type !== "Polygon") return;
-          const ring = feature.geometry.coordinates[0] as Array<[number, number]>;
-          const err = validatePolygon(ring);
-          if (err) {
-            onError(err);
-            try {
-              draw!.removeFeatures([id]);
-            } catch {
-              /* ignore */
-            }
-            return;
-          }
-          try {
-            const region = createPolygonRegion({
-              name: `Custom area ${regionsRef.current.filter((r) => r.regionType === "polygon").length + 1}`,
-              coordinates: ring,
+                }),
+                new TerraDrawPolygonMode({
+                  pointerDistance: 24,
+                }),
+              ],
             });
-            onAddPolygon(region);
-            draw!.removeFeatures([id]);
-            draw!.setMode("select");
-          } catch (e) {
-            onError(e instanceof Error ? e.message : "Invalid polygon");
-          }
-        });
+            draw.start();
+            draw.setMode("select");
+            drawRef.current = draw;
 
-        draw.on("change", () => {
-          // Vertex edits on Terra Draw features that were restored with region ids
-          const snapshot = draw!.getSnapshot();
-          for (const f of snapshot) {
-            if (f.geometry.type !== "Polygon") continue;
-            const regionId = String(f.properties?.leadorbitId || f.id);
-            const existing = regionsRef.current.find((r) => r.id === regionId);
-            if (!existing || existing.regionType !== "polygon") continue;
-            const ring = f.geometry.coordinates[0] as Array<[number, number]>;
-            const err = validatePolygon(ring);
-            if (err) continue;
-            onUpdateRegion(regionId, {
-              geometry: { type: "Polygon", coordinates: [ring] },
+            draw.on("finish", (id) => {
+              const snapshot = draw!.getSnapshot();
+              const feature = snapshot.find((f) => f.id === id);
+              if (!feature || feature.geometry.type !== "Polygon") return;
+              const ring = feature.geometry.coordinates[0] as Array<[number, number]>;
+              const err = validatePolygon(ring);
+              if (err) {
+                onError(err);
+                try {
+                  draw!.removeFeatures([id]);
+                } catch {
+                  /* ignore */
+                }
+                return;
+              }
+              try {
+                const region = createPolygonRegion({
+                  name: `Custom area ${regionsRef.current.filter((r) => r.regionType === "polygon").length + 1}`,
+                  coordinates: ring,
+                });
+                onAddPolygon(region);
+                draw!.removeFeatures([id]);
+                draw!.setMode("select");
+              } catch (e) {
+                onError(e instanceof Error ? e.message : "Invalid polygon");
+              }
             });
+
+            draw.on("change", () => {
+              const snapshot = draw!.getSnapshot();
+              for (const f of snapshot) {
+                if (f.geometry.type !== "Polygon") continue;
+                const regionId = String(f.properties?.leadorbitId || f.id);
+                const existing = regionsRef.current.find((r) => r.id === regionId);
+                if (!existing || existing.regionType !== "polygon") continue;
+                const ring = f.geometry.coordinates[0] as Array<[number, number]>;
+                const err = validatePolygon(ring);
+                if (err) continue;
+                onUpdateRegion(regionId, {
+                  geometry: { type: "Polygon", coordinates: [ring] },
+                });
+              }
+            });
+          } catch (drawErr) {
+            // Map + radius search still work without polygon draw.
+            onError(
+              drawErr instanceof Error
+                ? `Polygon draw unavailable: ${drawErr.message}`
+                : "Polygon draw unavailable — radius search still works.",
+            );
           }
-        });
+        }
 
         map.addListener("click", (e: google.maps.MapMouseEvent) => {
           if (drawRef.current?.getMode() === "polygon") return;
-          // radius mode: click map to stage a place, not auto-add
           if (drawMode === "radius" && e.latLng) {
             onPendingPlace({
               name: cityHint || "Selected point",
@@ -416,6 +432,23 @@ export function GoogleAudienceMap({
       ) : null}
     </div>
   );
+}
+
+function waitForMapIdle(map: google.maps.Map): Promise<void> {
+  return new Promise((resolve) => {
+    google.maps.event.addListenerOnce(map, "idle", () => resolve());
+  });
+}
+
+/** Terra Draw's Google adapter queries `div[style*="z-index: 3;"]` inside the map. */
+async function waitForMapEventPane(map: google.maps.Map, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const pane = map.getDiv().querySelector('div[style*="z-index: 3;"]');
+    if (pane) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
 }
 
 /** Geocode helper used by the editor shell (Places/Geocoding via Maps JS). */
