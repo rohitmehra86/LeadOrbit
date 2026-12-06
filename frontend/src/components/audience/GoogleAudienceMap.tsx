@@ -1,4 +1,4 @@
-"use client";
+use client";
 
 import { useEffect, useRef, useState } from "react";
 import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
@@ -451,33 +451,40 @@ async function waitForMapEventPane(map: google.maps.Map, timeoutMs: number): Pro
   return false;
 }
 
-/** Geocode helper used by the editor shell (Places/Geocoding via Maps JS). */
+/**
+ * Geocode via Maps JavaScript Geocoder (browser / HTTP-referrer keys OK).
+ * Do NOT use maps/api/geocode/json from the browser — Google rejects referrer-restricted keys there.
+ */
 export async function geocodeWithGoogle(
   apiKey: string,
   query: string,
 ): Promise<PendingPlace | null> {
-  const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(query)}&key=${apiKey}`;
-  const res = await fetch(url);
-  const data = (await res.json()) as {
-    status: string;
-    error_message?: string;
-    results?: Array<{
-      formatted_address: string;
-      place_id?: string;
-      geometry: { location: { lat: number; lng: number } };
-    }>;
-  };
-  if (data.status === "REQUEST_DENIED" || data.status === "OVER_QUERY_LIMIT") {
-    throw new Error(data.error_message || `Geocoding ${data.status}`);
+  setOptions({
+    key: apiKey,
+    v: "weekly",
+    libraries: ["places", "geometry"],
+  });
+  await importLibrary("maps");
+  const geocoder = new google.maps.Geocoder();
+  try {
+    const { results } = await geocoder.geocode({ address: query });
+    const r = results?.[0];
+    if (!r?.geometry?.location) return null;
+    const loc = r.geometry.location;
+    const address = r.formatted_address || query;
+    return {
+      name: address.split(",")[0] || query,
+      lat: loc.lat(),
+      lng: loc.lng(),
+      placeId: r.place_id,
+      address,
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/ZERO_RESULTS/i.test(msg)) return null;
+    throw new Error(
+      msg.replace(/^Error:\s*/i, "") ||
+        "Location search failed. Check Maps JavaScript API enablement, billing, and HTTP referrer restrictions.",
+    );
   }
-  if (data.status !== "OK" || !data.results?.[0]) return null;
-  const r = data.results[0];
-  return {
-    name: r.formatted_address.split(",")[0] || query,
-    lat: r.geometry.location.lat,
-    lng: r.geometry.location.lng,
-    placeId: r.place_id,
-    address: r.formatted_address,
-  };
 }
-
