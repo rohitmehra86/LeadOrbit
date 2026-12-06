@@ -170,6 +170,97 @@ public class MetaGraphClient {
         pageAccessToken);
   }
 
+  public record PageSubscriptionResult(
+      boolean success, boolean leadgenSubscribed, String rawMessage, Integer errorCode) {}
+
+  /** POST /{page-id}/subscribed_apps with subscribed_fields=leadgen. */
+  public PageSubscriptionResult subscribePageLeadgen(String pageId, String pageAccessToken)
+      throws Exception {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("subscribed_fields", "leadgen");
+    JsonNode root =
+        postForm(graphRoot() + "/" + pageId.trim() + "/subscribed_apps", pageAccessToken, body);
+    if (root.has("error")) {
+      JsonNode err = root.path("error");
+      return new PageSubscriptionResult(
+          false,
+          false,
+          formatMetaError(pageId + "/subscribed_apps", err),
+          err.path("code").asInt(0));
+    }
+    boolean ok = root.path("success").asBoolean(false) || !root.has("error");
+    return new PageSubscriptionResult(ok, ok, ok ? "subscribed" : "unexpected response", null);
+  }
+
+  /** GET /{page-id}/subscribed_apps — verify LeadOrbit app has leadgen. */
+  public PageSubscriptionResult verifyPageLeadgenSubscription(
+      String pageId, String pageAccessToken, String appId) throws Exception {
+    JsonNode root =
+        getAuthed(
+            graphRoot()
+                + "/"
+                + pageId.trim()
+                + "/subscribed_apps?fields=id,name,subscribed_fields",
+            pageAccessToken);
+    if (root.has("error")) {
+      JsonNode err = root.path("error");
+      return new PageSubscriptionResult(
+          false,
+          false,
+          formatMetaError(pageId + "/subscribed_apps", err),
+          err.path("code").asInt(0));
+    }
+    String wantApp = appId == null ? "" : appId.trim();
+    JsonNode data = root.path("data");
+    if (data.isArray()) {
+      for (JsonNode app : data) {
+        String id = textOrNull(app.path("id"));
+        if (wantApp.isBlank() || wantApp.equals(id)) {
+          JsonNode fields = app.path("subscribed_fields");
+          boolean leadgen = false;
+          if (fields.isArray()) {
+            for (JsonNode f : fields) {
+              if ("leadgen".equalsIgnoreCase(f.asText())) {
+                leadgen = true;
+                break;
+              }
+            }
+          } else if (fields.isTextual()) {
+            leadgen = fields.asText().toLowerCase().contains("leadgen");
+          }
+          if (leadgen) {
+            return new PageSubscriptionResult(true, true, "leadgen", null);
+          }
+        }
+      }
+    }
+    return new PageSubscriptionResult(
+        false, false, "LeadOrbit app is not subscribed to leadgen on this Page", null);
+  }
+
+  /** Granted scopes from debug_token (empty if unavailable). */
+  public java.util.Set<String> listGrantedScopes(
+      String appId, String appSecret, String userAccessToken) throws Exception {
+    JsonNode root = debugToken(appId, appSecret, userAccessToken);
+    java.util.LinkedHashSet<String> scopes = new java.util.LinkedHashSet<>();
+    JsonNode data = root.path("data");
+    JsonNode arr = data.path("scopes");
+    if (arr.isArray()) {
+      for (JsonNode n : arr) {
+        String s = textOrNull(n);
+        if (s != null) scopes.add(s);
+      }
+    }
+    JsonNode granular = data.path("granular_scopes");
+    if (granular.isArray()) {
+      for (JsonNode g : granular) {
+        String s = textOrNull(g.path("scope"));
+        if (s != null) scopes.add(s);
+      }
+    }
+    return scopes;
+  }
+
   public boolean ownsAdAccount(String accessToken, String adAccountId) throws Exception {
     String want = MetaIds.normalizeActId(adAccountId);
     return listAdAccounts(accessToken).stream()
@@ -247,7 +338,7 @@ public class MetaGraphClient {
     throw new IllegalStateException("Meta adimages returned no hash");
   }
 
-  static String formatMetaError(String path, JsonNode err) {
+  public static String formatMetaError(String path, JsonNode err) {
     StringBuilder sb = new StringBuilder();
     String msg = textOrNull(err.path("message"));
     String user = textOrNull(err.path("error_user_msg"));
