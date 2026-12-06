@@ -18,12 +18,12 @@ public class ApiExceptionHandler {
   @ExceptionHandler(ResponseStatusException.class)
   public ResponseEntity<Map<String, Object>> status(ResponseStatusException ex) {
     HttpStatus status = HttpStatus.valueOf(ex.getStatusCode().value());
-    return problem(status, status.getReasonPhrase(), ex.getReason());
+    return problem(status, status.getReasonPhrase(), ErrorSanitizer.sanitize(ex.getReason()));
   }
 
   @ExceptionHandler(AccessDeniedException.class)
   public ResponseEntity<Map<String, Object>> denied(AccessDeniedException ex) {
-    return problem(HttpStatus.FORBIDDEN, "Forbidden", ex.getMessage());
+    return problem(HttpStatus.FORBIDDEN, "Forbidden", ErrorSanitizer.sanitize(ex.getMessage()));
   }
 
   @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -38,12 +38,13 @@ public class ApiExceptionHandler {
 
   @ExceptionHandler(IllegalStateException.class)
   public ResponseEntity<Map<String, Object>> illegalState(IllegalStateException ex) {
-    return problem(HttpStatus.CONFLICT, "Conflict", ex.getMessage());
+    return problem(HttpStatus.CONFLICT, "Conflict", ErrorSanitizer.sanitize(ex.getMessage()));
   }
 
   @ExceptionHandler(IllegalArgumentException.class)
   public ResponseEntity<Map<String, Object>> illegalArgument(IllegalArgumentException ex) {
-    return problem(HttpStatus.BAD_REQUEST, "Validation Error", ex.getMessage());
+    return problem(
+        HttpStatus.BAD_REQUEST, "Validation Error", ErrorSanitizer.sanitize(ex.getMessage()));
   }
 
   @ExceptionHandler(NoResourceFoundException.class)
@@ -59,6 +60,8 @@ public class ApiExceptionHandler {
           "Database unreachable. On Render set DATABASE_URL to the Supabase pooler "
               + "(aws-0-…pooler.supabase.com:6543), DATABASE_USERNAME=postgres.<project-ref>, "
               + "and DATABASE_PASSWORD from Supabase → Database settings. Do not use db.<ref>.supabase.co on Render free (IPv6-only).";
+    } else {
+      detail = ErrorSanitizer.sanitize(detail);
     }
     return problem(HttpStatus.INTERNAL_SERVER_ERROR, "Server Error", detail);
   }
