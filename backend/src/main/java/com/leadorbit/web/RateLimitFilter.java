@@ -15,13 +15,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** Simple in-memory rate limit for public lead capture endpoints. */
+/**
+ * In-memory rate limits for public lead capture and sensitive AI/credential/media write paths.
+ * Per-instance only — pair with edge limits in production.
+ */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
 public class RateLimitFilter extends OncePerRequestFilter {
-
-  private static final int LIMIT = 30;
-  private static final long WINDOW_MS = 60_000L;
 
   private record Window(AtomicInteger count, long resetAt) {}
 
@@ -30,33 +30,57 @@ public class RateLimitFilter extends OncePerRequestFilter {
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
     String path = request.getRequestURI();
-    return path == null || !path.startsWith("/api/v1/public/");
+    if (path == null) return true;
+    if (path.startsWith("/api/v1/public/")) return false;
+    if (!"POST".equalsIgnoreCase(request.getMethod())
+        && !"PUT".equalsIgnoreCase(request.getMethod())) {
+      return true;
+    }
+    return !(path.contains("/ai/credentials")
+        || path.contains("/ai/images")
+        || path.contains("/creatives/generate")
+        || path.contains("/creative-studio/")
+        || path.contains("/media/upload")
+        || path.contains("/campaign-wizard/launch"));
   }
 
   @Override
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
-    String key = request.getRemoteAddr() + "|" + request.getRequestURI();
+    String path = request.getRequestURI();
+    boolean pub = path != null && path.startsWith("/api/v1/public/");
+    int limit = pub ? 30 : 60;
+    long windowMs = 60_000L;
+    String key = request.getRemoteAddr() + "|" + (pub ? path : bucketGroup(path));
     long now = Instant.now().toEpochMilli();
     Window window =
         buckets.compute(
             key,
             (k, existing) -> {
               if (existing == null || existing.resetAt() <= now) {
-                return new Window(new AtomicInteger(0), now + WINDOW_MS);
+                return new Window(new AtomicInteger(0), now + windowMs);
               }
               return existing;
             });
-    if (window.count().incrementAndGet() > LIMIT) {
+    if (window.count().incrementAndGet() > limit) {
       response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
       response.setContentType("application/problem+json");
       response
           .getWriter()
           .write(
-              "{\"title\":\"Too Many Requests\",\"status\":429,\"detail\":\"Rate limit exceeded for public lead capture\"}");
+              "{\"title\":\"Too Many Requests\",\"status\":429,\"detail\":\"Rate limit exceeded\"}");
       return;
     }
     filterChain.doFilter(request, response);
+  }
+
+  private static String bucketGroup(String path) {
+    if (path.contains("/ai/credentials")) return "ai-credentials";
+    if (path.contains("/creative-studio/images")) return "ai-images";
+    if (path.contains("/creative-studio/") || path.contains("/creatives/generate")) return "ai-gen";
+    if (path.contains("/media/upload")) return "media";
+    if (path.contains("/campaign-wizard/launch")) return "launch";
+    return path;
   }
 }

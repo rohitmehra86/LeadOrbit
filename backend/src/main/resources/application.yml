@@ -28,6 +28,12 @@ leadorbit:
     api-key: ${OPENAI_API_KEY:}
     model: ${OPENAI_MODEL:gpt-4o-mini}
     image-model: ${OPENAI_IMAGE_MODEL:gpt-image-1}
+  managed-ai:
+    # Only enable when LeadOrbit-managed AI entitlements + billing are live.
+    enabled: ${LEADORBIT_MANAGED_AI_ENABLED:false}
+  ai:
+    jobs:
+      poll-ms: ${AI_JOBS_POLL_MS:3000}
   token-encryption-key: ${TOKEN_ENCRYPTION_KEY:}
   email:
     resend-api-key: ${RESEND_API_KEY:}
@@ -46,6 +52,7 @@ leadorbit:
     service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
     storage-bucket: ${SUPABASE_STORAGE_BUCKET:leadorbit-media}
     project-ref: ${SUPABASE_PROJECT_REF:kqmuxocbmtydkxdvmypy}
+    prefer-signed-urls: ${LEADORBIT_SUPABASE_PREFER_SIGNED_URLS:true}
   meta:
     app-id: ${META_ADS_APP_ID:}
     app-secret: ${META_ADS_APP_SECRET:}

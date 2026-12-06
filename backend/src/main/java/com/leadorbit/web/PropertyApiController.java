@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -23,11 +24,24 @@ public class PropertyApiController {
 
   public record PropertyRequest(
       @NotBlank @Size(min = 2, max = 200) String name,
+      String propertyType,
       String location,
+      String addressLine,
       String priceLabel,
       String description,
       String imageUrl,
-      String status) {}
+      String status,
+      Integer bedrooms,
+      Integer bathrooms,
+      String areaLabel,
+      String amenities,
+      String developerName,
+      String reraNumber,
+      String projectStatus,
+      String brochureUrl,
+      String videoUrl,
+      String photosJson,
+      String documentsJson) {}
 
   private final OrgAccessService access;
   private final PropertyStore properties;
@@ -41,9 +55,23 @@ public class PropertyApiController {
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/properties")
-  public Map<String, Object> list(@PathVariable String orgId) {
+  public Map<String, Object> list(
+      @PathVariable String orgId,
+      @RequestParam(required = false) String q,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String propertyType) {
     access.requireMembership(orgId);
-    return Map.of("items", properties.list(orgId));
+    return Map.of("items", properties.list(orgId, q, status, propertyType));
+  }
+
+  @GetMapping("/api/v1/orgs/{orgId}/properties/{propertyId}")
+  public Map<String, Object> get(@PathVariable String orgId, @PathVariable String propertyId) {
+    access.requireMembership(orgId);
+    var item =
+        properties
+            .find(orgId, propertyId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found"));
+    return Map.of("item", item);
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/properties")
@@ -53,10 +81,23 @@ public class PropertyApiController {
         properties.create(
             orgId,
             body.name(),
+            body.propertyType(),
             body.location(),
+            body.addressLine(),
             body.priceLabel(),
             body.description(),
-            body.imageUrl());
+            body.imageUrl(),
+            body.bedrooms(),
+            body.bathrooms(),
+            body.areaLabel(),
+            body.amenities(),
+            body.developerName(),
+            body.reraNumber(),
+            body.projectStatus(),
+            body.brochureUrl(),
+            body.videoUrl(),
+            body.photosJson(),
+            body.documentsJson());
     users.audit(orgId, userId, "property.create", item.name());
     return Map.of("item", item);
   }
@@ -75,13 +116,37 @@ public class PropertyApiController {
             orgId,
             propertyId,
             body.name(),
+            body.propertyType(),
             body.location(),
+            body.addressLine(),
             body.priceLabel(),
             body.description(),
             body.imageUrl(),
-            body.status());
+            body.status(),
+            body.bedrooms(),
+            body.bathrooms(),
+            body.areaLabel(),
+            body.amenities(),
+            body.developerName(),
+            body.reraNumber(),
+            body.projectStatus(),
+            body.brochureUrl(),
+            body.videoUrl(),
+            body.photosJson(),
+            body.documentsJson());
     users.audit(orgId, userId, "property.update", item.name());
     return Map.of("item", item);
+  }
+
+  @PostMapping("/api/v1/orgs/{orgId}/properties/{propertyId}/archive")
+  public Map<String, Object> archive(
+      @PathVariable String orgId, @PathVariable String propertyId) {
+    String userId = access.requireRole(orgId, "owner", "admin", "manager");
+    if (!properties.archive(orgId, propertyId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found");
+    }
+    users.audit(orgId, userId, "property.archive", propertyId);
+    return Map.of("ok", true, "status", "archived");
   }
 
   @DeleteMapping("/api/v1/orgs/{orgId}/properties/{propertyId}")

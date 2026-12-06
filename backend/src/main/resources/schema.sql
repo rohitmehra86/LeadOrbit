@@ -302,3 +302,100 @@ SELECT '33333333-3333-4333-8333-333333333333', 'Demo Org'
 WHERE NOT EXISTS (
   SELECT 1 FROM lo_orgs WHERE id = '33333333-3333-4333-8333-333333333333'
 );
+
+-- AI jobs / credentials / intelligence (H2 test + local bootstrap)
+CREATE TABLE IF NOT EXISTS lo_ai_credentials (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64),
+  scope VARCHAR(32) NOT NULL,
+  provider VARCHAR(64) NOT NULL,
+  label VARCHAR(255),
+  api_key_enc CLOB NOT NULL,
+  base_url VARCHAR(512),
+  default_model VARCHAR(128),
+  enabled BOOLEAN DEFAULT TRUE,
+  last_tested_at TIMESTAMP,
+  last_test_ok BOOLEAN,
+  key_last4 VARCHAR(8),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_ai_jobs (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64),
+  job_type VARCHAR(64) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  provider VARCHAR(64),
+  model VARCHAR(128),
+  idempotency_key VARCHAR(128),
+  input_json CLOB,
+  result_json CLOB,
+  error_message CLOB,
+  progress INT DEFAULT 0,
+  attempts INT DEFAULT 0,
+  max_attempts INT DEFAULT 3,
+  asset_id VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  started_at TIMESTAMP,
+  completed_at TIMESTAMP,
+  updated_at TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_lead_score_config (
+  org_id VARCHAR(64) PRIMARY KEY,
+  hot_threshold INT DEFAULT 75,
+  warm_threshold INT DEFAULT 45,
+  enable_ai BOOLEAN DEFAULT TRUE,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_campaign_insights_cache (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  campaign_id VARCHAR(64) NOT NULL,
+  meta_campaign_id VARCHAR(128),
+  spend DECIMAL(14,4),
+  impressions BIGINT,
+  clicks BIGINT,
+  ctr DECIMAL(10,6),
+  cpc DECIMAL(14,4),
+  leads_count INT,
+  cost_per_lead DECIMAL(14,4),
+  raw_json CLOB,
+  unavailable_reason VARCHAR(512),
+  fetched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_score INT;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_segment VARCHAR(32);
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_intent VARCHAR(128);
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_conversion_probability DECIMAL(5,4);
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_next_action CLOB;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_followup_suggestion CLOB;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_score_factors_json CLOB;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_scored_at TIMESTAMP;
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_human_override_segment VARCHAR(32);
+ALTER TABLE lo_leads ADD COLUMN IF NOT EXISTS ai_feedback CLOB;
+
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS property_type VARCHAR(64);
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS rera_number VARCHAR(128);
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS developer_name VARCHAR(255);
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS amenities_json CLOB;
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS features_json CLOB;
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS photos_json CLOB;
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS documents_json CLOB;
+ALTER TABLE lo_properties ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP;
+
+CREATE TABLE IF NOT EXISTS lo_notification_prefs (
+  org_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  email_leads BOOLEAN DEFAULT TRUE,
+  email_campaigns BOOLEAN DEFAULT TRUE,
+  email_billing BOOLEAN DEFAULT TRUE,
+  email_ai_jobs BOOLEAN DEFAULT TRUE,
+  in_app_enabled BOOLEAN DEFAULT TRUE,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (org_id, user_id)
+);
