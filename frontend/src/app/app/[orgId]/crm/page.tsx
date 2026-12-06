@@ -35,12 +35,24 @@ function CrmPageInner() {
 
   useEffect(() => {
     load().catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load CRM"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId, token]);
 
   const selected = useMemo(
     () => items?.find((l) => l.id === selectedId) || null,
     [items, selectedId],
   );
+
+  const byStage = useMemo(() => {
+    const map: Record<string, Lead[]> = {};
+    for (const s of CRM_STAGES) map[s.id] = [];
+    for (const l of items || []) {
+      const st = l.stage || "new";
+      if (!map[st]) map[st] = [];
+      map[st].push(l);
+    }
+    return map;
+  }, [items]);
 
   useEffect(() => {
     if (!token || !selectedId) return;
@@ -94,71 +106,153 @@ function CrmPageInner() {
     setActivities(detail.activities || []);
   }
 
+  async function moveStage(leadId: string, stage: string) {
+    if (!token) return;
+    setBusy(true);
+    try {
+      await api(`/api/v1/orgs/${orgId}/leads/${leadId}`, {
+        method: "PUT",
+        token,
+        body: { stage },
+      });
+      await load();
+      setSelectedId(leadId);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Move failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <div>
+    <div className="animate-rise">
       <PageHeader
         title="CRM pipeline"
-        subtitle="Stages: New → Contacted → Qualified → Site Visit → Negotiation → Won / Lost."
+        subtitle="Kanban by stage. Select a lead to update notes, follow-ups and activity."
       />
       {error ? <ErrorBanner message={error} /> : null}
       {items === null ? (
         <LoadingBlock />
       ) : items.length === 0 ? (
-        <EmptyState title="Pipeline empty" body="Leads appear here after landing-page or Instant Form capture." />
+        <EmptyState
+          title="Pipeline empty"
+          body="Leads appear here after landing-page or Instant Form capture."
+        />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
-          <div className="panel max-h-[70vh] overflow-y-auto p-3">
-            {items.map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                onClick={() => setSelectedId(l.id)}
-                className={`mb-2 w-full rounded-xl px-3 py-3 text-left ${selectedId === l.id ? "bg-ink text-white" : "hover:bg-mist"}`}
+        <div className="space-y-4">
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {CRM_STAGES.map((s) => (
+              <div
+                key={s.id}
+                className="panel flex w-[240px] shrink-0 flex-col bg-electric-mist/40"
               >
-                <p className="font-medium">{l.fullName || "Unnamed"}</p>
-                <div className="mt-1"><StageBadge stage={l.stage} /></div>
-              </button>
+                <div className="flex items-center justify-between border-b border-slate-line px-3 py-2.5">
+                  <p className="text-xs font-semibold uppercase tracking-[0.06em] text-slate-mute">
+                    {s.label}
+                  </p>
+                  <span className="rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold text-ink">
+                    {byStage[s.id]?.length || 0}
+                  </span>
+                </div>
+                <div className="max-h-[52vh] space-y-2 overflow-y-auto p-2">
+                  {(byStage[s.id] || []).map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => setSelectedId(l.id)}
+                      className={`w-full rounded-lg border bg-white p-3 text-left shadow-soft transition ${
+                        selectedId === l.id
+                          ? "border-electric ring-2 ring-electric/20"
+                          : "border-slate-line hover:border-electric/40"
+                      }`}
+                    >
+                      <p className="text-sm font-semibold text-ink">{l.fullName || "Unnamed"}</p>
+                      <p className="mt-1 truncate text-xs text-slate-mute">
+                        {l.phone || l.email || "No contact"}
+                      </p>
+                      <p className="mt-2 text-[11px] text-slate-mute">{l.source || "—"}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
+
           {selected ? (
-            <div className="space-y-4">
-              <form onSubmit={save} className="panel grid gap-3 p-5 md:grid-cols-2">
-                <div className="md:col-span-2">
-                  <h2 className="font-display text-2xl font-semibold">{selected.fullName}</h2>
-                  <p className="text-sm text-ink-mute">{selected.email} · {selected.phone}</p>
+            <div className="panel grid gap-6 p-5 lg:grid-cols-2">
+              <form onSubmit={save} className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-lg font-semibold">{selected.fullName || "Unnamed"}</h2>
+                  <StageBadge stage={selected.stage} />
                 </div>
+                <p className="text-sm text-slate-mute">
+                  {selected.phone || "—"} · {selected.email || "—"}
+                </p>
                 <div>
                   <label className="label">Stage</label>
-                  <select className="field" name="stage" defaultValue={selected.stage || "new"}>
+                  <select className="field" name="stage" defaultValue={selected.stage || "new"} key={selected.id}>
                     {CRM_STAGES.map((s) => (
-                      <option key={s.id} value={s.id}>{s.label}</option>
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
                     ))}
                   </select>
                 </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {CRM_STAGES.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className="btn-ghost px-2 py-1 text-xs"
+                      disabled={busy || (selected.stage || "new") === s.id}
+                      onClick={() => moveStage(selected.id, s.id)}
+                    >
+                      → {s.label}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <label className="label">Notes</label>
+                  <textarea className="field min-h-24" name="notes" defaultValue={selected.notes || ""} key={`n-${selected.id}`} />
+                </div>
                 <div>
                   <label className="label">Next follow-up</label>
-                  <input className="field" type="datetime-local" name="nextFollowUp" />
+                  <input
+                    className="field"
+                    type="datetime-local"
+                    name="nextFollowUp"
+                    defaultValue={selected.nextFollowUp?.slice(0, 16) || ""}
+                    key={`f-${selected.id}`}
+                  />
                 </div>
-                <div className="md:col-span-2">
-                  <label className="label">Notes</label>
-                  <textarea className="field min-h-24" name="notes" defaultValue={selected.notes || ""} />
-                </div>
-                <button className="btn-primary md:w-fit" disabled={busy}>{busy ? "Saving…" : "Save lead"}</button>
+                <button className="btn-signal" disabled={busy}>
+                  {busy ? "Saving…" : "Save lead"}
+                </button>
               </form>
 
-              <form onSubmit={addNote} className="panel p-5">
-                <label className="label">Add activity</label>
-                <textarea className="field min-h-20" name="body" required placeholder="Call notes, site visit schedule…" />
-                <button className="btn-ghost mt-3">Add note</button>
-                <ul className="mt-4 space-y-2 text-sm">
-                  {activities.map((a) => (
-                    <li key={a.id} className="rounded-lg bg-mist/60 px-3 py-2">
-                      <span className="font-semibold">{a.activityType}</span> — {a.body}
-                      <div className="text-xs text-ink-mute">{a.createdAt}</div>
-                    </li>
-                  ))}
+              <div>
+                <h3 className="section-title mb-3">Activity</h3>
+                <form onSubmit={addNote} className="mb-4 flex gap-2">
+                  <input className="field" name="body" required placeholder="Add a note…" />
+                  <button className="btn-ghost shrink-0" type="submit">
+                    Add
+                  </button>
+                </form>
+                <ul className="max-h-72 space-y-2 overflow-y-auto text-sm">
+                  {activities.length === 0 ? (
+                    <li className="text-slate-mute">No activity yet.</li>
+                  ) : (
+                    activities.map((a, i) => (
+                      <li key={i} className="rounded-lg border border-slate-line bg-electric-mist/40 px-3 py-2">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">
+                          {a.activityType || a.type || "note"}
+                        </p>
+                        <p className="mt-1">{a.body || a.note || JSON.stringify(a)}</p>
+                      </li>
+                    ))
+                  )}
                 </ul>
-              </form>
+              </div>
             </div>
           ) : null}
         </div>
