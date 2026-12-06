@@ -220,42 +220,49 @@ export default function DashboardPage() {
           {data.recentCampaigns.length === 0 ? (
             <p className="text-sm text-slate-mute">No launch plans yet. Use Campaign Wizard to create one.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="table-dense">
-                <thead>
-                  <tr>
-                    <th>Campaign</th>
-                    <th>Geo</th>
-                    <th>Budget</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.recentCampaigns.map((c) => (
-                    <tr key={c.id}>
-                      <td className="font-medium">{c.name}</td>
-                      <td className="text-slate-mute">{c.geo || "—"}</td>
-                      <td className="tabular-nums text-slate-mute">
-                        {c.budgetAmount != null
-                          ? `${c.currency || "INR"} ${c.budgetAmount}`
-                          : "—"}
-                      </td>
-                      <td>
-                        <StatusPill
-                          tone={
-                            String(c.status || "").includes("pause") ||
-                            String(c.status || "").includes("demo")
-                              ? "warn"
-                              : "info"
-                          }
-                        >
-                          {c.status || "unknown"}
-                        </StatusPill>
-                      </td>
+            <div className="space-y-3">
+              <div className="max-h-[320px] overflow-auto">
+                <table className="table-dense">
+                  <thead>
+                    <tr>
+                      <th>Campaign</th>
+                      <th>Geo</th>
+                      <th>Budget</th>
+                      <th>Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {data.recentCampaigns.map((c, idx) => (
+                      <tr key={c.id || `${c.name}-${idx}`}>
+                        <td className="font-medium">{c.name}</td>
+                        <td className="text-slate-mute">{c.geo || "—"}</td>
+                        <td className="tabular-nums text-slate-mute">
+                          {c.budgetAmount != null
+                            ? `${c.currency || "INR"} ${c.budgetAmount}`
+                            : "—"}
+                        </td>
+                        <td>
+                          <StatusPill
+                            tone={
+                              String(c.status || "").includes("pause") ||
+                              String(c.status || "").includes("demo")
+                                ? "warn"
+                                : "info"
+                            }
+                          >
+                            {c.status || "unknown"}
+                          </StatusPill>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-xs text-slate-mute">
+                Showing {data.recentCampaigns.length} of {data.campaignCount} campaign
+                {data.campaignCount === 1 ? "" : "s"}
+                {data.campaignCount > data.recentCampaigns.length ? " — open Manage for the full list." : "."}
+              </p>
             </div>
           )}
         </Panel>
