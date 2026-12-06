@@ -1,12 +1,13 @@
 # LeadOrbit — Staging Test Guide (Final QA Prep)
 
-**Prepared:** 6 Dec 2026, 10:15 PM Asia/Calcutta  
-**Feature branch:** `cursor/ultimate-ai-platform-8bda`  
-**Implementation freeze SHA:** `4b62d25d527a1818b3261540080967fa93fc4bfb`  
-**Docs SHA (this guide lineage):** see latest `docs:` commit on the same branch  
+**Updated:** 6 Dec 2026, 10:12 PM Asia/Calcutta  
+**Feature branch (Origin):** `cursor/ultimate-ai-platform-8bda`  
+**Implementation freeze SHA (Origin):** `4b62d25d527a1818b3261540080967fa93fc4bfb`  
+**Origin tip (includes docs after freeze):** `7a9c06800152b5748497b65a84d462b8f94c7082` (+ this docs commit)  
 **Feature development:** **FROZEN** until manual QA feedback
 
-Do not merge to `main`, deploy to production, or delete live customer data.
+Do not merge to `main`, deploy to production, or delete live customer data.  
+Do not activate Meta campaigns during staging QA.
 
 ---
 
@@ -14,245 +15,253 @@ Do not merge to `main`, deploy to production, or delete live customer data.
 
 | Mode | Can begin? | Notes |
 |------|------------|-------|
-| **Live Render host** `https://leadorbit-tsaf.onrender.com` | **Partial only** | Auth, properties, campaigns, dashboard, billing work. Branch features (Creative Studio, AI BYOK routes, marketing-analytics, notifications, refined Meta activate API) return **404** — host is **not** running `4b62d25`. |
-| **Local run of this branch** | **Yes** | Full journey testable with credentials you supply in env. |
-| **Full staging of this branch on Render** | **Not yet** | Requires pointing a Render service at this branch (blueprint tracks `main`). |
+| **Live Render host** `https://leadorbit-tsaf.onrender.com` | **Partial only** | Auth, properties, Meta status, dashboard work. Creative Studio, AI BYOK, marketing-analytics, notifications return **404**. Host tracks GitHub **`main`**, not the freeze SHA. |
+| **Local run of this branch** | **Yes** | Verified 2026-12-06 against jar built from Origin tip (contains freeze `4b62d25`). |
+| **Separate Render staging service** | **Prepared, not live** | GitHub branch synced; `leadorbit-staging` added to `render.yaml`. Service **not** created/deployed (no Render API key in this environment). |
 
-**Recommendation:** Start manual QA locally against commit `4b62d25` (or later docs commits). Use the live host only for auth/DB connectivity smoke, not for Studio/analytics/notifications.
+**Staging is NOT claimed updated on Render.** Deployed SHA on `leadorbit-tsaf` was **not** confirmed as `4b62d25` (and authenticated probes prove branch APIs are absent).
 
 ---
 
-## 1. Exact commit & URLs
+## 1. Deployment mismatch — findings (2026-12-06)
+
+### 1.1 What Render is running today
 
 | Item | Value |
 |------|--------|
-| Implementation SHA | `4b62d25d527a1818b3261540080967fa93fc4bfb` |
-| Staging / live combined host | `https://leadorbit-tsaf.onrender.com` (health UP, profile `supabase`) |
-| Local frontend | `http://127.0.0.1:34127` |
-| Local backend | `http://127.0.0.1:43127` |
-| Supabase project | `kqmuxocbmtydkxdvmypy` |
+| Host inspected | `https://leadorbit-tsaf.onrender.com` |
+| Config source | Repo `render.yaml` → service `leadorbit`, **`branch: main`**, root Docker |
+| GitHub `main` tip (feeds Render auto-deploy) | `f01bfadccfd9ad57fac896d807c41d11ecf71523` — `fix(crm): stage update SQL error… (#11)` |
+| Render API / dashboard commit SHA | **Unavailable** — `RENDER_API_KEY` not present; cannot read deploy history via API |
+| Health | `GET /api/v1/health` → `db=up`, profile `supabase` |
+| Auth gate | Unauthenticated org APIs → **401** |
 
-Verified live (2026-12-06):
+### 1.2 Authenticated live probe (new disposable org)
 
-- `GET /actuator/health` → 200 UP  
-- `GET /api/v1/health` → `db=up`, pooler host set, DB user/password set flags true  
-- Unauthenticated org APIs → **401**  
-- Register + `/auth/me` + create property → **200**  
-- Cross-org property list → **403**  
-- Branch-only routes on live host → **404** (not deployed)
+Register body must use `organizationName` (not `orgName`).
+
+| Route | Live HTTP |
+|-------|-----------|
+| `GET /api/v1/auth/me` | **200** |
+| `GET …/properties` | **200** |
+| `GET …/meta/status` | **200** |
+| `GET …/creative-studio/assets` | **404** |
+| `GET …/ai/status` | **404** |
+| `GET …/marketing-analytics` | **404** |
+| `GET …/notifications` | **404** |
+
+**Verdict:** live host is an older/partial build relative to freeze `4b62d25`. Production service was **not** retargeted.
+
+### 1.3 Separate staging preparation (done)
+
+| Step | Result |
+|------|--------|
+| Do not merge to `main` / do not change production | **Honored** |
+| Sync feature branch to GitHub (Render’s git source) | **Done** — `https://github.com/rohitmehra86/LeadOrbit/tree/cursor/ultimate-ai-platform-8bda` |
+| GitHub branch tip after content sync | `376b73e66aa7015c86b90ce8d14fbd45e70bdded` (MCP `push_files` rewrite of Origin content through docs + `render.yaml`; **not** byte-identical Origin SHA) |
+| Origin freeze content included | Controllers/migrations/UI from `4b62d25` + later docs commits |
+| `render.yaml` staging service | Added **`leadorbit-staging`** on branch `cursor/ultimate-ai-platform-8bda` (production `leadorbit` stays `main`) |
+| Render staging deploy | **Blocked** — needs dashboard Blueprint/manual create or `RENDER_API_KEY` |
+
+### 1.4 How to finish Render staging (human / with API key)
+
+1. In Render: **New Web Service** (or Blueprint sync) named **`leadorbit-staging`** (not `leadorbit-tsaf`).  
+2. Repo: `rohitmehra86/LeadOrbit`, branch: **`cursor/ultimate-ai-platform-8bda`**, root Dockerfile.  
+3. Copy env var **names** from §2 (set values in dashboard; do not commit).  
+4. Deploy → confirm dashboard **Commit** equals GitHub tip of that branch (or re-sync Origin SHA via real `git push --force-with-lease` if exact Origin hashes are required).  
+5. Point staging frontend `NEXT_PUBLIC_API_BASE_URL=/api-proxy` (combined image) or the staging host.  
+6. Re-run §10 smoke; only then mark staging SHA verified.
 
 ---
 
-## 2. Environment verification (names only — no secret values)
+## 2. Exact commit & URLs
 
-### Live host (inferred / probed)
+| Item | Value |
+|------|--------|
+| Implementation freeze SHA (Origin) | `4b62d25d527a1818b3261540080967fa93fc4bfb` |
+| GitHub staging branch tip (synced content) | `376b73e66aa7015c86b90ce8d14fbd45e70bdded` |
+| Production-like live host (do not treat as freeze) | `https://leadorbit-tsaf.onrender.com` |
+| Planned staging service name | `leadorbit-staging` (not created yet) |
+| Local staging backend (verified this run) | `http://127.0.0.1:45219` |
+| Local staging frontend (verified this run) | `http://127.0.0.1:35219` → `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:45219` |
+| Supabase project | `kqmuxocbmtydkxdvmypy` |
 
-| Variable / setting | Status |
-|--------------------|--------|
-| `SPRING_PROFILES_ACTIVE` | **Verified** `supabase` via health |
-| Database URL / user / password | **Verified present** (host + set flags; values not printed) |
-| `SUPABASE_URL` | **Verified** matches project URL |
-| `API_AUTH_REQUIRED` | **Likely true** (unauth → 401); not exposed on health |
-| `JWT_SECRET` | **Unknown** (auth works ⇒ set to something) |
-| `TOKEN_ENCRYPTION_KEY` | **Unknown** — not probed |
-| `SUPABASE_SERVICE_ROLE_KEY` | **Unknown** — Storage upload not verified on live |
-| `SUPABASE_STORAGE_BUCKET` | Bucket `leadorbit-media` **exists** (private) in Supabase |
-| `META_ADS_*` / demo mode | Meta `/status` reachable on live; demo flag must be checked in UI/Ads Manager — **not claimed verified** |
-| `LEADORBIT_MANAGED_AI_ENABLED` | **Unknown** on live; branch default false |
-| `NEXT_PUBLIC_API_BASE_URL` | Depends on how you open the UI (combined host serves Next) |
-| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | **EMPTY** in local `frontend/.env.local` |
-| Stripe / Razorpay | Billing page loads plans on live; live checkout/webhooks **not verified** |
+---
 
-### Cursor app secret bindings (names with values vs bound-without-confirmed-value)
+## 3. Environment variables (names only — no secret values)
+
+### Required for staging backend (Render `leadorbit-staging`)
+
+| Variable | Purpose |
+|----------|---------|
+| `SPRING_PROFILES_ACTIVE` | `supabase` |
+| `PORT` | Public Next port (Render sets; blueprint `8080`) |
+| `SPRING_PORT` | Internal Spring (`8081` in Docker) |
+| `DATABASE_URL` | Supabase pooler JDBC |
+| `DATABASE_USERNAME` | `postgres.<project-ref>` |
+| `DATABASE_PASSWORD` | Dashboard secret |
+| `JWT_SECRET` | ≥32 chars |
+| `API_AUTH_REQUIRED` | `true` |
+| `APP_URL` / `FRONTEND_URL` / `CORS_ALLOWED_ORIGINS` | Staging host origins |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | Project + Storage |
+| `SUPABASE_STORAGE_BUCKET` | `leadorbit-media` |
+| `TOKEN_ENCRYPTION_KEY` | Meta token AES-GCM (≠ JWT) |
+| `META_ADS_APP_ID` / `META_ADS_APP_SECRET` / `META_ADS_LOGIN_CONFIG_ID` | Platform Meta app |
+| `META_ADS_OAUTH_REDIRECT_URI` | `https://<staging-host>/api/v1/meta/oauth/callback` |
+| `META_WEBHOOK_VERIFY_TOKEN` | Leadgen verify |
+| `META_ADS_DEMO_MODE` | `false` on shared staging |
+| `META_ADS_ALLOW_ENV_FALLBACK` | `false` |
+| `LEADORBIT_MANAGED_AI_ENABLED` | `false` unless billing entitlements live |
+| `OPENAI_API_KEY` | Optional platform key (still gated by managed flag) |
+| `AI_JOBS_POLL_MS` | Optional; default `3000` |
+| `NEXT_PUBLIC_API_BASE_URL` | `/api-proxy` for combined Docker |
+
+### Frontend (split service, if used)
+
+| Variable | Purpose |
+|----------|---------|
+| `NEXT_PUBLIC_API_BASE_URL` | Staging backend /api base |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Maps QA |
+| `API_PROXY_TARGET` | Dev rewrite target |
+
+### Cursor app secret bindings (names)
 
 **Have personal values bound:** `APP_URL`, `DATABASE_PASSWORD`, `META_ADS_APP_ID`, `META_ADS_APP_SECRET`, `META_ADS_LOGIN_CONFIG_ID`, `META_ADS_OAUTH_REDIRECT_URI`, `SUPABASE_ANON_KEY`
 
-**Bound as names but no value confirmed in this environment:** `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `META_WEBHOOK_VERIFY_TOKEN`, `OPENAI_API_KEY`, `EMAIL_FROM`, `RESEND_API_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
+**Bound as names; value not confirmed in this VM:** `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `META_WEBHOOK_VERIFY_TOKEN`, `OPENAI_API_KEY`, billing/email keys
 
-**Missing for full Maps QA (local):** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`
+**Missing for Maps QA:** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`
 
 ---
 
-## 3. Authentication & security (verified)
+## 4. Backend build, migrations, worker
 
 | Check | Result |
 |-------|--------|
-| Unauthenticated API rejected | **Pass** (401) on live |
-| Authenticated register/login/me | **Pass** on live |
-| Org membership / cross-tenant | **Pass** (403 other org) on live + `AuthTenantIsolationTest` |
-| Meta activate permission | Code requires owner/admin/manager + auth; unauth POST → 401 on live |
-| Credential list masking | Implemented on branch (last4); **not re-verified** on live (AI routes 404) |
-| Storage tenant paths | Org-prefixed paths + private bucket; upload **not smoke-verified** |
-| Server-side quotas | `QuotaService` asserts leads/campaigns/AI/users |
-| Rate limiting | In-memory only (see §5) |
-
-Automated: `mvn test` including `AuthTenantIsolationTest` (leads, properties, analytics, notifications) — pass on branch.
+| `mvn -DskipTests package` (this run) | **BUILD SUCCESS** — jar contains `CreativeStudioApiController`, `AiProviderApiController`, `MarketingAnalyticsApiController`, `NotificationApiController` |
+| Startup (local profile, port `45219`) | **Started** `LeadOrbitApplication` ~3s; `/livez` + `/api/v1/health` OK |
+| Supabase migrations | **Applied** through `property_notifications_meta` / AI credential & jobs tables (`list_migrations` 2026-12-06) |
+| Tables present | `lo_ai_credentials`, `lo_ai_jobs`, `lo_notifications`, `lo_notification_prefs`, `lo_creative_*`, etc. |
+| AI worker | In-process `@Scheduled` on `AiJobProcessor` (`leadorbit.ai.jobs.poll-ms` / `AI_JOBS_POLL_MS`); **no separate worker service** |
+| Frontend → backend | Local FE `35219` with `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:45219`; `/` and `/login` **200** |
 
 ---
 
-## 4. Integration smoke-test status
+## 5. Local freeze smoke (routes must not 404)
 
-| Integration | Status | Notes |
-|-------------|--------|-------|
-| Google Maps | **Not verified** | Key empty locally; no live Maps smoke |
-| OpenRouter | **Not verified** | No BYOK call executed |
-| OpenAI | **Not verified** | Platform key may be bound; managed AI should stay false; no live gen |
-| Anthropic | **Not verified** | |
-| Gemini | **Not verified** | |
-| Supabase Storage | **Partial** | Bucket exists; upload/signed URL **not** exercised |
-| Meta OAuth / Graph | **Not verified** | Status endpoint exists on live; create/activate not run |
-| Meta lead webhooks | **Not verified** | No signed webhook fired |
-| Stripe | **Not verified** | |
-| Razorpay | **Not verified** | |
+Jar built from current Origin branch (includes `4b62d25`). Auth used `organizationName`.
 
-Only mark verified after a real successful call during your QA.
+| Check | Result |
+|-------|--------|
+| Health | **200** |
+| Register / me | **200** |
+| Properties list | **200** |
+| Creative Studio assets | **Routed** (H2 schema gap → 500 on incomplete local schema; **not 404**) |
+| AI status / credentials | **200** |
+| AI usage | Routed (H2 grammar gap → 500; **not 404**) |
+| Marketing analytics | **200** |
+| Notifications | **200** |
+| Meta status | **200** |
+| Cross-org properties / studio / AI / analytics / notifications | **403** |
 
----
-
-## 5. Rate limiting (staging limitation)
-
-Current `RateLimitFilter` is **in-memory per JVM**:
-
-- Covers public lead capture + sensitive AI/credential/media/launch POSTs.
-- **Not shared across multiple backend instances.**
-- Suitable for **single-instance staging** (Render free web).
-- For multi-instance production: put an edge limiter (CDN/WAF) in front, or add Redis later.
-
-**Redis is not required for this staging QA.** Setup would need `REDIS_URL` + dependency + docs; deferred until multi-instance is required.
+H2 local schema is not full Supabase parity; use supabase profile or Render staging for Storage/AI job persistence. Route presence and tenant isolation are verified.
 
 ---
 
-## 6. Migrations & worker
+## 6. Authentication & security
 
-| Item | Status |
-|------|--------|
-| Pending migrations | **None** |
-| `leadorbit-media` bucket | Present, private, 15MB |
-| AI job worker | In-process `@Scheduled` (`AI_JOBS_POLL_MS`, default 3000); no separate worker dyno |
+| Check | Live | Local freeze jar |
+|-------|------|------------------|
+| Unauthenticated API | 401 | 401 |
+| Register / login / me | 200 (with `organizationName`) | 200 |
+| Cross-tenant | previously 403 on properties | **403** on properties, studio, AI, analytics, notifications |
+| Meta activate | not run (do not activate) | not run |
+
+Automated: `AuthTenantIsolationTest` on branch.
 
 ---
 
-## 7. Quality suite (actual, this prep)
+## 7. Integration smoke status
+
+Unchanged: Maps / BYOK providers / Storage upload / Meta Graph create-activate / Stripe / Razorpay **not** claimed verified with live provider calls. Meta campaigns **not** activated.
+
+---
+
+## 8. Rate limiting
+
+In-memory per JVM — OK for single-instance staging only.
+
+---
+
+## 9. Quality suite (prior prep; still the freeze baseline)
 
 | Command | Result |
 |---------|--------|
-| `cd backend && mvn test` | Pass |
-| `cd frontend && npm run typecheck` | Pass |
-| `cd frontend && npm run lint` | Pass (2 pre-existing map hook warnings) |
-| `cd frontend && npm run build` | Pass |
+| `cd backend && mvn test` | Pass (prior freeze prep) |
+| `cd backend && mvn -DskipTests package` | Pass (this run) |
+| Frontend typecheck / lint / build | Pass (prior freeze prep) |
 
 ---
 
-## 8. Manual QA checklist (exact steps + expected outcomes)
+## 10. Manual QA checklist
 
-Use a **new email** each full run. Prefer **local branch** for steps marked ★ (missing on live host).
+Use a **new email** each full run. Prefer **local branch** or future **`leadorbit-staging`** for steps marked ★ (404 on `leadorbit-tsaf`).
 
-### 1. Registration
-- Open app → Start free / Register.  
-- **Expect:** account + org created; redirected into app; JWT stored.
-
-### 2. Organization creation
-- Register creates first org; Settings/onboarding may add another if supported.  
-- **Expect:** org name visible in shell; role owner/admin.
-
-### 3. Property creation
-- Properties → add residential/commercial with price, location, optional RERA.  
-- **Expect:** card appears; detail page edits save; archive hides from Active.
-
-### 4. AI provider setup ★
-- Settings → AI Providers → add BYOK key.  
-- **Expect:** masked key only; test/save OK; no raw key in network responses.
-
-### 5. Creative generation ★
-- Studio → select property → generate concepts.  
-- **Expect:** 3–5 variants; no invented amenities beyond verified facts.
-
-### 6. Image upload ★
-- Upload photo / enqueue image job.  
-- **Expect:** job progresses; result URL from Storage (needs service role); no base64 in DB.
-
-### 7. Campaign creation
-- Wizard or Marketing builder → prepare plan.  
-- **Expect:** draft/plan returned; validation errors if incomplete.
-
-### 8. Map targeting ★
-- Wizard audience → search, circles, polygons (needs Maps key).  
-- **Expect:** GeoJSON persists; coverage summary; polygon conversion needs explicit approve.
-
-### 9. Draft persistence / restoration ★
-- Leave wizard mid-flow → return.  
-- **Expect:** draft restored without re-entry of prior steps.
-
-### 10. Meta campaign creation
-- Approve launch with Meta connected, demo **false**.  
-- **Expect:** campaign/ad set/ad **PAUSED**; IDs shown; Housing SAC for RE.
-
-### 11. Explicit activation ★
-- Campaigns → Activate → confirm dialog.  
-- **Expect:** without confirm → rejected; with confirm → ACTIVE on Meta.
-
-### 12. Pause / resume ★
-- Pause then activate again.  
-- **Expect:** status updates; Ads Manager matches.
-
-### 13. Lead ingestion
-- Submit public landing form.  
-- **Expect:** lead in CRM; duplicate merge behavior; webhook path if Instant Form configured.
-
-### 14. CRM assignment
-- Assign agent, change stage (drag), add note.  
-- **Expect:** persistence; activity timeline.
-
-### 15. Notifications ★
-- After lead create.  
-- **Expect:** bell unread > 0; mark all read clears.
-
-### 16. Analytics ★
-- Reports / Marketing analytics.  
-- **Expect:** CRM counts; Meta spend/CTR **Unavailable** until insights; never fabricated.
-
-### 17. Billing
-- Open Billing → choose plan.  
-- **Expect:** pending until webhook; no paid entitlement from UI alone.
-
-### 18. Tenant isolation
-- Two users/orgs.  
-- **Expect:** A cannot list B’s properties/leads (403); automated test covers this on branch.
+1. Registration — account + org; JWT stored.  
+2. Organization — name visible; owner role.  
+3. Property creation — card + detail save.  
+4. AI provider setup ★ — masked key; test OK.  
+5. Creative generation ★ — variants; no invented amenities.  
+6. Image upload ★ — Storage URL; needs service role.  
+7. Campaign creation — draft/plan; validation.  
+8. Map targeting ★ — needs Maps key.  
+9. Draft persistence ★ — restore wizard.  
+10. Meta campaign creation — **PAUSED** only.  
+11. Explicit activation ★ — confirm dialog; **skip unless explicitly approved**.  
+12. Pause / resume ★.  
+13. Lead ingestion — landing form → CRM.  
+14. CRM assignment — stage/notes.  
+15. Notifications ★.  
+16. Analytics ★ — never fabricate Meta metrics.  
+17. Billing — pending until webhook.  
+18. Tenant isolation — 403 across orgs.
 
 ---
 
-## 9. Known blockers
+## 11. Remaining blockers
 
-1. **Live host ≠ branch `4b62d25`** — Studio, BYOK APIs, notifications, marketing-analytics missing (404).  
-2. **`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` empty** — live map QA blocked locally.  
-3. **Storage upload / BYOK / Meta Graph / payments** not smoke-verified with real calls.  
-4. **Shared Supabase** — use disposable QA orgs (created during probes); do not wipe shared tables.  
-5. **Render blueprint deploys `main`** — branch needs manual staging service to match freeze SHA.  
-6. **In-memory rate limits** — OK for single instance only.
+1. **`leadorbit-tsaf` ≠ freeze SHA** — Studio/AI/analytics/notifications **404** on live (reconfirmed authenticated).  
+2. **No Render API credentials** — cannot create/deploy `leadorbit-staging` or read live deploy SHA from here.  
+3. **GitHub tip SHA ≠ Origin `4b62d25`** — content synced via MCP commits (`376b73e…`); for identical SHAs, push Origin refs with a GitHub-authenticated `git push`.  
+4. **`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` empty** — map QA blocked.  
+5. **Provider smokes** (Storage/BYOK/Meta Graph/payments) not executed.  
+6. **Shared Supabase** — disposable QA orgs only; do not wipe shared data.  
+7. **Do not** retarget production `leadorbit`/`leadorbit-tsaf` to the feature branch.
 
 ---
 
-## 10. Local start (full branch QA)
+## 12. Local start (full branch QA)
 
 ```bash
-# Backend
+# Backend (example ports used in this verification)
 cd backend
-# Prefer local H2 for isolation OR supabase profile with staging-only org
-mvn spring-boot:run
+mvn -DskipTests package
+SPRING_PROFILES_ACTIVE=local API_AUTH_REQUIRED=true META_ADS_DEMO_MODE=true \
+  java -jar target/leadorbit-0.1.0-SNAPSHOT.jar --server.port=45219
 
 # Frontend
 cd frontend
-# Set NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:43127
-# Set NEXT_PUBLIC_GOOGLE_MAPS_API_KEY if testing maps
-npm run dev
+NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:45219 API_PROXY_TARGET=http://127.0.0.1:45219 \
+  npm run dev -- -p 35219
 ```
 
-Open `http://127.0.0.1:34127` and follow §8.
+Open `http://127.0.0.1:35219` and follow §10.
 
 ---
 
-## 11. Freeze rules
+## 13. Freeze rules
 
 - No new product features until QA feedback.  
 - Bugfixes from QA OK on this branch with clear commits.  
-- No production deploy / no merge to `main` without explicit approval.
+- No production deploy / no merge to `main` without explicit approval.  
+- Do not claim Render staging updated until the **deployed commit SHA** is confirmed in the Render dashboard (or API) for **`leadorbit-staging`**.
