@@ -44,6 +44,11 @@ export type AudienceFeatureCollection = {
   }>;
 };
 
+/** Meta Marketing API custom_locations radius clamp (km). */
+export const META_RADIUS_MIN_KM = 1;
+export const META_RADIUS_MAX_KM = 80;
+export const DEFAULT_RADIUS_KM = 5;
+
 export function emptyAudience(): AudienceFeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
@@ -95,15 +100,45 @@ export function newId(): string {
   return `reg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export function kmToMi(km: number): number {
+  return km * 0.621371;
+}
+
+export function miToKm(mi: number): number {
+  return mi / 0.621371;
+}
+
+export function displayRadius(radiusKm: number, unit: RadiusUnit = "km"): number {
+  const v = unit === "mi" ? kmToMi(radiusKm) : radiusKm;
+  return Math.round(v * 10) / 10;
+}
+
+export function radiusFromDisplay(value: number, unit: RadiusUnit): number {
+  const km = unit === "mi" ? miToKm(value) : value;
+  return clampRadiusKm(km);
+}
+
+export function clampRadiusKm(km: number): number {
+  if (!Number.isFinite(km)) return DEFAULT_RADIUS_KM;
+  return Math.min(META_RADIUS_MAX_KM, Math.max(META_RADIUS_MIN_KM, km));
+}
+
+export function validateRadiusKm(km: number): string | null {
+  if (!Number.isFinite(km)) return "Radius must be a number.";
+  if (km < META_RADIUS_MIN_KM || km > META_RADIUS_MAX_KM) {
+    return `Radius must be between ${META_RADIUS_MIN_KM} and ${META_RADIUS_MAX_KM} km (Meta limit).`;
+  }
+  return null;
+}
+
 /** Approximate circle area in km² (no overlap accounting — use unionCoverageKm2 for totals). */
 export function circleAreaKm2(radiusKm: number): number {
   return Math.PI * radiusKm * radiusKm;
 }
 
 /**
- * Rough union coverage for circles using pairwise inclusion-exclusion (2 circles exact-ish).
- * For 3+ circles uses greedy overlap discount — not exact but never sums raw areas blindly.
- * Polygons contribute a simple projected area estimate.
+ * Rough union coverage for circles using pairwise inclusion-exclusion.
+ * Polygons contribute equirectangular shoelace area.
  */
 export function unionCoverageKm2(regions: AudienceRegion[]): number {
   const circles = regions.filter((r) => r.regionType === "radius" && r.center && r.radiusKm);
@@ -115,7 +150,6 @@ export function unionCoverageKm2(regions: AudienceRegion[]): number {
   } else if (circles.length === 1) {
     area = circleAreaKm2(circles[0].radiusKm!);
   } else {
-    // Inclusion-exclusion for pairs + conservative discount for higher-order overlaps
     let sum = 0;
     let pairOverlap = 0;
     for (let i = 0; i < circles.length; i++) {
@@ -172,11 +206,15 @@ function twoCircleOverlapKm2(
   return (
     r1sq * alpha +
     r2sq * beta -
-    0.5 * (2 * alpha * r1sq - 2 * d * r1 * Math.sin(alpha) + 2 * beta * r2sq - 2 * d * r2 * Math.sin(beta)) / 2
+    0.5 *
+      (2 * alpha * r1sq -
+        2 * d * r1 * Math.sin(alpha) +
+        2 * beta * r2sq -
+        2 * d * r2 * Math.sin(beta)) /
+      2
   );
 }
 
-/** Shoelace on lon/lat with equirectangular approximation near the polygon. */
 function polygonAreaKm2(geometry: GeoGeometry): number {
   if (geometry.type !== "Polygon") return 0;
   const ring = geometry.coordinates[0];
@@ -204,7 +242,6 @@ export function validatePolygon(coords: Array<[number, number]>): string | null 
       return "Coordinates out of range.";
     }
   }
-  // Simple self-intersection check (edges)
   const ring = coords;
   for (let i = 0; i < ring.length - 1; i++) {
     for (let j = i + 1; j < ring.length - 1; j++) {
@@ -241,18 +278,20 @@ export function createRadiusRegion(input: {
   lat: number;
   lng: number;
   radiusKm: number;
+  radiusUnit?: RadiusUnit;
   placeId?: string;
   address?: string;
 }): AudienceRegion {
   const now = new Date().toISOString();
   const id = newId();
+  const radiusKm = clampRadiusKm(input.radiusKm);
   return {
     id,
     name: input.name,
     regionType: "radius",
     center: { lat: input.lat, lng: input.lng },
-    radiusKm: input.radiusKm,
-    radiusUnit: "km",
+    radiusKm,
+    radiusUnit: input.radiusUnit || "km",
     placeId: input.placeId,
     address: input.address,
     geometry: { type: "Point", coordinates: [input.lng, input.lat] },
@@ -277,6 +316,53 @@ export function createPolygonRegion(input: {
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export function duplicateRegion(region: AudienceRegion): AudienceRegion {
+  const now = new Date().toISOString();
+  const id = newId();
+  if (region.regionType === "radius" && region.center && region.radiusKm) {
+    return {
+      ...region,
+      id,
+      name: `${region.name} (copy)`,
+      center: { ...region.center },
+      geometry: {
+        type: "Point",
+        coordinates: [region.center.lng, region.center.lat],
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+  if (region.geometry.type === "Polygon") {
+    const coords = region.geometry.coordinates.map((ring) =>
+      ring.map(([lng, lat]) => [lng, lat] as [number, number]),
+    );
+    return {
+      ...region,
+      id,
+      name: `${region.name} (copy)`,
+      geometry: { type: "Polygon", coordinates: coords },
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+  return { ...region, id, name: `${region.name} (copy)`, createdAt: now, updatedAt: now };
+}
+
+/** Near-duplicate radius centers within ~150m with same placeId or name. */
+export function findNearDuplicateRadius(
+  regions: AudienceRegion[],
+  lat: number,
+  lng: number,
+  placeId?: string,
+): AudienceRegion | undefined {
+  return regions.find((r) => {
+    if (r.regionType !== "radius" || !r.center) return false;
+    if (placeId && r.placeId && placeId === r.placeId) return true;
+    return haversineKm(r.center, { lat, lng }) < 0.15;
+  });
 }
 
 /** Seed demo regions matching the product mock (Pune) when map key is absent. */
