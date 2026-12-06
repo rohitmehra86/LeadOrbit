@@ -4,13 +4,38 @@ import { FormEvent, Suspense, useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { MetaPublic } from "@/lib/types";
+import type { MetaLeadgenSubscription, MetaPublic } from "@/lib/types";
 import { ErrorBanner, LoadingBlock, PageHeader } from "@/components/ui";
 
 type Named = { id: string; name: string };
 
 const BILLING_NOTICE =
   "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.";
+
+function leadgenLabel(status: string | null | undefined, connected: boolean): string {
+  if (!connected) return "Not connected";
+  switch (status) {
+    case "subscribed":
+      return "Subscribed";
+    case "subscribing":
+      return "Subscribing";
+    case "failed":
+      return "Subscription failed";
+    case "reauth_required":
+      return "Reauthorization required";
+    case "none":
+    default:
+      return "Connected";
+  }
+}
+
+function leadgenTone(status: string | null | undefined, connected: boolean): string {
+  if (!connected) return "text-danger";
+  if (status === "subscribed") return "text-signal-dim";
+  if (status === "subscribing") return "text-ink";
+  if (status === "reauth_required" || status === "failed") return "text-danger";
+  return "text-ink";
+}
 
 export default function MetaPage() {
   return (
@@ -26,6 +51,8 @@ function MetaPageInner() {
   const router = useRouter();
   const { token } = useAuth();
   const [meta, setMeta] = useState<MetaPublic | null>(null);
+  const [leadgen, setLeadgen] = useState<MetaLeadgenSubscription | null>(null);
+  const [leadIntegrationReady, setLeadIntegrationReady] = useState(false);
   const [demoMode, setDemoMode] = useState(false);
   const [billingNotice, setBillingNotice] = useState(BILLING_NOTICE);
   const [error, setError] = useState(search.get("error") || "");
@@ -69,6 +96,8 @@ function MetaPageInner() {
         pixelId: null,
         leadGenFormId: null,
       });
+      setLeadgen(null);
+      setLeadIntegrationReady(false);
       return;
     }
     const res = await api<{
@@ -78,11 +107,34 @@ function MetaPageInner() {
         demoMode?: boolean;
         demoModeAvailable?: boolean;
         billingNotice?: string;
+        leadgenSubscription?: MetaLeadgenSubscription;
+        leadIntegrationReady?: boolean;
       };
     }>(`/api/v1/orgs/${orgId}/meta/status`, { token });
     setMeta(res.item.connection);
     setDemoMode(Boolean(res.item.demoMode || res.item.demoModeAvailable));
     if (res.item.billingNotice) setBillingNotice(res.item.billingNotice);
+    const sub =
+      res.item.leadgenSubscription ||
+      ({
+        status: res.item.connection.leadgenSubscriptionStatus || "none",
+        subscribedFields: res.item.connection.leadgenSubscribedFields,
+        lastAttemptAt: res.item.connection.leadgenLastAttemptAt,
+        lastSuccessAt: res.item.connection.leadgenLastSuccessAt,
+        lastErrorCode: res.item.connection.leadgenLastErrorCode,
+        lastErrorMessage: res.item.connection.leadgenLastErrorMessage,
+        retryStatus: res.item.connection.leadgenRetryStatus,
+        pageAccessTokenPresent: res.item.connection.pageAccessTokenPresent,
+        leadIntegrationReady: res.item.leadIntegrationReady,
+      } satisfies MetaLeadgenSubscription);
+    setLeadgen(sub);
+    setLeadIntegrationReady(
+      Boolean(
+        res.item.leadIntegrationReady ??
+          (res.item.connection.connected &&
+            res.item.connection.leadgenSubscriptionStatus === "subscribed"),
+      ),
+    );
   }
 
   useEffect(() => {
@@ -189,7 +241,11 @@ function MetaPageInner() {
     const selectedBusiness = businesses.find((b) => b.id === businessId);
     const selectedIg = instagram.find((i) => i.id === String(fd.get("igUserId") || ""));
     try {
-      await api(`/api/v1/orgs/${orgId}/meta/oauth/complete`, {
+      const res = await api<{
+        item: MetaPublic;
+        leadgenSubscription?: MetaLeadgenSubscription;
+        leadIntegrationReady?: boolean;
+      }>(`/api/v1/orgs/${orgId}/meta/oauth/complete`, {
         method: "POST",
         token: authToken,
         body: {
@@ -206,6 +262,22 @@ function MetaPageInner() {
         },
       });
       setNonce("");
+      if (res.leadgenSubscription) setLeadgen(res.leadgenSubscription);
+      setLeadIntegrationReady(Boolean(res.leadIntegrationReady));
+      const subStatus = res.leadgenSubscription?.status;
+      if (subStatus === "reauth_required") {
+        setError(
+          res.leadgenSubscription?.lastErrorMessage ||
+            res.leadgenSubscription?.detail ||
+            "Meta reauthorization required for Page leadgen permissions. Reconnect Meta and approve pages_manage_metadata, pages_show_list, and leads_retrieval.",
+        );
+      } else if (subStatus === "failed") {
+        setError(
+          res.leadgenSubscription?.lastErrorMessage ||
+            res.leadgenSubscription?.detail ||
+            "Page leadgen subscription failed. Use Retry Subscription after fixing Meta access.",
+        );
+      }
       router.replace(`/app/${orgId}/meta?connected=1`);
       await loadStatus();
     } catch (err) {
@@ -232,6 +304,38 @@ function MetaPageInner() {
     }
   }
 
+  async function retrySubscription() {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ item: MetaLeadgenSubscription }>(
+        `/api/v1/orgs/${orgId}/meta/leadgen-subscription/retry`,
+        { method: "POST", token },
+      );
+      setLeadgen(res.item);
+      setLeadIntegrationReady(Boolean(res.item.leadIntegrationReady));
+      if (res.item.status !== "subscribed") {
+        setError(
+          res.item.lastErrorMessage ||
+            res.item.detail ||
+            "Subscription retry did not succeed. Reconnect Meta if permissions are missing.",
+        );
+      }
+      await loadStatus();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Retry subscription failed");
+      await loadStatus().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const subStatus = leadgen?.status || meta?.leadgenSubscriptionStatus || "none";
+  const showRetry =
+    meta?.connected &&
+    (subStatus === "failed" || subStatus === "reauth_required" || subStatus === "none");
+
   return (
     <div>
       <PageHeader
@@ -248,7 +352,8 @@ function MetaPageInner() {
           <h2 className="font-display text-xl font-semibold md:col-span-2">Select your Meta assets</h2>
           <p className="md:col-span-2 text-sm text-ink-mute">
             These are assets from your Facebook login — not LeadOrbit&apos;s ad account. Review, then
-            save.
+            save. Saving a Page also stores its access token securely and subscribes the Page to
+            Instant Form leadgen.
           </p>
           {assetsLoading ? <LoadingBlock label="Loading Meta assets…" /> : null}
           {businesses.length > 0 ? (
@@ -403,11 +508,34 @@ function MetaPageInner() {
             </p>
           )}
           <p className="text-sm">
-            Status:{" "}
+            Connection:{" "}
             <strong className={meta.connected ? "text-signal-dim" : "text-danger"}>
               {meta.connected ? "Connected" : "Not connected"}
             </strong>
           </p>
+          {meta.connected ? (
+            <>
+              <p className="mt-2 text-sm">
+                Leadgen subscription:{" "}
+                <strong className={leadgenTone(subStatus, meta.connected)}>
+                  {leadgenLabel(subStatus, meta.connected)}
+                </strong>
+              </p>
+              <p className="mt-1 text-sm">
+                Lead integration ready:{" "}
+                <strong className={leadIntegrationReady ? "text-signal-dim" : "text-danger"}>
+                  {leadIntegrationReady ? "Yes" : "No"}
+                </strong>
+                {!leadIntegrationReady ? (
+                  <span className="text-ink-mute">
+                    {" "}
+                    — Instant Form leads will not be treated as fully wired until the Page is
+                    subscribed to leadgen.
+                  </span>
+                ) : null}
+              </p>
+            </>
+          ) : null}
           {meta.connected ? (
             <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
               {meta.metaUserName || meta.metaUserId ? (
@@ -462,12 +590,52 @@ function MetaPageInner() {
                     : ""}
                 </dd>
               </div>
+              <div>
+                <dt className="label">Page access token</dt>
+                <dd>
+                  {meta.pageAccessTokenPresent || leadgen?.pageAccessTokenPresent
+                    ? "Stored (encrypted)"
+                    : "Missing"}
+                </dd>
+              </div>
+              <div>
+                <dt className="label">Subscribed fields</dt>
+                <dd>{leadgen?.subscribedFields || meta.leadgenSubscribedFields || "—"}</dd>
+              </div>
+              {leadgen?.lastErrorMessage || meta.leadgenLastErrorMessage ? (
+                <div className="sm:col-span-2">
+                  <dt className="label">Subscription error</dt>
+                  <dd className="text-danger">
+                    {leadgen?.lastErrorMessage || meta.leadgenLastErrorMessage}
+                    {subStatus === "reauth_required" ? (
+                      <span className="mt-1 block text-ink-mute">
+                        Reconnect Meta and approve pages_manage_metadata, pages_show_list, and
+                        leads_retrieval, then retry subscription.
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           ) : null}
           <div className="mt-6 flex flex-wrap gap-2">
             <button className="btn-signal" onClick={startOAuth} disabled={busy || !token}>
-              {meta.connected ? "Switch / reconnect Meta" : "Connect Meta Account"}
+              {meta.connected
+                ? subStatus === "reauth_required"
+                  ? "Reconnect Meta (reauthorize)"
+                  : "Switch / reconnect Meta"
+                : "Connect Meta Account"}
             </button>
+            {showRetry && subStatus !== "reauth_required" ? (
+              <button className="btn-primary" onClick={retrySubscription} disabled={busy || !token}>
+                {busy ? "Retrying…" : "Retry Subscription"}
+              </button>
+            ) : null}
+            {showRetry && subStatus === "reauth_required" ? (
+              <button className="btn-ghost" onClick={retrySubscription} disabled={busy || !token}>
+                Retry after reconnect
+              </button>
+            ) : null}
             {meta.connected ? (
               <button className="btn-ghost" onClick={disconnect} disabled={busy}>
                 Disconnect

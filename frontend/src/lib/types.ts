@@ -74,6 +74,21 @@ export type Campaign = {
   createdAt: string;
 };
 
+export type MetaLeadgenSubscription = {
+  orgId?: string;
+  pageId?: string | null;
+  status: string;
+  subscribedFields?: string | null;
+  lastAttemptAt?: string | null;
+  lastSuccessAt?: string | null;
+  lastErrorCode?: string | null;
+  lastErrorMessage?: string | null;
+  retryStatus?: string | null;
+  pageAccessTokenPresent?: boolean;
+  leadIntegrationReady?: boolean;
+  detail?: string | null;
+};
+
 export type MetaPublic = {
   orgId: string;
   businessId?: string | null;
@@ -92,6 +107,14 @@ export type MetaPublic = {
   /** Customer Facebook user id from Graph /me — never the platform App ID. */
   metaUserId?: string | null;
   metaUserName?: string | null;
+  leadgenSubscriptionStatus?: string | null;
+  leadgenSubscribedFields?: string | null;
+  leadgenLastAttemptAt?: string | null;
+  leadgenLastSuccessAt?: string | null;
+  leadgenLastErrorCode?: string | null;
+  leadgenLastErrorMessage?: string | null;
+  leadgenRetryStatus?: string | null;
+  pageAccessTokenPresent?: boolean;
 };
 
 export type Dashboard = {
