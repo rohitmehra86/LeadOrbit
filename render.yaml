@@ -78,14 +78,14 @@ services:
       - key: NEXT_PUBLIC_API_BASE_URL
         sync: false
 
-  # Separate staging service — do NOT point production (leadorbit / leadorbit-tsaf) at this branch.
-  # Create this service from Blueprint or manually; keep production branch=main.
+  # Optional dedicated staging twin of leadorbit (same main branch / Docker image).
+  # Primary customer-test host after merge: existing Render service leadorbit (leadorbit-tsaf) on main.
   - type: web
     name: leadorbit-staging
     runtime: docker
     plan: free
     region: singapore
-    branch: cursor/ultimate-ai-platform-8bda
+    branch: main
     rootDir: .
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -147,5 +147,4 @@ services:
       - key: NEXT_PUBLIC_API_BASE_URL
         value: /api-proxy
 
-# Production service leadorbit-tsaf must stay on branch=main.
-# Staging is leadorbit-staging on cursor/ultimate-ai-platform-8bda only.
+# After merge: leadorbit (leadorbit-tsaf.onrender.com) auto-deploys from GitHub main.
