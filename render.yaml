@@ -78,5 +78,74 @@ services:
       - key: NEXT_PUBLIC_API_BASE_URL
         sync: false
 
-# Note: Existing Render service leadorbit-tsaf may still use repo-root Docker.
-# Root Dockerfile builds from backend/ for that path. Prefer rootDir=backend going forward.
+  # Separate staging service — do NOT point production (leadorbit / leadorbit-tsaf) at this branch.
+  # Create this service from Blueprint or manually; keep production branch=main.
+  - type: web
+    name: leadorbit-staging
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: cursor/ultimate-ai-platform-8bda
+    rootDir: .
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: commit
+    healthCheckPath: /
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: supabase
+      - key: PORT
+        value: "8080"
+      - key: JAVA_TOOL_OPTIONS
+        value: "-XX:MaxRAMPercentage=75.0"
+      - key: API_AUTH_REQUIRED
+        value: "true"
+      - key: SUPABASE_URL
+        value: https://kqmuxocbmtydkxdvmypy.supabase.co
+      - key: SUPABASE_PROJECT_REF
+        value: kqmuxocbmtydkxdvmypy
+      - key: DATABASE_USERNAME
+        value: postgres.kqmuxocbmtydkxdvmypy
+      - key: DATABASE_URL
+        value: jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0
+      - key: APP_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: leadorbit-media
+      - key: META_ADS_APP_ID
+        sync: false
+      - key: META_ADS_APP_SECRET
+        sync: false
+      - key: META_ADS_LOGIN_CONFIG_ID
+        sync: false
+      - key: META_ADS_OAUTH_REDIRECT_URI
+        sync: false
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: META_ADS_DEMO_MODE
+        value: "false"
+      - key: META_ADS_ALLOW_ENV_FALLBACK
+        value: "false"
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: LEADORBIT_MANAGED_AI_ENABLED
+        value: "false"
+      - key: NEXT_PUBLIC_API_BASE_URL
+        value: /api-proxy
+
+# Production service leadorbit-tsaf must stay on branch=main.
+# Staging is leadorbit-staging on cursor/ultimate-ai-platform-8bda only.
