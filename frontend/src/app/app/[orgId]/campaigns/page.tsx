@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -25,22 +26,35 @@ export default function CampaignsPage() {
       <PageHeader
         title="Campaign management"
         subtitle="Launch plans persisted for this organization. Status reflects Meta create outcome (typically PAUSED)."
+        actions={
+          <Link className="btn-signal" href={`/app/${orgId}/wizard`}>
+            + New campaign
+          </Link>
+        }
       />
       {error ? <ErrorBanner message={error} /> : null}
       {items === null ? (
         <LoadingBlock />
       ) : items.length === 0 ? (
-        <EmptyState title="No campaigns" body="Use Campaign Builder to prepare and approve a Meta launch." />
+        <EmptyState
+          title="No campaigns"
+          body="Use the Campaign Wizard to answer a few questions and create a PAUSED Meta launch."
+          action={
+            <Link className="btn-signal" href={`/app/${orgId}/wizard`}>
+              Open Campaign Wizard
+            </Link>
+          }
+        />
       ) : (
-        <div className="overflow-x-auto panel">
-          <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-ink/10 text-xs uppercase tracking-wide text-ink-mute">
+        <div className="panel overflow-x-auto">
+          <table className="table-dense">
+            <thead>
               <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Geo</th>
-                <th className="px-4 py-3">Budget</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Meta IDs</th>
+                <th>Name</th>
+                <th>Geo</th>
+                <th>Budget</th>
+                <th>Status</th>
+                <th>Meta IDs</th>
               </tr>
             </thead>
             <tbody>

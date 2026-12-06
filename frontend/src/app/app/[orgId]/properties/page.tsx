@@ -1,11 +1,12 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Property } from "@/lib/types";
-import { EmptyState, ErrorBanner, LoadingBlock, PageHeader } from "@/components/ui";
+import { EmptyState, ErrorBanner, LoadingBlock, PageHeader, StatusPill } from "@/components/ui";
 
 export default function PropertiesPage() {
   const { orgId } = useParams<{ orgId: string }>();
@@ -26,6 +27,7 @@ export default function PropertiesPage() {
 
   useEffect(() => {
     void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId, token]);
 
   async function onCreate(e: FormEvent<HTMLFormElement>) {
@@ -55,14 +57,19 @@ export default function PropertiesPage() {
   }
 
   return (
-    <div>
+    <div className="animate-rise">
       <PageHeader
         title="Properties"
-        subtitle="Projects and inventory tied to campaigns and CRM leads."
+        subtitle="Inventory and projects tied to campaigns, creatives and CRM."
+        actions={
+          <Link className="btn-ghost" href={`/app/${orgId}/studio`}>
+            Open AI Studio
+          </Link>
+        }
       />
       {error ? <ErrorBanner message={error} /> : null}
 
-      <form onSubmit={onCreate} className="panel mb-6 grid gap-3 p-5 md:grid-cols-2">
+      <form onSubmit={onCreate} className="panel mb-5 grid gap-3 p-5 md:grid-cols-2">
         <div>
           <label className="label">Name</label>
           <input className="field" name="name" required placeholder="Flat by VRS" />
@@ -83,7 +90,7 @@ export default function PropertiesPage() {
           <label className="label">Description</label>
           <textarea className="field min-h-24" name="description" />
         </div>
-        <button className="btn-primary md:col-span-2 md:w-fit" disabled={busy}>
+        <button className="btn-signal md:col-span-2 md:w-fit" disabled={busy}>
           {busy ? "Saving…" : "Add property"}
         </button>
       </form>
@@ -100,16 +107,25 @@ export default function PropertiesPage() {
           {items.map((p) => (
             <article key={p.id} className="panel overflow-hidden">
               <div
-                className="h-36 bg-cover bg-center"
+                className="h-40 bg-cover bg-center"
                 style={{
-                  backgroundImage: `linear-gradient(180deg,rgba(18,23,28,.15),rgba(18,23,28,.55)), url(${p.imageUrl || "/hero-grain.svg"})`,
+                  backgroundImage: `linear-gradient(180deg,rgba(16,24,32,.1),rgba(16,24,32,.55)), url(${p.imageUrl || "/hero-grain.svg"})`,
                 }}
               />
               <div className="p-4">
-                <h3 className="font-display text-xl font-semibold">{p.name}</h3>
-                <p className="text-sm text-ink-mute">{p.location || "Location TBD"}</p>
-                <p className="mt-2 text-sm font-semibold text-signal-dim">{p.priceLabel || "—"}</p>
-                <p className="mt-2 line-clamp-3 text-sm text-ink-mute">{p.description}</p>
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  <h3 className="text-base font-semibold text-ink">{p.name}</h3>
+                  <StatusPill tone="info">{p.status || "active"}</StatusPill>
+                </div>
+                <p className="text-sm text-slate-mute">{p.location || "Location TBD"}</p>
+                <p className="mt-2 text-sm font-semibold text-electric-dim">{p.priceLabel || "—"}</p>
+                <p className="mt-2 line-clamp-3 text-sm text-slate-mute">{p.description}</p>
+                <Link
+                  className="mt-3 inline-flex text-sm font-semibold text-electric"
+                  href={`/app/${orgId}/wizard`}
+                >
+                  Create campaign →
+                </Link>
               </div>
             </article>
           ))}
