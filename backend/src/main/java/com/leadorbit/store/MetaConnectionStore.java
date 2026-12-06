@@ -57,7 +57,25 @@ public class MetaConnectionStore {
       String connectedByUserId,
       String connectionLabel,
       String metaUserId,
-      String metaUserName) {}
+      String metaUserName,
+      String leadgenSubscriptionStatus,
+      String leadgenSubscribedFields,
+      Instant leadgenLastAttemptAt,
+      Instant leadgenLastSuccessAt,
+      String leadgenLastErrorCode,
+      String leadgenLastErrorMessage,
+      String leadgenRetryStatus,
+      boolean pageAccessTokenPresent) {}
+
+  public record LeadgenSubscriptionPublic(
+      String status,
+      String subscribedFields,
+      Instant lastAttemptAt,
+      Instant lastSuccessAt,
+      String lastErrorCode,
+      String lastErrorMessage,
+      String retryStatus,
+      boolean pageAccessTokenPresent) {}
 
   public record PendingOAuth(
       String nonce,
@@ -335,6 +353,7 @@ public class MetaConnectionStore {
               boolean demo =
                   c.accessToken() != null
                       && c.accessToken().startsWith(com.leadorbit.meta.MetaDemoSupport.TOKEN_PREFIX);
+              LeadgenSubscriptionPublic sub = readLeadgenSubscription(orgId);
               return new PublicConnection(
                   c.orgId(),
                   c.businessId(),
@@ -352,7 +371,15 @@ public class MetaConnectionStore {
                   c.connectedByUserId(),
                   c.connectionLabel(),
                   c.metaUserId(),
-                  c.metaUserName());
+                  c.metaUserName(),
+                  sub.status(),
+                  sub.subscribedFields(),
+                  sub.lastAttemptAt(),
+                  sub.lastSuccessAt(),
+                  sub.lastErrorCode(),
+                  sub.lastErrorMessage(),
+                  sub.retryStatus(),
+                  sub.pageAccessTokenPresent());
             })
         .orElse(emptyPublic(orgId));
   }
@@ -375,7 +402,154 @@ public class MetaConnectionStore {
         null,
         null,
         null,
-        null);
+        null,
+        "none",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false);
+  }
+
+  public void savePageAccessToken(String orgId, String pageId, String pageAccessToken) {
+    if (pageId == null || pageId.isBlank()) {
+      throw new IllegalArgumentException("pageId required to store Page access token");
+    }
+    String sealed =
+        pageAccessToken == null || pageAccessToken.isBlank()
+            ? null
+            : crypto.encryptBound(
+                pageAccessToken, TokenCrypto.metaPageTokenAad(orgId, pageId));
+    jdbc.update(
+        """
+        UPDATE lo_meta_connections
+        SET page_access_token = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ?
+        """,
+        sealed,
+        orgId);
+  }
+
+  public void clearPageAccessToken(String orgId) {
+    jdbc.update(
+        """
+        UPDATE lo_meta_connections
+        SET page_access_token = NULL, updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ?
+        """,
+        orgId);
+  }
+
+  public Optional<String> findPageAccessToken(String orgId) {
+    try {
+      return jdbc
+          .query(
+              """
+              SELECT page_id, page_access_token FROM lo_meta_connections WHERE org_id = ?
+              """,
+              (rs, i) -> {
+                String pageId = rs.getString("page_id");
+                String sealed = rs.getString("page_access_token");
+                if (sealed == null || sealed.isBlank() || pageId == null || pageId.isBlank()) {
+                  return null;
+                }
+                return crypto.decryptBound(sealed, TokenCrypto.metaPageTokenAad(orgId, pageId));
+              },
+              orgId)
+          .stream()
+          .filter(t -> t != null && !t.isBlank())
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
+  }
+
+  public boolean hasPageAccessToken(String orgId) {
+    try {
+      Integer n =
+          jdbc.queryForObject(
+              """
+              SELECT COUNT(*) FROM lo_meta_connections
+              WHERE org_id = ? AND page_access_token IS NOT NULL AND page_access_token <> ''
+              """,
+              Integer.class,
+              orgId);
+      return n != null && n > 0;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  public void updateLeadgenSubscription(
+      String orgId,
+      String status,
+      String subscribedFields,
+      String errorCode,
+      String errorMessage,
+      String retryStatus,
+      boolean success) {
+    Timestamp now = Timestamp.from(Instant.now());
+    jdbc.update(
+        """
+        UPDATE lo_meta_connections SET
+          leadgen_sub_status = ?,
+          leadgen_subscribed_fields = ?,
+          leadgen_last_attempt_at = ?,
+          leadgen_last_success_at = CASE WHEN ? THEN ? ELSE leadgen_last_success_at END,
+          leadgen_last_error_code = ?,
+          leadgen_last_error_message = ?,
+          leadgen_retry_status = ?,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ?
+        """,
+        status,
+        subscribedFields,
+        now,
+        success,
+        success ? now : null,
+        errorCode,
+        errorMessage == null
+            ? null
+            : errorMessage.substring(0, Math.min(errorMessage.length(), 2000)),
+        retryStatus,
+        orgId);
+  }
+
+  public LeadgenSubscriptionPublic readLeadgenSubscription(String orgId) {
+    try {
+      return jdbc
+          .query(
+              """
+              SELECT leadgen_sub_status, leadgen_subscribed_fields, leadgen_last_attempt_at,
+                     leadgen_last_success_at, leadgen_last_error_code, leadgen_last_error_message,
+                     leadgen_retry_status, page_access_token
+              FROM lo_meta_connections WHERE org_id = ?
+              """,
+              (rs, i) ->
+                  new LeadgenSubscriptionPublic(
+                      rs.getString("leadgen_sub_status") == null
+                          ? "none"
+                          : rs.getString("leadgen_sub_status"),
+                      rs.getString("leadgen_subscribed_fields"),
+                      ts(rs.getTimestamp("leadgen_last_attempt_at")),
+                      ts(rs.getTimestamp("leadgen_last_success_at")),
+                      rs.getString("leadgen_last_error_code"),
+                      rs.getString("leadgen_last_error_message"),
+                      rs.getString("leadgen_retry_status"),
+                      rs.getString("page_access_token") != null
+                          && !rs.getString("page_access_token").isBlank()),
+              orgId)
+          .stream()
+          .findFirst()
+          .orElse(
+              new LeadgenSubscriptionPublic(
+                  "none", null, null, null, null, null, null, false));
+    } catch (Exception e) {
+      // Column may be missing on very old H2 fixtures — degrade gracefully.
+      return new LeadgenSubscriptionPublic("none", null, null, null, null, null, null, false);
+    }
   }
 
   public void updateLeadAssets(String orgId, String pixelId, String leadGenFormId) {
