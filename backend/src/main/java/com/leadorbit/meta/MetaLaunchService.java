@@ -5,6 +5,7 @@ import com.leadorbit.store.LeadStore;
 import com.leadorbit.store.MetaConnectionStore;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -194,13 +195,20 @@ public class MetaLaunchService {
     String country = guessCountry(geo);
     long dailyBudgetMinor = Math.max(100L, Math.round(budget * 100));
 
+    // Real-estate campaigns must declare Housing Special Ad Category (Meta policy).
+    boolean housingCategory =
+        !"false".equalsIgnoreCase(str(plan.get("housingSpecialAdCategory"), "true"));
     Map<String, Object> campaignBody = new LinkedHashMap<>();
     campaignBody.put("name", name);
     campaignBody.put("objective", "OUTCOME_LEADS");
     campaignBody.put("status", "PAUSED");
-    campaignBody.put("special_ad_categories", "[]");
+    campaignBody.put(
+        "special_ad_categories",
+        housingCategory ? "[\"HOUSING\"]" : "[]");
     campaignBody.put("is_adset_budget_sharing_enabled", "false");
     String campaignId = graph.createObject(act + "/campaigns", conn.accessToken(), campaignBody);
+
+    String targetingJson = buildTargetingJson(plan, country, housingCategory);
 
     Map<String, Object> adsetBody = new LinkedHashMap<>();
     adsetBody.put("name", name + " - " + geo);
@@ -211,11 +219,7 @@ public class MetaLaunchService {
     adsetBody.put("daily_budget", String.valueOf(dailyBudgetMinor));
     adsetBody.put("status", "PAUSED");
     adsetBody.put("destination_type", "WEBSITE");
-    adsetBody.put(
-        "targeting",
-        "{\"geo_locations\":{\"countries\":[\""
-            + country
-            + "\"]},\"age_min\":18,\"age_max\":65}");
+    adsetBody.put("targeting", targetingJson);
     adsetBody.put(
         "promoted_object",
         "{\"pixel_id\":\""
@@ -231,15 +235,23 @@ public class MetaLaunchService {
     String linkData =
         buildLinkData(landing, primary, headline, description, cta, imageHash, imageUrl);
 
-    String creativeId =
-        graph.createObject(
-            act + "/adcreatives",
-            conn.accessToken(),
-            Map.of(
-                "name",
-                name + " creative",
-                "object_story_spec",
-                "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\",\"link_data\":" + linkData + "}"));
+    Map<String, Object> creativeBody = new LinkedHashMap<>();
+    creativeBody.put("name", name + " creative");
+    creativeBody.put(
+        "object_story_spec",
+        "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\",\"link_data\":" + linkData + "}");
+    // Supported Advantage+ Creative enhancements only — not a prompt-to-image API.
+    if (Boolean.TRUE.equals(plan.get("advantagePlusCreative"))
+        || "true".equalsIgnoreCase(str(plan.get("advantagePlusCreative"), "false"))) {
+      creativeBody.put(
+          "degrees_of_freedom_spec",
+          "{\"creative_features_spec\":{"
+              + "\"text_optimizations\":{\"enroll_status\":\"OPT_IN\"},"
+              + "\"image_uncrop\":{\"enroll_status\":\"OPT_IN\"},"
+              + "\"inline_comment\":{\"enroll_status\":\"OPT_IN\"}"
+              + "}}");
+    }
+    String creativeId = graph.createObject(act + "/adcreatives", conn.accessToken(), creativeBody);
 
     String adId =
         graph.createObject(
@@ -309,6 +321,44 @@ public class MetaLaunchService {
     return result;
   }
 
+  /**
+   * Explicit activation / pause / resume. Activation requires {@code confirmActivate=true} so
+   * campaigns never leave PAUSED accidentally.
+   */
+  public Map<String, Object> setCampaignStatus(
+      String orgId, String metaCampaignId, String status, boolean confirmActivate)
+      throws Exception {
+    if (metaCampaignId == null || metaCampaignId.isBlank() || metaCampaignId.startsWith("demo_")) {
+      throw new IllegalArgumentException("Valid Meta campaign id required");
+    }
+    String normalized = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+    if (!List.of("PAUSED", "ACTIVE").contains(normalized)) {
+      throw new IllegalArgumentException("status must be PAUSED or ACTIVE");
+    }
+    if ("ACTIVE".equals(normalized) && !confirmActivate) {
+      throw new IllegalArgumentException(
+          "confirmActivate=true is required to activate a campaign (explicit customer approval)");
+    }
+    MetaConnectionStore.Connection conn =
+        connections
+            .findSecrets(orgId)
+            .orElseThrow(() -> new IllegalStateException("Meta not connected"));
+    graph.updateObject(
+        metaCampaignId, conn.accessToken(), Map.of("status", normalized));
+    leads.updateLaunchPlanStatus(
+        orgId, metaCampaignId, "ACTIVE".equals(normalized) ? "active" : "paused");
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("ok", true);
+    out.put("metaCampaignId", metaCampaignId);
+    out.put("status", normalized);
+    out.put(
+        "note",
+        "ACTIVE".equals(normalized)
+            ? "Campaign activated after explicit approval"
+            : "Campaign paused");
+    return out;
+  }
+
   static String buildLinkData(
       String landing,
       String primary,
@@ -336,6 +386,54 @@ public class MetaLaunchService {
         .append("\"}}");
     ld.append('}');
     return ld.toString();
+  }
+
+  /**
+   * Builds Meta targeting JSON. Housing category omits age/gender detailed targeting that Meta
+   * restricts. Custom radius locations from LeadOrbit adapter are included when approved.
+   */
+  @SuppressWarnings("unchecked")
+  public static String buildTargetingJson(
+      Map<String, Object> plan, String country, boolean housingCategory) {
+    StringBuilder geo = new StringBuilder("{\"countries\":[\"" + escapeJson(country) + "\"]");
+    Object targeting = plan.get("metaTargeting");
+    if (targeting instanceof Map<?, ?> tm) {
+      Object geoLoc = tm.get("geoLocations");
+      if (geoLoc instanceof Map<?, ?> gl) {
+        Object customs = gl.get("custom_locations");
+        if (customs instanceof java.util.List<?> list && !list.isEmpty()) {
+          geo.append(",\"custom_locations\":[");
+          boolean first = true;
+          for (Object item : list) {
+            if (!(item instanceof Map<?, ?> loc)) continue;
+            if (!first) geo.append(',');
+            first = false;
+            geo.append('{')
+                .append("\"latitude\":")
+                .append(loc.get("latitude"))
+                .append(",\"longitude\":")
+                .append(loc.get("longitude"))
+                .append(",\"radius\":")
+                .append(loc.get("radius"))
+                .append(",\"distance_unit\":\"")
+                .append(
+                    escapeJson(
+                        String.valueOf(
+                            loc.get("distance_unit") == null
+                                ? "kilometer"
+                                : loc.get("distance_unit"))))
+                .append("\"}");
+          }
+          geo.append(']');
+        }
+      }
+    }
+    geo.append('}');
+    // Housing: do not send age/gender demographic targeting that violates Special Ad Category rules.
+    if (housingCategory) {
+      return "{\"geo_locations\":" + geo + "}";
+    }
+    return "{\"geo_locations\":" + geo + ",\"age_min\":18,\"age_max\":65}";
   }
 
   static String guessCountry(String geo) {
