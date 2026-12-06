@@ -32,7 +32,7 @@ export default function DashboardPage() {
         subtitle="Live counts from your organization — campaigns launched, leads captured, CRM stages."
         actions={
           <>
-            <Link href={`/app/${orgId}/marketing`} className="btn-signal">
+            <Link href={`/app/${orgId}/wizard`} className="btn-signal">
               Launch campaign
             </Link>
             <Link href={`/app/${orgId}/meta`} className="btn-ghost">
