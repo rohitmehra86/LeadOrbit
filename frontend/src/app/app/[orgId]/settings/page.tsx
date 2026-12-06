@@ -39,6 +39,7 @@ export default function SettingsPage() {
           </div>
           <div className="panel space-y-3 p-5">
             <h2 className="font-display text-xl font-semibold">Shortcuts</h2>
+            <Link className="btn-ghost w-full" href={`/app/${orgId}/settings/ai`}>AI Providers (BYOK)</Link>
             <Link className="btn-ghost w-full" href={`/app/${orgId}/meta`}>Meta connection</Link>
             <Link className="btn-ghost w-full" href={`/app/${orgId}/team`}>Team & roles</Link>
             <Link className="btn-ghost w-full" href="/onboarding">Create another organization</Link>
