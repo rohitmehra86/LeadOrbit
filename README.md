@@ -30,7 +30,8 @@ npm run dev
 ```
 
 1. Open the Next app → **Start free** → register org.
-2. Connect Meta → Creative Studio → Campaign Builder → Leads / CRM.
+2. Connect Meta → **Campaign Wizard** (answer questions → review → create PAUSED) → Lead inbox / CRM.
+3. Optional: Creative Studio and Campaign Builder remain for advanced edits.
 
 Legacy Thymeleaf UI remains on the backend (`/app/orgs/...`) during migration.
 
