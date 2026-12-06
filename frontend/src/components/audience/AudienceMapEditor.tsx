@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import * as turf from "@turf/turf";
 import {
@@ -10,7 +10,12 @@ import {
   createRadiusRegion,
   unionCoverageKm2,
 } from "@/lib/audienceRegions";
-import { geocodeWithGoogle } from "./GoogleAudienceMap";
+import {
+  geocodeWithGoogle,
+  resolvePlaceIdWithGoogle,
+  suggestPlacesWithGoogle,
+  type PlaceSuggestion,
+} from "./GoogleAudienceMap";
 
 const GoogleAudienceMap = dynamic(
   () => import("./GoogleAudienceMap").then((m) => m.GoogleAudienceMap),
@@ -48,6 +53,9 @@ export function AudienceMapEditor({
     placeId?: string;
     address?: string;
   } | null>(null);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const suggestSeq = useRef(0);
 
   const coverage = useMemo(() => {
     try {
@@ -111,8 +119,55 @@ export function AudienceMapEditor({
     setDrawMode("none");
   }
 
+  useEffect(() => {
+    if (!mapsKey) {
+      setSuggestions([]);
+      return;
+    }
+    const q = search.trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    const seq = ++suggestSeq.current;
+    const timer = window.setTimeout(() => {
+      void suggestPlacesWithGoogle(mapsKey, q)
+        .then((items) => {
+          if (seq !== suggestSeq.current) return;
+          setSuggestions(items.slice(0, 6));
+          setSuggestOpen(true);
+        })
+        .catch(() => {
+          if (seq !== suggestSeq.current) return;
+          setSuggestions([]);
+        });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [search, mapsKey]);
+
+  async function pickSuggestion(item: PlaceSuggestion) {
+    setError("");
+    setSuggestOpen(false);
+    setSuggestions([]);
+    setSearch(item.description);
+    if (!mapsKey) return;
+    try {
+      const place =
+        (await resolvePlaceIdWithGoogle(mapsKey, item.placeId)) ||
+        (await geocodeWithGoogle(mapsKey, item.description));
+      if (!place) {
+        setError("Could not resolve that place.");
+        return;
+      }
+      setPendingPlace(place);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Place lookup failed");
+    }
+  }
+
   async function searchLocation() {
     setError("");
+    setSuggestOpen(false);
     const q = search.trim();
     if (!q) return;
     if (mapsKey) {
@@ -194,18 +249,47 @@ export function AudienceMapEditor({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <input
-          className="field min-w-[220px] flex-1"
-          placeholder="Search city, locality or address"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              void searchLocation();
-            }
-          }}
-        />
+        <div className="relative min-w-[220px] flex-1">
+          <input
+            className="field w-full"
+            placeholder="Search city, locality or address"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setSuggestOpen(true);
+            }}
+            onFocus={() => {
+              if (suggestions.length) setSuggestOpen(true);
+            }}
+            onBlur={() => {
+              window.setTimeout(() => setSuggestOpen(false), 150);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void searchLocation();
+              }
+              if (e.key === "Escape") setSuggestOpen(false);
+            }}
+            autoComplete="off"
+          />
+          {suggestOpen && suggestions.length > 0 ? (
+            <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-ink/10 bg-white py-1 shadow-lg">
+              {suggestions.map((s) => (
+                <li key={s.placeId}>
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-2 text-left text-sm hover:bg-mist/80"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void pickSuggestion(s)}
+                  >
+                    {s.description}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
         <button type="button" className="btn-ghost" onClick={() => void searchLocation()}>
           Search
         </button>

@@ -81,6 +81,11 @@ export function GoogleAudienceMap({
         });
         const { Map } = await importLibrary("maps");
         await importLibrary("places");
+        try {
+          await importLibrary("geometry");
+        } catch {
+          /* optional for fitBounds */
+        }
         if (cancelled || !containerRef.current) return;
 
         const map = new Map(containerRef.current, {
@@ -255,40 +260,55 @@ export function GoogleAudienceMap({
       seen.add(r.id);
       let circle = circlesRef.current.get(r.id);
       if (!circle) {
+        let ignoreProgrammatic = true;
         circle = new g.maps.Circle({
           map,
           center: r.center,
-          radius: r.radiusKm * 1000,
+          radius: Math.max(100, r.radiusKm * 1000),
           editable: true,
           draggable: true,
+          visible: true,
+          clickable: true,
           fillColor: "#2563eb",
-          fillOpacity: r.id === selectedId ? 0.28 : 0.16,
-          strokeColor: r.id === selectedId ? "#1d4ed8" : "#3b82f6",
+          fillOpacity: r.id === selectedId ? 0.32 : 0.22,
+          strokeColor: r.id === selectedId ? "#1d4ed8" : "#2563eb",
+          strokeOpacity: 0.95,
           strokeWeight: r.id === selectedId ? 3 : 2,
+          zIndex: 10,
         });
-        circle.addListener("click", () => onSelect(r.id));
+        const regionId = r.id;
+        circle.addListener("click", () => onSelect(regionId));
         circle.addListener("center_changed", () => {
+          if (ignoreProgrammatic || suppressCircleSync.current) return;
           const c = circle!.getCenter();
           if (!c) return;
           suppressCircleSync.current = true;
-          onUpdateRegion(r.id, {
+          onUpdateRegion(regionId, {
             center: { lat: c.lat(), lng: c.lng() },
             geometry: { type: "Point", coordinates: [c.lng(), c.lat()] },
           });
-          queueMicrotask(() => {
+          window.setTimeout(() => {
             suppressCircleSync.current = false;
-          });
+          }, 0);
         });
         circle.addListener("radius_changed", () => {
+          if (ignoreProgrammatic || suppressCircleSync.current) return;
           const meters = circle!.getRadius();
           suppressCircleSync.current = true;
-          onUpdateRegion(r.id, { radiusKm: Math.max(0.1, Math.round((meters / 1000) * 10) / 10) });
-          queueMicrotask(() => {
-            suppressCircleSync.current = false;
+          onUpdateRegion(regionId, {
+            radiusKm: Math.max(0.1, Math.round((meters / 1000) * 10) / 10),
           });
+          window.setTimeout(() => {
+            suppressCircleSync.current = false;
+          }, 0);
         });
         circlesRef.current.set(r.id, circle);
+        window.setTimeout(() => {
+          ignoreProgrammatic = false;
+        }, 200);
       } else {
+        circle.setMap(map);
+        circle.setVisible(true);
         const c = circle.getCenter();
         if (
           !c ||
@@ -297,14 +317,16 @@ export function GoogleAudienceMap({
         ) {
           circle.setCenter(r.center);
         }
-        const want = r.radiusKm * 1000;
+        const want = Math.max(100, r.radiusKm * 1000);
         if (Math.abs(circle.getRadius() - want) > 5) {
           circle.setRadius(want);
         }
         circle.setOptions({
-          fillOpacity: r.id === selectedId ? 0.28 : 0.16,
-          strokeColor: r.id === selectedId ? "#1d4ed8" : "#3b82f6",
+          fillOpacity: r.id === selectedId ? 0.32 : 0.22,
+          strokeColor: r.id === selectedId ? "#1d4ed8" : "#2563eb",
+          strokeOpacity: 0.95,
           strokeWeight: r.id === selectedId ? 3 : 2,
+          zIndex: 10,
         });
       }
     }
@@ -339,7 +361,6 @@ export function GoogleAudienceMap({
           /* adapter may reject during mode switch */
         }
       }
-      // Remove terra features deleted from regions
       const regionPolyIds = new Set(
         regions.filter((r) => r.regionType === "polygon").map((r) => r.id),
       );
@@ -356,7 +377,7 @@ export function GoogleAudienceMap({
     }
   }, [regions, selectedId, loadState, onSelect, onUpdateRegion]);
 
-  // Fit bounds
+  // Fit bounds to full radius extents (not just the center pin)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || loadState !== "ready" || !window.google) return;
@@ -364,9 +385,12 @@ export function GoogleAudienceMap({
     const bounds = new google.maps.LatLngBounds();
     let any = false;
     for (const r of regions) {
-      if (r.regionType === "radius" && r.center) {
-        bounds.extend(r.center);
+      if (r.regionType === "radius" && r.center && r.radiusKm) {
+        extendBoundsWithRadius(bounds, r.center, r.radiusKm);
         any = true;
+        const circle = circlesRef.current.get(r.id);
+        const cb = circle?.getBounds?.();
+        if (cb) bounds.union(cb);
       } else if (r.geometry.type === "Polygon") {
         for (const [lng, lat] of r.geometry.coordinates[0]) {
           bounds.extend({ lat, lng });
@@ -374,14 +398,10 @@ export function GoogleAudienceMap({
         }
       }
     }
-    if (any) map.fitBounds(bounds, 64);
-  }, [regions.length, loadState]);
-
-  // Geocode search via Places/Geocoding when query changes from parent trigger —
-  // parent calls search; we expose geocode via effect on pendingPlace only.
-  useEffect(() => {
-    // no-op: search handled by parent calling geocodePlaces below via imperative export
-  }, [searchQuery]);
+    if (any && !bounds.isEmpty()) {
+      map.fitBounds(bounds, 56);
+    }
+  }, [regions, loadState]);
 
   return (
     <div className="relative min-h-[360px] w-full overflow-hidden rounded-xl border border-ink/10 bg-[#e8eef5] md:min-h-[420px]">
@@ -451,6 +471,104 @@ async function waitForMapEventPane(map: google.maps.Map, timeoutMs: number): Pro
   return false;
 }
 
+function extendBoundsWithRadius(
+  bounds: google.maps.LatLngBounds,
+  center: { lat: number; lng: number },
+  radiusKm: number,
+) {
+  const spherical = google.maps.geometry?.spherical;
+  if (spherical) {
+    const c = new google.maps.LatLng(center.lat, center.lng);
+    const meters = radiusKm * 1000;
+    for (const heading of [0, 90, 180, 270]) {
+      bounds.extend(spherical.computeOffset(c, meters, heading));
+    }
+    return;
+  }
+  const dLat = radiusKm / 111;
+  const cos = Math.cos((center.lat * Math.PI) / 180) || 1;
+  const dLng = radiusKm / (111 * cos);
+  bounds.extend({ lat: center.lat + dLat, lng: center.lng });
+  bounds.extend({ lat: center.lat - dLat, lng: center.lng });
+  bounds.extend({ lat: center.lat, lng: center.lng + dLng });
+  bounds.extend({ lat: center.lat, lng: center.lng - dLng });
+}
+
+async function ensureMapsLibs(apiKey: string) {
+  setOptions({
+    key: apiKey,
+    v: "weekly",
+    libraries: ["places", "geometry"],
+  });
+  await importLibrary("maps");
+  await importLibrary("places");
+  try {
+    await importLibrary("geometry");
+  } catch {
+    /* geometry optional fallback uses approx bounds */
+  }
+}
+
+export type PlaceSuggestion = { description: string; placeId: string };
+
+/** Typeahead suggestions via Places AutocompleteService (browser key OK). */
+export async function suggestPlacesWithGoogle(
+  apiKey: string,
+  input: string,
+): Promise<PlaceSuggestion[]> {
+  const q = input.trim();
+  if (q.length < 2) return [];
+  await ensureMapsLibs(apiKey);
+  const service = new google.maps.places.AutocompleteService();
+  return new Promise((resolve, reject) => {
+    service.getPlacePredictions(
+      {
+        input: q,
+        componentRestrictions: { country: ["in"] },
+      },
+      (predictions, status) => {
+        if (
+          status === google.maps.places.PlacesServiceStatus.ZERO_RESULTS ||
+          status === google.maps.places.PlacesServiceStatus.OK
+        ) {
+          resolve(
+            (predictions || []).map((p) => ({
+              description: p.description,
+              placeId: p.place_id || "",
+            })).filter((p) => p.placeId),
+          );
+          return;
+        }
+        reject(new Error(`Places autocomplete failed (${status})`));
+      },
+    );
+  });
+}
+
+export async function resolvePlaceIdWithGoogle(
+  apiKey: string,
+  placeId: string,
+): Promise<PendingPlace | null> {
+  await ensureMapsLibs(apiKey);
+  const geocoder = new google.maps.Geocoder();
+  try {
+    const { results } = await geocoder.geocode({ placeId });
+    const r = results?.[0];
+    if (!r?.geometry?.location) return null;
+    const loc = r.geometry.location;
+    const address = r.formatted_address || placeId;
+    return {
+      name: address.split(",")[0] || address,
+      lat: loc.lat(),
+      lng: loc.lng(),
+      placeId: r.place_id || placeId,
+      address,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Geocode via Maps JavaScript Geocoder (browser / HTTP-referrer keys OK).
  * Do NOT use maps/api/geocode/json from the browser — Google rejects referrer-restricted keys there.
@@ -459,12 +577,7 @@ export async function geocodeWithGoogle(
   apiKey: string,
   query: string,
 ): Promise<PendingPlace | null> {
-  setOptions({
-    key: apiKey,
-    v: "weekly",
-    libraries: ["places", "geometry"],
-  });
-  await importLibrary("maps");
+  await ensureMapsLibs(apiKey);
   const geocoder = new google.maps.Geocoder();
   try {
     const { results } = await geocoder.geocode({ address: query });
