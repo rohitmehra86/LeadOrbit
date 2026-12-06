@@ -45,7 +45,11 @@ public class CampaignWizardApiController {
     Map<String, Object> brief = briefFrom(body);
     String variantId = String.valueOf(body.getOrDefault("variantId", "A"));
     boolean approve = Boolean.parseBoolean(String.valueOf(body.getOrDefault("approve", "true")));
-    Map<String, Object> result = wizard.launch(orgId, brief, variantId, approve);
+    boolean approvePolygonConversion =
+        Boolean.TRUE.equals(body.get("approvePolygonConversion"))
+            || Boolean.TRUE.equals(brief.get("approvePolygonConversion"));
+    Map<String, Object> result =
+        wizard.launch(orgId, brief, variantId, approve, approvePolygonConversion);
     return ResponseEntity.ok(result);
   }
 
@@ -58,6 +62,7 @@ public class CampaignWizardApiController {
     Map<String, Object> brief = new LinkedHashMap<>(body);
     brief.remove("variantId");
     brief.remove("approve");
+    brief.remove("approvePolygonConversion");
     brief.remove("action");
     return brief;
   }
