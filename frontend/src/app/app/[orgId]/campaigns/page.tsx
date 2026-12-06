@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -25,12 +26,20 @@ export default function CampaignsPage() {
       <PageHeader
         title="Campaign management"
         subtitle="Launch plans persisted for this organization. Status reflects Meta create outcome (typically PAUSED)."
+        actions={
+          <Link className="btn-signal" href={`/app/${orgId}/wizard`}>
+            + New campaign
+          </Link>
+        }
       />
       {error ? <ErrorBanner message={error} /> : null}
       {items === null ? (
         <LoadingBlock />
       ) : items.length === 0 ? (
-        <EmptyState title="No campaigns" body="Use Campaign Builder to prepare and approve a Meta launch." />
+        <EmptyState
+          title="No campaigns"
+          body="Use the Campaign Wizard to answer a few questions and create a PAUSED Meta launch."
+        />
       ) : (
         <div className="overflow-x-auto panel">
           <table className="min-w-full text-left text-sm">

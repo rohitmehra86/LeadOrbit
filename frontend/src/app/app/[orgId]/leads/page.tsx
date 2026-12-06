@@ -24,39 +24,47 @@ export default function LeadsPage() {
   return (
     <div>
       <PageHeader
-        title="Lead management"
-        subtitle="Captured website and Instant Form leads with source attribution."
+        title="Lead inbox"
+        subtitle="Call new leads first. Captured website and Instant Form leads with source attribution."
         actions={
-          <a
-            className="btn-ghost"
-            href={`${apiBase()}/api/v1/orgs/${orgId}/leads.csv`}
-            onClick={(e) => {
-              e.preventDefault();
-              if (!token) return;
-              fetch(`${apiBase()}/api/v1/orgs/${orgId}/leads.csv`, {
-                headers: { Authorization: `Bearer ${token}` },
-              })
-                .then(async (r) => {
-                  const blob = await r.blob();
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = `leads-${orgId}.csv`;
-                  a.click();
-                  URL.revokeObjectURL(url);
+          <div className="flex flex-wrap gap-2">
+            <Link className="btn-signal" href={`/app/${orgId}/wizard`}>
+              + New campaign
+            </Link>
+            <a
+              className="btn-ghost"
+              href={`${apiBase()}/api/v1/orgs/${orgId}/leads.csv`}
+              onClick={(e) => {
+                e.preventDefault();
+                if (!token) return;
+                fetch(`${apiBase()}/api/v1/orgs/${orgId}/leads.csv`, {
+                  headers: { Authorization: `Bearer ${token}` },
                 })
-                .catch(() => setError("CSV export failed"));
-            }}
-          >
-            Export CSV
-          </a>
+                  .then(async (r) => {
+                    const blob = await r.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `leads-${orgId}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  })
+                  .catch(() => setError("CSV export failed"));
+              }}
+            >
+              Export CSV
+            </a>
+          </div>
         }
       />
       {error ? <ErrorBanner message={error} /> : null}
       {items === null ? (
         <LoadingBlock />
       ) : items.length === 0 ? (
-        <EmptyState title="No leads" body="Submit a public landing form or wait for Meta Instant Form sync." />
+        <EmptyState
+          title="No leads yet"
+          body="Launch a campaign from the Campaign Wizard, then share the landing page or Instant Form."
+        />
       ) : (
         <div className="overflow-x-auto panel">
           <table className="min-w-full text-left text-sm">
