@@ -68,6 +68,20 @@ class AuthTenantIsolationTest {
     mvc.perform(get("/api/v1/orgs/" + orgB + "/leads").header("Authorization", "Bearer " + tokenA))
         .andExpect(status().isForbidden());
 
+    mvc.perform(
+            get("/api/v1/orgs/" + orgB + "/properties").header("Authorization", "Bearer " + tokenA))
+        .andExpect(status().isForbidden());
+
+    mvc.perform(
+            get("/api/v1/orgs/" + orgB + "/marketing-analytics")
+                .header("Authorization", "Bearer " + tokenA))
+        .andExpect(status().isForbidden());
+
+    mvc.perform(
+            get("/api/v1/orgs/" + orgB + "/notifications")
+                .header("Authorization", "Bearer " + tokenA))
+        .andExpect(status().isForbidden());
+
     mvc.perform(get("/api/v1/orgs/" + orgB + "/leads"))
         .andExpect(status().isUnauthorized());
   }
