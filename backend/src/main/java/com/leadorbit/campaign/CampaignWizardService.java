@@ -48,74 +48,109 @@ public class CampaignWizardService {
     this.mapper = mapper;
   }
 
+  /** Per-type ad facts shared by headline, copy and estimate. Mirrors describeProperty() in the frontend. */
+  private record Desc(
+      String unit,
+      String area,
+      String noun,
+      String hook,
+      String priceHeadline,
+      String sizeQ,
+      double fromLakh,
+      double toLakh) {}
+
+  private static final Map<String, List<String>> SIZE_OPTIONS =
+      Map.of(
+          "Flat", List.of("1 BHK", "2 BHK", "3 BHK", "4 BHK"),
+          "Plot", List.of("100 gaj", "150 gaj", "200 gaj", "250 gaj", "300 gaj"),
+          "Villa", List.of("5 marla", "10 marla", "1 kanal", "2 kanal"),
+          "Commercial", List.of("Shop", "Showroom", "Office", "SCO"));
+  private static final Map<String, List<String>> DEFAULT_SIZES =
+      Map.of(
+          "Flat", List.of("2 BHK", "3 BHK"),
+          "Plot", List.of("150 gaj", "200 gaj"),
+          "Villa", List.of("10 marla", "1 kanal"),
+          "Commercial", List.of("Shop"));
+  private static final Map<String, Double> VILLA_SQFT =
+      Map.of("5 marla", 5 * 272.25, "10 marla", 10 * 272.25, "1 kanal", 5445.0, "2 kanal", 10890.0);
+
   public Map<String, Object> buildPack(Map<String, Object> brief) {
     String ptype = str(brief.get("ptype"), "Flat");
-    String bhk = str(brief.get("bhk"), "2 BHK");
     String status = str(brief.get("status"), "Under construction");
     String project = str(brief.get("project"), "Property");
     String rera = str(brief.get("rera"), "");
-    String price = str(brief.get("price"), "35");
+    String agentRera = str(brief.get("agentRera"), "");
     String offer = str(brief.get("offer"), "");
+    String offerEnd = str(brief.get("offerEnd"), "");
+    String landmarks = str(brief.get("landmarks"), "");
     List<String> feats = stringList(brief.get("feats"));
     String goal = str(brief.get("goal"), "Site visits");
-    String buyer = str(brief.get("buyer"), "Self-use");
+    List<String> buyers = stringList(brief.get("buyers"));
+    if (buyers.isEmpty()) {
+      buyers = List.of(str(brief.get("buyer"), "Self-use"));
+    }
+    String buyer = buyers.get(0);
+    boolean nri = buyers.contains("NRI");
     String lang = str(brief.get("lang"), "English");
+    String tone = str(brief.get("creativeTone"), "professional");
     String city = str(brief.get("city"), "India");
     int radius = intVal(brief.get("radius"), 25);
     int budget = intVal(brief.get("budget"), 1000);
+    boolean lifetime = "lifetime".equals(str(brief.get("budgetType"), "daily"));
     boolean autoCreative = boolVal(brief.get("autoCreative"), true);
     boolean waOn = boolVal(brief.get("waOn"), true);
     String hours = str(brief.get("hours"), "10am–7pm");
     String startDate = str(brief.get("startDate"), "");
     String endDate = str(brief.get("endDate"), "");
 
-    String emiTxt = emiFromLakh(price);
+    Desc d = describe(brief, ptype);
+    String emiTxt = emiFromLakh(String.valueOf(d.fromLakh()));
+    String kind = goalKind(goal);
     String ctaLabel = ctaLabel(goal);
     String metaCta = toMetaCta(ctaLabel);
+    String offerTxt = offerText(offer, offerEnd);
+    String closing = closingFor(kind, tone);
     String featTxt = feats.isEmpty() ? "" : String.join(", ", feats) + ". ";
-    String offerTxt = offer.isBlank() ? "" : offer + ". ";
+    String near = landmarks.isBlank() ? "" : "Near " + landmarks + ". ";
+    String buyerLine =
+        "NRI".equals(buyer)
+            ? "Video tour and remote booking support. "
+            : "Investor".equals(buyer)
+                ? "Fast-developing location. "
+                : ("flats".equals(d.noun()) || "villas".equals(d.noun()))
+                    ? "Easy home loan support. "
+                    : "Clear title and easy registry. ";
     String primary =
-        status
-            + " "
-            + ptype.toLowerCase(Locale.ROOT)
-            + "s by "
-            + project
-            + ". "
-            + featTxt
-            + "From ₹"
-            + price
-            + " lakh, EMI from "
-            + emiTxt
-            + "/month. "
-            + offerTxt
-            + "Share your number and we call you today.";
-    String headline = headlineFor(goal, bhk, ptype, city, price, project);
+        status + " " + d.noun() + " by " + project + ". " + featTxt + near + d.hook() + offerTxt + buyerLine + closing;
+    String headline = headlineFor(kind, d, city, project);
+    String reraLine = reraLine(rera, agentRera);
     String description =
-        rera.isBlank()
-            ? "Enquire for floor plans, pricing and a callback today."
-            : "RERA: " + rera + ". Enquire for floor plans and pricing.";
+        reraLine.isBlank()
+            ? "Enquire for details, pricing and a callback today."
+            : reraLine + ". Enquire for details and pricing.";
     String campaignName = project + " – " + ptype + " – " + city + " – " + goalShort(goal);
-    int total = budget * 30;
-    int leadsLow = Math.max(1, Math.round(total / 300f));
-    int leadsHigh = Math.round(total / 150f);
+    int total = lifetime ? budget : budget * 30;
+    int[] cpl = seededCpl(ptype, d.fromLakh());
+    int leadsLow = Math.max(1, Math.round(total / (float) cpl[1]));
+    int leadsHigh = Math.round(total / (float) cpl[0]);
 
     String audience =
-        "Men and women 28–55 within "
+        "Men and women 25–60 within "
             + radius
             + " km of "
             + city
             + ", interested in property, home loans and real estate. Ads in "
             + lang
             + ". "
-            + ("NRI".equals(buyer)
-                ? "NRI mode adds UK, Canada, Australia, UAE and shows a housing policy check."
+            + (nri
+                ? "NRI mode adds UK, Canada, Australia, UAE. For the US and Canada, Meta's housing rules lock age, gender and lookalike targeting."
                 : "Retargeting of video viewers is added after launch.");
 
     List<Map<String, Object>> variants = new ArrayList<>();
     variants.add(
         variant(
             "A",
-            "VARIANT A · " + goalShort(goal).toUpperCase(Locale.ROOT),
+            "COPY A · " + goalShort(goal).toUpperCase(Locale.ROOT),
             primary,
             headline,
             description,
@@ -125,48 +160,44 @@ public class CampaignWizardService {
     variants.add(
         variant(
             "B",
-            "VARIANT B · PRICE AND EMI",
-            "Own a "
-                + bhk
+            "COPY B · PRICE",
+            d.unit()
                 + " in "
                 + city
-                + " from ₹"
-                + price
-                + " lakh. EMI from "
-                + emiTxt
-                + "/month. Limited units left. Tap to see price and plan.",
-            "From ₹" + price + " lakh · EMI from " + emiTxt,
+                + ". "
+                + d.area()
+                + ". "
+                + d.priceHeadline()
+                + ". "
+                + offerTxt
+                + "Message us to see price and plan.",
+            d.priceHeadline(),
             description,
             "Get Quote",
             "GET_QUOTE",
             "#2a7da8"));
-    String feat0 = feats.isEmpty() ? "location" : feats.get(0);
+    String feat0 = feats.isEmpty() ? "A good location" : feats.get(0);
     variants.add(
         variant(
             "C",
-            "VARIANT C · LOCAL PROOF",
-            "Families in "
-                + city
-                + " are choosing "
-                + project
-                + " for its "
-                + feat0
-                + " and easy enquiry. Book a free site visit this weekend.",
-            "Homes in " + city + " worth a look",
+            "COPY C · LOCAL PROOF",
+            "People in " + city + " are looking at " + project + ". " + feat0 + ". " + closing,
+            capitalize(d.noun()) + " in " + city + " worth a look",
             description,
             "Book Now",
             "SIGN_UP",
             "#7a5aa8"));
 
+    boolean hasRera = !rera.isBlank();
     List<Map<String, Object>> checks = new ArrayList<>();
     checks.add(
         check(
             "rera",
-            !rera.isBlank(),
-            rera.isBlank() ? "RERA number missing." : "RERA number included.",
-            rera.isBlank()
-                ? "Ads with a RERA number get more trust."
-                : "Showing " + rera + " on the ad builds trust."));
+            hasRera,
+            hasRera ? "RERA number included." : "RERA number not added.",
+            hasRera
+                ? "Showing " + rera + " on the ad builds trust."
+                : "Optional, but ads that show it build more trust."));
     checks.add(
         check(
             "photos",
@@ -181,6 +212,14 @@ public class CampaignWizardService {
             true,
             "Policy check passed.",
             "No guaranteed returns or misleading claims found in the copy."));
+    if ("Pre-launch".equals(status) && !hasRera) {
+      checks.add(
+          check(
+              "prelaunch",
+              false,
+              "Pre-launch without a RERA number.",
+              "Collecting leads before registration can break RERA rules. Check with your builder."));
+    }
 
     Map<String, Object> draft = new LinkedHashMap<>();
     draft.put("name", campaignName);
@@ -195,11 +234,37 @@ public class CampaignWizardService {
     draft.put("language", lang);
     draft.put("goal", goal);
     draft.put("rera", rera);
+    draft.put("agentRera", agentRera);
     draft.put("features", feats);
     draft.put("whatsappAlerts", waOn);
     draft.put("callingHours", hours);
     draft.put("startDate", startDate);
     draft.put("endDate", endDate);
+
+    String waReply =
+        "Plot".equals(ptype)
+            ? "Hi {name}, thanks for your interest in "
+                + project
+                + ", "
+                + city
+                + ". We will call you between "
+                + hours
+                + " today with the layout map and rates."
+            : "Commercial".equals(ptype)
+                ? "Hi {name}, thanks for your interest in "
+                    + project
+                    + ", "
+                    + city
+                    + ". We will call you between "
+                    + hours
+                    + " today with the available spaces and rates."
+                : "Hi {name}, thanks for your interest in "
+                    + project
+                    + ", "
+                    + city
+                    + ". Our team will call you between "
+                    + hours
+                    + " today. Would you like to book a free site visit this weekend?";
 
     Map<String, Object> pack = new LinkedHashMap<>();
     pack.put("campaignName", campaignName);
@@ -212,31 +277,268 @@ public class CampaignWizardService {
     pack.put("audienceLine", audience);
     pack.put(
         "goalHint",
-        switch (goal) {
-          case "Get leads" -> "Best for building a phone list quickly.";
-          case "Site visits" -> "Best lead quality. Asks buyers to pick a visit slot.";
-          case "Launch awareness" -> "Reach, video views and retargeting for a new project.";
-          case "Clear inventory" -> "Urgent, offer-led copy for remaining units.";
-          default -> "";
+        switch (kind) {
+          case "visits" -> "Best lead quality. Asks buyers to pick a visit slot.";
+          case "launch" -> "Reach, video views and retargeting for a new project.";
+          case "offer" -> "Urgent, offer-led copy for remaining units.";
+          case "awareness" -> "Reach and brand recall. Expect fewer direct enquiries.";
+          default -> "Best for building a phone list quickly.";
         });
     pack.put("leadsLow", leadsLow);
     pack.put("leadsHigh", leadsHigh);
     pack.put("variants", variants);
     pack.put(
         "leadFormFields",
-        List.of("Full name", "Email", "Phone", "Budget range", "Preferred size"));
-    pack.put(
-        "waReply",
-        "Hi {name}, thanks for your interest in "
-            + project
-            + ", "
-            + city
-            + ". Our team will call you between "
-            + hours
-            + " today. Would you like to book a free site visit this weekend?");
+        List.of(
+            "Full name (prefilled)",
+            "Phone (prefilled)",
+            "Budget range",
+            capitalize(d.sizeQ()),
+            "Buying timeline",
+            "Purpose (optional)",
+            "Funding (optional)",
+            "Visit date (optional)",
+            "WhatsApp and call consent"));
+    pack.put("waReply", waReply);
     pack.put("checks", checks);
     pack.put("metaLaunchDraft", draft);
     return pack;
+  }
+
+  private static Desc describe(Map<String, Object> brief, String ptype) {
+    List<String> options = SIZE_OPTIONS.getOrDefault(ptype, List.of());
+    List<String> sizes = new ArrayList<>();
+    for (String s : stringList(brief.get("sizes"))) {
+      if (options.contains(s)) {
+        sizes.add(s);
+      }
+    }
+    if (sizes.isEmpty()) {
+      sizes = new ArrayList<>(DEFAULT_SIZES.getOrDefault(ptype, List.of()));
+    }
+    String show = str(brief.get("areaShow"), "Both");
+    double price = dbl(brief.get("price"));
+    double priceHigh = dbl(brief.get("priceHigh"));
+    double areaFrom = dbl(brief.get("areaFrom"));
+    double areaTo = dbl(brief.get("areaTo")) > 0 ? dbl(brief.get("areaTo")) : areaFrom;
+    double rateFrom = dbl(brief.get("rateFrom"));
+    double rateTo = dbl(brief.get("rateTo")) > 0 ? dbl(brief.get("rateTo")) : rateFrom;
+    double from;
+    double to;
+    switch (ptype) {
+      case "Plot" -> {
+        List<Integer> g = gajList(sizes);
+        double min = g.isEmpty() ? 0 : g.get(0);
+        double max = g.isEmpty() ? 0 : g.get(g.size() - 1);
+        from = rateFrom * min / 100000;
+        to = rateTo * max / 100000;
+        String gajLabel = joinInts(g, " & ") + " gaj";
+        StringBuilder sq = new StringBuilder();
+        for (int i = 0; i < g.size(); i++) {
+          sq.append(i > 0 ? " & " : "").append(inr(g.get(i) * 9.0));
+        }
+        String sqLabel = sq + " sq ft";
+        String size = "Sq ft".equals(show) ? sqLabel : gajLabel;
+        String area = "Both".equals(show) ? gajLabel + " (" + sqLabel + ")" : size;
+        String rate =
+            "Sq ft".equals(show)
+                ? "₹" + inr(rateFrom / 9) + "–" + inr(rateTo / 9) + " per sq ft"
+                : "₹" + inr(rateFrom) + "–" + inr(rateTo) + " per gaj";
+        String hook =
+            "Sq ft".equals(show)
+                ? "From ₹" + inr(rateFrom / 9) + " per sq ft. "
+                : "From ₹" + inr(rateFrom) + " per gaj. ";
+        return new Desc(
+            size + " Plots",
+            area + " · " + rate,
+            "plots",
+            hook,
+            hook.replaceAll("\\. $", ""),
+            "plot size (" + gajLabel + ")",
+            from,
+            to);
+      }
+      case "Villa" -> {
+        from = price;
+        to = priceHigh > 0 ? priceHigh : price;
+        List<String> ordered = new ArrayList<>();
+        for (String k : options) {
+          if (sizes.contains(k)) {
+            ordered.add(k);
+          }
+        }
+        String kLabel = String.join(" & ", ordered);
+        StringBuilder sq = new StringBuilder();
+        for (int i = 0; i < ordered.size(); i++) {
+          sq.append(i > 0 ? " & " : "").append(inr(VILLA_SQFT.get(ordered.get(i))));
+        }
+        String sqLabel = sq + " sq ft";
+        String size = "Sq ft".equals(show) ? sqLabel : kLabel;
+        String area = "Both".equals(show) ? kLabel + " (" + sqLabel + ")" : size;
+        String beds = joinBhk(stringList(brief.get("vBhk")));
+        String emi = emiFromLakh(String.valueOf(from));
+        return new Desc(
+            size + " Villas",
+            area + " plot" + (beds.isEmpty() ? "" : " · " + beds),
+            "villas",
+            "From " + money(from) + ", EMI from " + emi + "/month. ",
+            "From " + money(from) + " · EMI from " + emi,
+            "villa size (" + kLabel + ")",
+            from,
+            to);
+      }
+      case "Commercial" -> {
+        from = areaFrom * rateFrom / 100000;
+        to = areaTo * rateTo / 100000;
+        String sq = inr(areaFrom) + "–" + inr(areaTo) + " sq ft";
+        String gaj = Math.round(areaFrom / 9) + "–" + Math.round(areaTo / 9) + " gaj";
+        String area = "Gaj".equals(show) ? gaj : "Both".equals(show) ? sq + " (" + gaj + ")" : sq;
+        String hook = "From ₹" + inr(rateFrom) + " per sq ft. ";
+        return new Desc(
+            String.join("s & ", sizes) + "s",
+            area + " · ₹" + inr(rateFrom) + "–" + inr(rateTo) + " per sq ft",
+            "commercial spaces",
+            hook,
+            hook.replaceAll("\\. $", ""),
+            "space type (" + String.join(" & ", sizes) + ")",
+            from,
+            to);
+      }
+      default -> {
+        from = price;
+        to = priceHigh > 0 ? priceHigh : price;
+        String bhk = joinBhk(sizes);
+        String emi = emiFromLakh(String.valueOf(from));
+        return new Desc(
+            bhk + " Flats",
+            inr(areaFrom) + "–" + inr(areaTo) + " sq ft carpet area",
+            "flats",
+            "From " + money(from) + ", EMI from " + emi + "/month. ",
+            "From " + money(from) + " · EMI from " + emi,
+            "size (" + bhk + ")",
+            from,
+            to);
+      }
+    }
+  }
+
+  private static List<Integer> gajList(List<String> sizes) {
+    List<Integer> out = new ArrayList<>();
+    for (String s : sizes) {
+      try {
+        out.add(Integer.parseInt(s.split(" ")[0]));
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    out.sort(Integer::compare);
+    return out;
+  }
+
+  private static String joinInts(List<Integer> list, String sep) {
+    List<String> parts = new ArrayList<>();
+    for (Integer i : list) {
+      parts.add(String.valueOf(i));
+    }
+    return String.join(sep, parts);
+  }
+
+  private static String joinBhk(List<String> sel) {
+    List<String> ordered = new ArrayList<>();
+    for (String b : List.of("1 BHK", "2 BHK", "3 BHK", "4 BHK", "5 BHK")) {
+      if (sel.contains(b)) {
+        ordered.add(b.replace(" BHK", ""));
+      }
+    }
+    if (ordered.isEmpty()) {
+      return "";
+    }
+    return ordered.size() == 1 ? ordered.get(0) + " BHK" : String.join(" & ", ordered) + " BHK";
+  }
+
+  private static String money(double lakh) {
+    if (lakh >= 100) {
+      return "₹" + trim1(Math.round(lakh / 10) / 10.0) + " crore";
+    }
+    return "₹" + trim1(Math.round(lakh * 10) / 10.0) + " lakh";
+  }
+
+  private static String trim1(double v) {
+    return v == Math.floor(v) ? String.valueOf((long) v) : String.valueOf(v);
+  }
+
+  private static String inr(double v) {
+    return String.format(Locale.forLanguageTag("en-IN"), "%,d", Math.round(v));
+  }
+
+  private static double dbl(Object v) {
+    if (v instanceof Number n) {
+      return n.doubleValue();
+    }
+    try {
+      return Double.parseDouble(String.valueOf(v).trim());
+    } catch (Exception e) {
+      return 0;
+    }
+  }
+
+  private static String capitalize(String t) {
+    return t.isEmpty() ? t : Character.toUpperCase(t.charAt(0)) + t.substring(1);
+  }
+
+  /** Planning-only cost per lead range in rupees: {low, high}. Seeded, replace with real results. */
+  private static int[] seededCpl(String ptype, double fromLakh) {
+    if ("Plot".equals(ptype) || "Commercial".equals(ptype)) {
+      return new int[] {400, 1000};
+    }
+    if (fromLakh < 50) {
+      return new int[] {100, 250};
+    }
+    if (fromLakh <= 150) {
+      return new int[] {200, 500};
+    }
+    return new int[] {800, 1500};
+  }
+
+  private static String offerText(String offer, String offerEnd) {
+    if (offer.isBlank()) {
+      return "";
+    }
+    String till = "";
+    try {
+      till =
+          " (till "
+              + java.time.LocalDate.parse(offerEnd)
+                  .format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("en-IN")))
+              + ")";
+    } catch (Exception ignored) {
+    }
+    return offer + till + ". ";
+  }
+
+  private static String closingFor(String kind, String tone) {
+    if ("visits".equals(kind)) {
+      return "family-oriented".equals(tone)
+          ? "Bring your family for a free site visit this weekend."
+          : "Book a free site visit this weekend.";
+    }
+    return switch (tone) {
+      case "premium" -> "Request a private viewing today.";
+      case "modern" -> "Tap to see plans and price.";
+      case "family-oriented" -> "Bring your family for a free site visit.";
+      case "investment-focused" -> "Check the location and growth plans.";
+      default -> "Share your number and we call you today.";
+    };
+  }
+
+  private static String reraLine(String rera, String agentRera) {
+    List<String> parts = new ArrayList<>();
+    if (!rera.isBlank()) {
+      parts.add("RERA: " + rera);
+    }
+    if (!agentRera.isBlank()) {
+      parts.add("Agent RERA: " + agentRera);
+    }
+    return String.join(" · ", parts);
   }
 
   public Map<String, Object> saveDraft(String orgId, Map<String, Object> brief, Map<String, Object> pack)
@@ -397,33 +699,45 @@ public class CampaignWizardService {
     return "₹" + String.format(Locale.forLanguageTag("en-IN"), "%,d", emi);
   }
 
-  private static String goalShort(String goal) {
+  /** Accepts current and legacy goal labels so old drafts keep working. */
+  static String goalKind(String goal) {
     return switch (goal) {
-      case "Get leads" -> "Leads";
-      case "Site visits" -> "Site Visit";
-      case "Launch awareness" -> "Launch";
-      case "Clear inventory" -> "Offer";
+      case "Book site visits", "Site visits" -> "visits";
+      case "Promote a project launch", "Launch awareness" -> "launch";
+      case "Promote a special offer", "Clear inventory" -> "offer";
+      case "Increase brand awareness" -> "awareness";
+      default -> "leads";
+    };
+  }
+
+  private static String goalShort(String goal) {
+    if ("Generate qualified leads".equals(goal)) {
+      return "Qualified";
+    }
+    return switch (goalKind(goal)) {
+      case "visits" -> "Site Visit";
+      case "launch" -> "Launch";
+      case "offer" -> "Offer";
+      case "awareness" -> "Awareness";
       default -> "Leads";
     };
   }
 
   private static String ctaLabel(String goal) {
-    return switch (goal) {
-      case "Get leads" -> "Get Quote";
-      case "Site visits" -> "Book Now";
-      case "Launch awareness" -> "Learn More";
-      case "Clear inventory" -> "Call Now";
+    return switch (goalKind(goal)) {
+      case "visits" -> "Book Now";
+      case "launch", "awareness" -> "Learn More";
+      case "offer" -> "Call Now";
       default -> "Get Quote";
     };
   }
 
-  private static String headlineFor(
-      String goal, String bhk, String ptype, String city, String price, String project) {
-    return switch (goal) {
-      case "Site visits" -> bhk + " " + ptype + "s in " + city + ": Book a Site Visit";
-      case "Launch awareness" -> "Now launching in " + city + ": " + project;
-      case "Clear inventory" -> "Last few " + bhk + " units in " + city;
-      default -> bhk + " " + ptype + "s in " + city + " from ₹" + price + " lakh";
+  private static String headlineFor(String kind, Desc d, String city, String project) {
+    return switch (kind) {
+      case "visits" -> d.unit() + " in " + city + ": Book a Site Visit";
+      case "launch" -> "Now launching in " + city + ": " + project;
+      case "offer" -> "Last few " + d.unit() + " in " + city;
+      default -> d.unit() + " in " + city + " from " + money(d.fromLakh());
     };
   }
 

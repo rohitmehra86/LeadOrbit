@@ -10,6 +10,7 @@ import { AudienceMapEditor } from "@/components/audience/AudienceMapEditor";
 import {
   AudienceFeatureCollection,
   AudienceRegion,
+  defaultCityRegions,
   displayRadius,
   fcFromRegions,
   regionsFromFc,
@@ -17,9 +18,19 @@ import {
 } from "@/lib/audienceRegions";
 import type { Property } from "@/lib/types";
 import {
-  BHKS,
+  AREA_UNITS,
+  AreaUnit,
   BUYERS,
-  FEATURES,
+  buyersOf,
+  FEATURES_BY_TYPE,
+  SIZE_OPTIONS,
+  STATUSES_PLOT,
+  VILLA_BHKS,
+  convertArea,
+  defaultSizes,
+  defaultStatus,
+  describeProperty,
+  isBriefReady,
   GOALS,
   HOURS,
   LANGS,
@@ -33,6 +44,27 @@ import {
   storageKey,
   suggestObjective,
 } from "@/lib/campaignWizard";
+
+function NumField({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label className="label" htmlFor={id}>
+        {label}
+      </label>
+      <input id={id} type="number" min={0} className="field" value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
 import clsx from "clsx";
 
 type Phase = "questions" | "review" | "done";
@@ -240,6 +272,46 @@ export default function CampaignWizardPage() {
     setBrief((b) => ({ ...b, [key]: value }));
   }
 
+  const [convVal, setConvVal] = useState("200");
+  const [convUnit, setConvUnit] = useState<AreaUnit>("Gaj");
+  const converted = useMemo(() => convertArea(Number(convVal) || 0, convUnit), [convVal, convUnit]);
+  const desc = useMemo(() => describeProperty(brief), [brief]);
+  const sizeTitle =
+    brief.ptype === "Flat"
+      ? "BHK (pick one or more)"
+      : brief.ptype === "Plot"
+        ? "Plot size in gaj (pick one or more)"
+        : brief.ptype === "Villa"
+          ? "Plot size in marla / kanal (pick one or more)"
+          : "Space type (pick one or more)";
+
+  function fmtConv(n: number): string {
+    return n >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100);
+  }
+
+  /** Switching property type resets type-specific picks so stale sizes never leak into the ad. */
+  function changeType(t: string) {
+    setBrief((b) => ({ ...b, ptype: t, sizes: defaultSizes(t), status: defaultStatus(t), feats: [] }));
+  }
+
+  /** Buyer types are multi-select (at least one). The first pick drives the ad copy line. */
+  function toggleBuyer(t: string) {
+    setBrief((b) => {
+      const cur = buyersOf(b);
+      const next = cur.includes(t) ? (cur.length > 1 ? cur.filter((x) => x !== t) : cur) : [...cur, t];
+      return { ...b, buyers: next, buyer: next[0] };
+    });
+  }
+
+  /** Multi-select that always keeps at least one choice. */
+  function toggleList(key: "sizes" | "vBhk", label: string) {
+    setBrief((b) => {
+      const cur = b[key];
+      if (cur.includes(label)) return cur.length > 1 ? { ...b, [key]: cur.filter((x) => x !== label) } : b;
+      return { ...b, [key]: [...cur, label] };
+    });
+  }
+
   function toggleFeat(label: string) {
     setBrief((b) => {
       if (b.feats.includes(label)) {
@@ -270,7 +342,7 @@ export default function CampaignWizardPage() {
 
   const canContinue =
     step === 1
-      ? Boolean(brief.project.trim() && brief.city.trim() && brief.price.trim())
+      ? isBriefReady(brief)
       : step === 2
         ? Boolean(brief.goal)
         : step === 3
@@ -278,6 +350,14 @@ export default function CampaignWizardPage() {
           : step === 4
             ? brief.budget >= 500
             : true;
+
+  /** Entering step 3 with no regions starts with one default location (the main city). */
+  function goToStep(n: number) {
+    if (n === 3 && regions.length === 0) {
+      setRegions(defaultCityRegions(brief.city, brief.radius));
+    }
+    setStep(n);
+  }
 
   async function persistDraft(silent = false) {
     if (!token) return;
@@ -598,7 +678,7 @@ export default function CampaignWizardPage() {
             key={s.n}
             type="button"
             onClick={() => {
-              if (s.n < step || canContinue || s.n === step) setStep(s.n);
+              if (s.n < step || canContinue || s.n === step) goToStep(s.n);
             }}
           >
             <StepPill n={s.n} label={s.label} active={step === s.n} done={step > s.n} />
@@ -647,7 +727,7 @@ export default function CampaignWizardPage() {
                 <p className="label">Property type</p>
                 <div className="flex flex-wrap gap-2">
                   {PROPERTY_TYPES.map((t) => (
-                    <Chip key={t} label={t} on={brief.ptype === t} onClick={() => set("ptype", t)} />
+                    <Chip key={t} label={t} on={brief.ptype === t} onClick={() => changeType(t)} />
                   ))}
                 </div>
               </div>
@@ -677,18 +757,130 @@ export default function CampaignWizardPage() {
                   />
                 </div>
               </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label className="label" htmlFor="developer">
+                    Developer / builder name
+                  </label>
+                  <input
+                    id="developer"
+                    className="field"
+                    placeholder="e.g. VRS Group"
+                    value={brief.developer}
+                    onChange={(e) => set("developer", e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label" htmlFor="agentRera">
+                    Your agent RERA number (recommended)
+                  </label>
+                  <input
+                    id="agentRera"
+                    className="field"
+                    placeholder="For dealers and channel partners"
+                    value={brief.agentRera}
+                    onChange={(e) => set("agentRera", e.target.value)}
+                  />
+                </div>
+              </div>
+
               <div>
-                <p className="label">Size / configuration</p>
+                <p className="label">{sizeTitle}</p>
                 <div className="flex flex-wrap gap-2">
-                  {BHKS.map((t) => (
-                    <Chip key={t} label={t} on={brief.bhk === t} onClick={() => set("bhk", t)} />
+                  {SIZE_OPTIONS[brief.ptype].map((t) => (
+                    <Chip key={t} label={t} on={brief.sizes.includes(t)} onClick={() => toggleList("sizes", t)} />
                   ))}
                 </div>
               </div>
+              {brief.ptype === "Villa" ? (
+                <div>
+                  <p className="label">Bedrooms (pick one or more)</p>
+                  <div className="flex flex-wrap gap-2">
+                    {VILLA_BHKS.map((t) => (
+                      <Chip key={t} label={t} on={brief.vBhk.includes(t)} onClick={() => toggleList("vBhk", t)} />
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="grid gap-4 md:grid-cols-4">
+                {brief.ptype === "Flat" || brief.ptype === "Commercial" ? (
+                  <>
+                    <NumField id="areaFrom" label={brief.ptype === "Flat" ? "Carpet area from (sq ft)" : "Area from (sq ft)"} value={brief.areaFrom} onChange={(v) => set("areaFrom", v)} />
+                    <NumField id="areaTo" label={brief.ptype === "Flat" ? "Carpet area up to (sq ft)" : "Area up to (sq ft)"} value={brief.areaTo} onChange={(v) => set("areaTo", v)} />
+                  </>
+                ) : null}
+                {brief.ptype === "Flat" || brief.ptype === "Villa" ? (
+                  <>
+                    <NumField id="price" label="Price from (₹ lakh)" value={brief.price} onChange={(v) => set("price", v)} />
+                    <NumField id="priceHigh" label="Price up to (₹ lakh)" value={brief.priceHigh} onChange={(v) => set("priceHigh", v)} />
+                  </>
+                ) : null}
+                {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
+                  <>
+                    <NumField id="rateFrom" label={brief.ptype === "Plot" ? "Rate from (₹ per gaj)" : "Rate from (₹ per sq ft)"} value={brief.rateFrom} onChange={(v) => set("rateFrom", v)} />
+                    <NumField id="rateTo" label={brief.ptype === "Plot" ? "Rate up to (₹ per gaj)" : "Rate up to (₹ per sq ft)"} value={brief.rateTo} onChange={(v) => set("rateTo", v)} />
+                  </>
+                ) : null}
+              </div>
+              {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
+                <p className="rounded-xl bg-mist/70 p-3 text-sm">Total price works out to {desc.priceRange}.</p>
+              ) : null}
+              {desc.rangeError ? (
+                <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">
+                  <strong>Check the range.</strong> {desc.rangeError}
+                </p>
+              ) : null}
+
+              <div className="space-y-3 rounded-xl border border-ink/10 bg-mist/40 p-4">
+                <p className="label mb-0">Area converter (gaj, sq ft, sq m, marla, kanal)</p>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="w-36">
+                    <label className="label" htmlFor="convVal">
+                      Area
+                    </label>
+                    <input
+                      id="convVal"
+                      type="number"
+                      min={0}
+                      className="field"
+                      value={convVal}
+                      onChange={(e) => setConvVal(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
+                      <Chip key={u} label={u} on={convUnit === u} onClick={() => setConvUnit(u)} />
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+                  {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
+                    <div key={u} className="rounded-lg border border-ink/10 bg-white px-3 py-2">
+                      <p className="text-xs text-ink-mute">{u === "Gaj" ? "Gaj (sq yd)" : u}</p>
+                      <p className="text-base font-extrabold">{fmtConv(converted[u])}</p>
+                    </div>
+                  ))}
+                </div>
+                {brief.ptype !== "Flat" ? (
+                  <div>
+                    <p className="label">Show area in the ad as</p>
+                    <div className="flex flex-wrap gap-2">
+                      {(["Gaj", "Sq ft", "Both"] as const).map((u) => (
+                        <Chip key={u} label={u} on={brief.areaShow === u} onClick={() => set("areaShow", u)} />
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                <p className="text-xs text-ink-mute">
+                  1 gaj = 1 sq yard = 9 sq ft. 1 marla = 272.25 sq ft. 1 kanal = 20 marla. Marla size can differ by area, so check local records.
+                </p>
+              </div>
+
               <div>
-                <p className="label">Possession status</p>
+                <p className="label">{brief.ptype === "Plot" ? "Project status" : "Possession status"}</p>
                 <div className="flex flex-wrap gap-2">
-                  {STATUSES.map((t) => (
+                  {(brief.ptype === "Plot" ? STATUSES_PLOT : STATUSES).map((t) => (
                     <Chip
                       key={t}
                       label={t}
@@ -702,41 +894,21 @@ export default function CampaignWizardPage() {
                   ))}
                 </div>
               </div>
+              {brief.status === "Pre-launch" && !brief.rera.trim() ? (
+                <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                  <strong>Tip:</strong> For pre-launch projects, add the RERA number if you have one. Collecting leads before registration can break RERA rules, so check with your builder.
+                </p>
+              ) : null}
+
               <div className="grid gap-4 md:grid-cols-3">
-                <div>
-                  <label className="label" htmlFor="price">
-                    Starting price (₹ lakh)
-                  </label>
-                  <input
-                    id="price"
-                    type="number"
-                    min={1}
-                    className="field"
-                    value={brief.price}
-                    onChange={(e) => set("price", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="label" htmlFor="priceHigh">
-                    Price range high (optional)
-                  </label>
-                  <input
-                    id="priceHigh"
-                    type="number"
-                    min={1}
-                    className="field"
-                    value={brief.priceHigh}
-                    onChange={(e) => set("priceHigh", e.target.value)}
-                  />
-                </div>
-                <div>
+                <div className="md:col-span-2">
                   <label className="label" htmlFor="offer">
-                    Special offer
+                    Special offer (optional)
                   </label>
                   <input
                     id="offer"
                     className="field"
-                    placeholder="e.g. Booking ₹51k this weekend"
+                    placeholder="e.g. Free registry"
                     value={brief.offer}
                     onChange={(e) => {
                       set("offer", e.target.value);
@@ -749,6 +921,30 @@ export default function CampaignWizardPage() {
                     }}
                   />
                 </div>
+                <div>
+                  <label className="label" htmlFor="offerEnd">
+                    Offer valid till
+                  </label>
+                  <input
+                    id="offerEnd"
+                    type="date"
+                    className="field"
+                    value={brief.offerEnd}
+                    onChange={(e) => set("offerEnd", e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="label" htmlFor="landmarks">
+                  Nearby landmarks (up to 3)
+                </label>
+                <input
+                  id="landmarks"
+                  className="field"
+                  placeholder="e.g. Highway, Govt. school, Bus stand"
+                  value={brief.landmarks}
+                  onChange={(e) => set("landmarks", e.target.value)}
+                />
               </div>
               <div>
                 <label className="label" htmlFor="city1">
@@ -764,7 +960,7 @@ export default function CampaignWizardPage() {
               <div>
                 <p className="label">Verified amenities & selling points (up to 3)</p>
                 <div className="flex flex-wrap gap-2">
-                  {FEATURES.map((t) => (
+                  {FEATURES_BY_TYPE[brief.ptype].map((t) => (
                     <Chip
                       key={t}
                       label={t}
@@ -803,10 +999,10 @@ export default function CampaignWizardPage() {
                 <p className="mt-2 text-sm text-ink-mute">{pack.goalHint}</p>
               </div>
               <div>
-                <p className="label">Who is the buyer</p>
+                <p className="label">Who is the buyer (pick one or more)</p>
                 <div className="flex flex-wrap gap-2">
                   {BUYERS.map((t) => (
-                    <Chip key={t} label={t} on={brief.buyer === t} onClick={() => set("buyer", t)} />
+                    <Chip key={t} label={t} on={buyersOf(brief).includes(t)} onClick={() => toggleBuyer(t)} />
                   ))}
                 </div>
               </div>
@@ -827,7 +1023,7 @@ export default function CampaignWizardPage() {
                 <div>
                   <h2 className="font-display text-xl font-semibold">Audience & location</h2>
                   <p className="text-sm text-ink-mute">
-                    Multiple independent radius regions and custom polygons. Overlaps allowed.
+                    Your main city is added as one location. Add more areas only if you want them. Overlaps allowed.
                   </p>
                 </div>
                 {regions.length === 0 ? (
@@ -1057,7 +1253,7 @@ export default function CampaignWizardPage() {
                 disabled={!canContinue}
                 onClick={() => {
                   void persistDraft(true);
-                  setStep((s) => Math.min(6, s + 1));
+                  goToStep(Math.min(6, step + 1));
                 }}
               >
                 Continue
@@ -1093,14 +1289,16 @@ export default function CampaignWizardPage() {
               }}
             >
               <p className="text-[11px] font-bold tracking-wide opacity-90">
-                {brief.status.toUpperCase()} · {brief.bhk} · From ₹{brief.price} lakh
+                {brief.status.toUpperCase()} · {desc.unit} · {desc.priceHeadline}
               </p>
               <p className="mt-2 font-display text-xl font-bold leading-snug">{preview.headline}</p>
             </div>
             <div className="space-y-3 p-4">
               <p className="text-sm leading-relaxed">{preview.primaryText}</p>
               <p className="text-xs text-ink-mute">
-                {brief.rera ? `RERA: ${brief.rera}` : "Add your RERA number to show it on the ad"}
+                {brief.rera
+                  ? `RERA: ${brief.rera}${brief.agentRera ? ` · Agent RERA: ${brief.agentRera}` : ""}`
+                  : "Add your RERA number to build buyer trust"}
               </p>
               <span className="inline-block rounded-full bg-signal-dim px-3 py-1.5 text-xs font-bold text-white">
                 {preview.callToAction}
@@ -1129,6 +1327,7 @@ export default function CampaignWizardPage() {
               <p className="mt-1 text-lg font-bold">
                 {pack.leadsLow}–{pack.leadsHigh} leads / month
               </p>
+              <p className="mt-1 text-xs text-ink-mute">{pack.cplText}</p>
             </div>
           </div>
         </aside>

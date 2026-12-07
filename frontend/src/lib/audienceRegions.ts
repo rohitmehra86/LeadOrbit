@@ -383,3 +383,26 @@ export function seedPuneDemoRegions(): AudienceRegion[] {
     }),
   ];
 }
+
+/** Known city centres so step 3 can start with one default location without a Maps key. */
+const CITY_CENTERS: Record<string, { lat: number; lng: number }> = {
+  rajpura: { lat: 30.4846, lng: 76.5941 },
+  patiala: { lat: 30.3398, lng: 76.3869 },
+  zirakpur: { lat: 30.6425, lng: 76.8173 },
+  mohali: { lat: 30.7046, lng: 76.7179 },
+  chandigarh: { lat: 30.7333, lng: 76.7794 },
+  ambala: { lat: 30.3782, lng: 76.7767 },
+  ludhiana: { lat: 30.901, lng: 75.8573 },
+  pune: { lat: 18.5204, lng: 73.8567 },
+};
+
+/**
+ * One default radius region for the dealer's main city. Returns [] when the city is unknown,
+ * so the dealer searches for a location instead. More regions can be added afterwards.
+ */
+export function defaultCityRegions(city: string, radiusKm: number): AudienceRegion[] {
+  const name = city.split(",")[0].trim();
+  const c = CITY_CENTERS[name.toLowerCase()];
+  if (!c) return [];
+  return [createRadiusRegion({ name, lat: c.lat, lng: c.lng, radiusKm: radiusKm || DEFAULT_RADIUS_KM })];
+}

@@ -300,6 +300,20 @@ CREATE TABLE IF NOT EXISTS lo_meta_webhook_events (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Upgrade older local H2 files: CREATE TABLE IF NOT EXISTS does not add columns that were introduced later.
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS status VARCHAR(32) DEFAULT 'SUCCEEDED' NOT NULL;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS org_id VARCHAR(64);
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS page_id VARCHAR(64);
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS form_id VARCHAR(64);
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS attempt_count INT DEFAULT 0 NOT NULL;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS max_attempts INT DEFAULT 8 NOT NULL;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMP;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS last_error CLOB;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMP;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS succeeded_at TIMESTAMP;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS payload_json CLOB;
+
 CREATE TABLE IF NOT EXISTS lo_media_assets (
   id VARCHAR(64) PRIMARY KEY,
   org_id VARCHAR(64) NOT NULL,
