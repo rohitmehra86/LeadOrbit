@@ -118,13 +118,14 @@ public class MetaGraphClient {
 
   public Optional<NamedId> resolveInstagramForPage(String accessToken, String pageId)
       throws Exception {
-    JsonNode root =
-        getAuthed(
-            graphRoot()
-                + "/"
-                + pageId.trim()
-                + "?fields=instagram_business_account{id,username}",
-            accessToken);
+    // Curly braces in Graph field expansion must be URL-encoded — URI.create rejects raw `{`.
+    String url =
+        graphRoot()
+            + "/"
+            + enc(pageId.trim())
+            + "?"
+            + encode(Map.of("fields", "instagram_business_account{id,username}"));
+    JsonNode root = getAuthed(url, accessToken);
     if (root.has("error")) {
       return Optional.empty();
     }
@@ -133,7 +134,9 @@ public class MetaGraphClient {
     if (id == null) {
       return Optional.empty();
     }
-    return Optional.of(new NamedId(id, textOrNull(ig.path("username")) == null ? id : ig.path("username").asText()));
+    return Optional.of(
+        new NamedId(
+            id, textOrNull(ig.path("username")) == null ? id : ig.path("username").asText()));
   }
 
   public List<NamedId> listPixels(String accessToken, String adAccountId) throws Exception {
@@ -144,7 +147,9 @@ public class MetaGraphClient {
       return fromAct;
     }
     JsonNode biz =
-        getAuthed(graphRoot() + "/" + act + "?fields=business{id,name}", accessToken);
+        getAuthed(
+            graphRoot() + "/" + act + "?" + encode(Map.of("fields", "business{id,name}")),
+            accessToken);
     String businessId = textOrNull(biz.path("business").path("id"));
     if (businessId == null) {
       return List.of();

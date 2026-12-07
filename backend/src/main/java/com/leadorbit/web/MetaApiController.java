@@ -277,17 +277,25 @@ public class MetaApiController {
       List<MetaGraphClient.NamedId> forms =
           pageId == null ? List.of() : graph.listLeadForms(formToken, pageId);
       List<Map<String, String>> ig = List.of();
+      String igError = null;
       if (pageId != null) {
-        ig =
-            graph
-                .resolveInstagramForPage(token, pageId)
-                .map(n -> List.of(Map.of("id", n.id(), "name", n.name())))
-                .orElse(List.of());
+        try {
+          ig =
+              graph
+                  .resolveInstagramForPage(token, pageId)
+                  .map(n -> List.of(Map.of("id", n.id(), "name", n.name())))
+                  .orElse(List.of());
+        } catch (Exception e) {
+          // Soft-fail — Pixel/Form selection must still work if IG lookup fails.
+          igError = e.getMessage() == null ? "Instagram lookup failed" : e.getMessage();
+          ig = List.of();
+        }
       }
       Map<String, Object> body = new HashMap<>();
       body.put("pixels", pixels);
       body.put("leadForms", forms);
       body.put("instagramAccounts", ig);
+      body.put("instagramError", igError);
       body.put(
           "pixelError",
           pixels.isEmpty() ? "No Pixels on this ad account. Create one in Events Manager." : null);
@@ -319,18 +327,18 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/complete")
   public Map<String, Object> complete(
-      @PathVariable String orgId, @RequestBody Map<String, String> body) throws Exception {
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
     String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
-    String nonce = body.get("nonce");
-    String businessId = blankToNull(body.get("businessId"));
-    String businessName = blankToNull(body.get("businessName"));
-    String adAccountId = blankToNull(body.get("adAccountId"));
-    String pageId = blankToNull(body.get("pageId"));
-    String igUserId = blankToNull(body.get("igUserId"));
-    String igUsername = blankToNull(body.get("igUsername"));
-    String pixelId = blankToNull(body.get("pixelId"));
-    String leadGenFormId = blankToNull(body.get("leadGenFormId"));
-    boolean replaceExisting = "true".equalsIgnoreCase(String.valueOf(body.get("replaceExisting")));
+    String nonce = str(body, "nonce");
+    String businessId = blankToNull(str(body, "businessId"));
+    String businessName = blankToNull(str(body, "businessName"));
+    String adAccountId = blankToNull(str(body, "adAccountId"));
+    String pageId = blankToNull(str(body, "pageId"));
+    String igUserId = blankToNull(str(body, "igUserId"));
+    String igUsername = blankToNull(str(body, "igUsername"));
+    String pixelId = blankToNull(str(body, "pixelId"));
+    String leadGenFormId = blankToNull(str(body, "leadGenFormId"));
+    boolean replaceExisting = isTruthy(body.get("replaceExisting"));
 
     if (adAccountId == null || pageId == null) {
       throw new IllegalArgumentException("adAccountId and pageId are required");
@@ -348,8 +356,13 @@ public class MetaApiController {
     }
 
     if (connections.hasConnection(orgId) && !replaceExisting) {
-      throw new IllegalArgumentException(
-          "Meta already connected. Pass replaceExisting=true to switch accounts.");
+      // Broken ciphertext (rotated TOKEN_ENCRYPTION_KEY) must be replaceable without a checkbox fight.
+      if (connections.toPublic(orgId).tokenUnreadable()) {
+        replaceExisting = true;
+      } else {
+        throw new IllegalArgumentException(
+            "Meta already connected. Pass replaceExisting=true to switch accounts.");
+      }
     }
 
     String tokenKind = pending.tokenKind() == null ? "unknown" : pending.tokenKind();
@@ -370,11 +383,20 @@ public class MetaApiController {
         throw new IllegalArgumentException("Selected Instant Form is not on the authorized Page");
       }
       if (igUserId != null) {
-        var ig = graph.resolveInstagramForPage(token, pageId);
-        if (ig.isEmpty() || !igUserId.equals(ig.get().id())) {
-          throw new IllegalArgumentException("Selected Instagram account is not linked to this Page");
+        try {
+          var ig = graph.resolveInstagramForPage(token, pageId);
+          if (ig.isEmpty() || !igUserId.equals(ig.get().id())) {
+            throw new IllegalArgumentException(
+                "Selected Instagram account is not linked to this Page");
+          }
+          igUsername = ig.get().name();
+        } catch (IllegalArgumentException e) {
+          throw e;
+        } catch (Exception e) {
+          throw new IllegalArgumentException(
+              "Could not verify Instagram for this Page: "
+                  + (e.getMessage() == null ? "Graph lookup failed" : e.getMessage()));
         }
-        igUsername = ig.get().name();
       }
       try {
         var dbg = graph.debugToken(metaProps.appId(), metaProps.appSecret(), token);
@@ -686,5 +708,21 @@ public class MetaApiController {
     }
     String t = v.trim();
     return t.isEmpty() ? null : t;
+  }
+
+  private static String str(Map<String, Object> body, String key) {
+    Object v = body.get(key);
+    return v == null ? null : String.valueOf(v);
+  }
+
+  private static boolean isTruthy(Object v) {
+    if (v == null) {
+      return false;
+    }
+    if (v instanceof Boolean b) {
+      return b;
+    }
+    String s = String.valueOf(v).trim();
+    return "true".equalsIgnoreCase(s) || "1".equals(s) || "yes".equalsIgnoreCase(s);
   }
 }
