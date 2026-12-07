@@ -91,7 +91,8 @@ class MetaLeadgenSubscriptionServiceTest {
                 null,
                 null,
                 "idle",
-                true));
+                true,
+                false));
 
     var result = service.subscribeAfterPageSave("org-1", "u1", "user-tok", "page-1", false);
 
@@ -253,7 +254,8 @@ class MetaLeadgenSubscriptionServiceTest {
                 null,
                 null,
                 "idle",
-                true));
+                true,
+                false));
 
     var result = service.verifySubscription("org-1");
     assertEquals("subscribed", result.get("status"));

@@ -77,16 +77,12 @@ public class MetaApiController {
     access.requireMembership(orgId);
     var pub = connections.toPublic(orgId);
     // leadgen subscription fields are on PublicConnection; also expose nested map for UI
-    boolean demo =
-        metaGate.allowDemoConnect()
-            || connections
-                .findSecrets(orgId)
-                .map(c -> MetaDemoSupport.isDemoToken(c.accessToken()))
-                .orElse(false);
+    boolean demo = metaGate.allowDemoConnect() || pub.demoMode();
     Map<String, Object> item = new HashMap<>();
     item.put("connection", pub);
     item.put("setupHints", oauth.setupHints());
     item.put("connected", pub.connected());
+    item.put("tokenUnreadable", pub.tokenUnreadable());
     item.put("demoMode", demo);
     item.put("demoModeAvailable", metaGate.allowDemoConnect());
     item.put(
@@ -94,10 +90,16 @@ public class MetaApiController {
         "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
     item.put("platformAppReady", metaGate.isLiveMetaReady());
     item.put("optional", true);
+    if (pub.tokenUnreadable()) {
+      item.put(
+          "reconnectRequired",
+          "Stored Meta tokens cannot be decrypted with the current TOKEN_ENCRYPTION_KEY. Disconnect and reconnect Meta (or restore the original encryption key on the server).");
+    }
     item.put("leadgenSubscription", leadgenSubscriptions.statusMap(orgId, null));
     item.put(
         "leadIntegrationReady",
         pub.connected()
+            && !pub.tokenUnreadable()
             && MetaLeadgenSubscriptionService.STATUS_SUBSCRIBED.equals(
                 pub.leadgenSubscriptionStatus()));
     return Map.of("item", item);

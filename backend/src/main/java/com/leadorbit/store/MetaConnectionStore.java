@@ -65,7 +65,9 @@ public class MetaConnectionStore {
       String leadgenLastErrorCode,
       String leadgenLastErrorMessage,
       String leadgenRetryStatus,
-      boolean pageAccessTokenPresent) {}
+      boolean pageAccessTokenPresent,
+      /** True when ciphertext exists but TOKEN_ENCRYPTION_KEY cannot decrypt it. */
+      boolean tokenUnreadable) {}
 
   public record LeadgenSubscriptionPublic(
       String status,
@@ -346,42 +348,75 @@ public class MetaConnectionStore {
     return n != null && n > 0;
   }
 
+  /**
+   * Public Meta status for UI. Never fails the page on decrypt errors — a rotated or missing
+   * {@code TOKEN_ENCRYPTION_KEY} sets {@code tokenUnreadable} so the customer can reconnect.
+   */
   public PublicConnection toPublic(String orgId) {
-    return findSecrets(orgId)
-        .map(
-            c -> {
-              boolean demo =
-                  c.accessToken() != null
-                      && c.accessToken().startsWith(com.leadorbit.meta.MetaDemoSupport.TOKEN_PREFIX);
-              LeadgenSubscriptionPublic sub = readLeadgenSubscription(orgId);
-              return new PublicConnection(
-                  c.orgId(),
-                  c.businessId(),
-                  c.businessName(),
-                  c.adAccountId(),
-                  c.pageId(),
-                  c.igUserId(),
-                  c.igUsername(),
-                  c.pixelId(),
-                  c.leadGenFormId(),
-                  c.accessToken() != null && !c.accessToken().isBlank(),
-                  c.tokenExpiresAt(),
-                  c.tokenKind(),
-                  demo,
-                  c.connectedByUserId(),
-                  c.connectionLabel(),
-                  c.metaUserId(),
-                  c.metaUserName(),
-                  sub.status(),
-                  sub.subscribedFields(),
-                  sub.lastAttemptAt(),
-                  sub.lastSuccessAt(),
-                  sub.lastErrorCode(),
-                  sub.lastErrorMessage(),
-                  sub.retryStatus(),
-                  sub.pageAccessTokenPresent());
-            })
-        .orElse(emptyPublic(orgId));
+    return findPublicRow(orgId).orElse(emptyPublic(orgId));
+  }
+
+  public Optional<PublicConnection> findPublicRow(String orgId) {
+    try {
+      return jdbc
+          .query(
+              """
+              SELECT org_id, access_token, ad_account_id, page_id, pixel_id, lead_gen_form_id,
+                     token_expires_at, business_id, business_name, ig_user_id, ig_username,
+                     connected_by_user_id, token_kind, scopes_json, connection_label,
+                     meta_user_id, meta_user_name
+              FROM lo_meta_connections WHERE org_id = ?
+              """,
+              (rs, i) -> {
+                String sealed = rs.getString("access_token");
+                boolean hasCipher = sealed != null && !sealed.isBlank();
+                boolean tokenUnreadable = false;
+                boolean demo = false;
+                if (hasCipher) {
+                  try {
+                    String plain = crypto.decrypt(sealed);
+                    demo =
+                        plain != null
+                            && plain.startsWith(com.leadorbit.meta.MetaDemoSupport.TOKEN_PREFIX);
+                  } catch (RuntimeException e) {
+                    tokenUnreadable = true;
+                  }
+                }
+                LeadgenSubscriptionPublic sub = readLeadgenSubscription(orgId);
+                return new PublicConnection(
+                    rs.getString("org_id"),
+                    rs.getString("business_id"),
+                    rs.getString("business_name"),
+                    rs.getString("ad_account_id"),
+                    rs.getString("page_id"),
+                    rs.getString("ig_user_id"),
+                    rs.getString("ig_username"),
+                    rs.getString("pixel_id"),
+                    rs.getString("lead_gen_form_id"),
+                    hasCipher && !tokenUnreadable,
+                    ts(rs.getTimestamp("token_expires_at")),
+                    rs.getString("token_kind"),
+                    demo,
+                    rs.getString("connected_by_user_id"),
+                    rs.getString("connection_label"),
+                    rs.getString("meta_user_id"),
+                    rs.getString("meta_user_name"),
+                    sub.status(),
+                    sub.subscribedFields(),
+                    sub.lastAttemptAt(),
+                    sub.lastSuccessAt(),
+                    sub.lastErrorCode(),
+                    sub.lastErrorMessage(),
+                    sub.retryStatus(),
+                    sub.pageAccessTokenPresent(),
+                    tokenUnreadable);
+              },
+              orgId)
+          .stream()
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
   }
 
   public static PublicConnection emptyPublic(String orgId) {
@@ -410,6 +445,7 @@ public class MetaConnectionStore {
         null,
         null,
         null,
+        false,
         false);
   }
 
