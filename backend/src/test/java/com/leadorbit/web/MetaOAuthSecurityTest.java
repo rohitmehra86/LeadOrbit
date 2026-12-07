@@ -192,6 +192,22 @@ class MetaOAuthSecurityTest {
   }
 
   @Test
+  void oauthAssetsAllowedWithValidNonceWithoutJwt() throws Exception {
+    String nonce = MetaConnectionStore.newNonce();
+    connections.createPendingWithToken(nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN, "demo");
+    mvc.perform(get("/api/v1/orgs/" + orgId + "/meta/oauth/assets").param("nonce", nonce))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.adAccounts").isArray())
+        .andExpect(jsonPath("$.pages").isArray());
+  }
+
+  @Test
+  void oauthAssetsWithoutNonceStillRequiresAuth() throws Exception {
+    mvc.perform(get("/api/v1/orgs/" + orgId + "/meta/oauth/assets"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
   void disconnectClearsConnection() throws Exception {
     String nonce = MetaConnectionStore.newNonce();
     connections.createPendingWithToken(nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN, "demo");

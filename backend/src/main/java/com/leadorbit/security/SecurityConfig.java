@@ -90,6 +90,13 @@ public class SecurityConfig {
                       "/images/**",
                       "/error")
                   .permitAll()
+                  // Meta OAuth return (?step=pick&nonce=) loads assets before JWT hydrate.
+                  // Controller still requires a valid pending nonce (or membership).
+                  .requestMatchers(
+                      HttpMethod.GET,
+                      "/api/v1/orgs/*/meta/oauth/assets",
+                      "/api/v1/orgs/*/meta/assets")
+                  .permitAll()
                   .requestMatchers(HttpMethod.OPTIONS, "/**")
                   .permitAll()
                   .requestMatchers("/app/**", "/", "/p/**", "/h2/**")

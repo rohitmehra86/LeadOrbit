@@ -38,6 +38,8 @@ Use your public Render host (example: `https://leadorbit-tsaf.onrender.com`):
 
 Do **not** change the OAuth callback path — customers return to Next `/app/{orgId}/meta?step=pick&nonce=...`.
 
+**Pick-step auth:** After Meta redirects back, the pick page may load before JWT hydrate. Staging runs with `API_AUTH_REQUIRED=true`, so `GET /api/v1/orgs/{orgId}/meta/oauth/assets` is permitAll for that nonce-bound asset list (controller validates the pending nonce). Saving still requires a LeadOrbit JWT (`POST …/oauth/complete`). The UI waits for auth hydrate and retries assets with the Bearer token when present.
+
 ## Meta Developer App checklist
 
 1. Create a **Business** type app at developers.facebook.com.

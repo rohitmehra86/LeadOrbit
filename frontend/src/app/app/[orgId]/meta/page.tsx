@@ -49,7 +49,7 @@ function MetaPageInner() {
   const { orgId } = useParams<{ orgId: string }>();
   const search = useSearchParams();
   const router = useRouter();
-  const { token } = useAuth();
+  const { token, loading: authLoading } = useAuth();
   const [meta, setMeta] = useState<MetaPublic | null>(null);
   const [leadgen, setLeadgen] = useState<MetaLeadgenSubscription | null>(null);
   const [leadIntegrationReady, setLeadIntegrationReady] = useState(false);
@@ -146,25 +146,45 @@ function MetaPageInner() {
 
   useEffect(() => {
     if (step !== "pick" || !nonce) return;
+    // Wait for JWT hydrate so we do not race an unauthenticated call on staging
+    // (API_AUTH_REQUIRED=true). Assets also work with nonce alone once Security permits GET.
+    if (authLoading) return;
+    let cancelled = false;
     setAssetsLoading(true);
+    setError("");
     api<{ businesses?: Named[]; adAccounts: Named[]; pages: Named[] }>(
       assetsQuery(businessId ? { businessId } : {}),
       authToken ? { token: authToken } : {},
     )
       .then((r) => {
+        if (cancelled) return;
         setBusinesses(r.businesses || []);
         setAccounts(r.adAccounts || []);
         setPages(r.pages || []);
       })
-      .catch((e) =>
-        setError(e instanceof ApiError ? e.message : "Failed to load Meta assets"),
-      )
-      .finally(() => setAssetsLoading(false));
+      .catch((e) => {
+        if (cancelled) return;
+        const msg = e instanceof ApiError ? e.message : "Failed to load Meta assets";
+        if (e instanceof ApiError && e.status === 401) {
+          setError(
+            "Sign in to LeadOrbit to finish connecting Meta, then reopen this pick link or reconnect Meta.",
+          );
+          return;
+        }
+        setError(msg);
+      })
+      .finally(() => {
+        if (!cancelled) setAssetsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, step, nonce, businessId]);
+  }, [orgId, step, nonce, businessId, authLoading, authToken]);
 
   useEffect(() => {
     if (step !== "pick" || !nonce) return;
+    if (authLoading) return;
     if (!adAccountId && !pageId) {
       setPixels([]);
       setForms([]);
@@ -173,6 +193,7 @@ function MetaPageInner() {
       setFormError("");
       return;
     }
+    let cancelled = false;
     setDependentLoading(true);
     setPixelError("");
     setFormError("");
@@ -190,20 +211,27 @@ function MetaPageInner() {
       authToken ? { token: authToken } : {},
     )
       .then((r) => {
+        if (cancelled) return;
         setPixels(r.pixels || []);
         setForms(r.leadForms || []);
         setInstagram(r.instagramAccounts || []);
         setPixelError(r.pixelError || "");
         setFormError(r.leadFormError || "");
       })
-      .catch((e) =>
+      .catch((e) => {
+        if (cancelled) return;
         setError(
           e instanceof ApiError ? e.message : "Failed to load Pixels / Instant Forms",
-        ),
-      )
-      .finally(() => setDependentLoading(false));
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setDependentLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, step, nonce, adAccountId, pageId]);
+  }, [orgId, step, nonce, adAccountId, pageId, authLoading, authToken]);
 
   async function startOAuth() {
     if (!token) {
@@ -237,6 +265,15 @@ function MetaPageInner() {
     e.preventDefault();
     setBusy(true);
     setError("");
+    if (!authToken) {
+      const returnTo = encodeURIComponent(
+        `/app/${orgId}/meta?step=pick&nonce=${encodeURIComponent(nonce)}`,
+      );
+      setError("Sign in to LeadOrbit to save this Meta connection.");
+      setBusy(false);
+      router.push(`/login?next=${returnTo}`);
+      return;
+    }
     const fd = new FormData(e.currentTarget);
     const selectedBusiness = businesses.find((b) => b.id === businessId);
     const selectedIg = instagram.find((i) => i.id === String(fd.get("igUserId") || ""));
@@ -355,7 +392,20 @@ function MetaPageInner() {
             save. Saving a Page also stores its access token securely and subscribes the Page to
             Instant Form leadgen.
           </p>
-          {assetsLoading ? <LoadingBlock label="Loading Meta assets…" /> : null}
+          {!authLoading && !authToken ? (
+            <p className="md:col-span-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              You are not signed in to LeadOrbit. Asset lists can still load from your Meta OAuth
+              session, but saving requires a LeadOrbit login.{" "}
+              <a
+                className="font-semibold text-signal-dim underline"
+                href={`/login?next=${encodeURIComponent(`/app/${orgId}/meta?step=pick&nonce=${nonce}`)}`}
+              >
+                Sign in to continue
+              </a>
+              .
+            </p>
+          ) : null}
+          {assetsLoading || authLoading ? <LoadingBlock label="Loading Meta assets…" /> : null}
           {businesses.length > 0 ? (
             <div className="md:col-span-2">
               <label className="label">Business Portfolio</label>
