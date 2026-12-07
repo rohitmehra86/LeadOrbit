@@ -192,6 +192,49 @@ class MetaOAuthSecurityTest {
   }
 
   @Test
+  void completeAutoReplacesWhenTokenUnreadable() throws Exception {
+    // Seed a row encrypted with a foreign key so current TokenCrypto cannot read it.
+    TokenCrypto other = new TokenCrypto("foreign-encryption-key-material-zzz", "fallback");
+    String sealed = other.encrypt("EAAB-stale");
+    jdbc.update("DELETE FROM lo_meta_connections WHERE org_id = ?", orgId);
+    jdbc.update(
+        """
+        INSERT INTO lo_meta_connections
+          (org_id, access_token, ad_account_id, page_id, token_kind, updated_at)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """,
+        orgId,
+        sealed,
+        "act_old",
+        "page_old",
+        "long_lived");
+    assertTrue(connections.toPublic(orgId).tokenUnreadable());
+
+    String nonce = MetaConnectionStore.newNonce();
+    connections.createPendingWithToken(nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN, "demo");
+    mvc.perform(
+            post("/api/v1/orgs/" + orgId + "/meta/oauth/complete")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    mapper.writeValueAsString(
+                        Map.of(
+                            "nonce",
+                            nonce,
+                            "adAccountId",
+                            MetaDemoSupport.AD_ACCOUNT_ID,
+                            "pageId",
+                            MetaDemoSupport.PAGE_ID,
+                            "pixelId",
+                            MetaDemoSupport.PIXEL_ID,
+                            "replaceExisting",
+                            false))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.item.connected").value(true))
+        .andExpect(jsonPath("$.item.tokenUnreadable").value(false));
+  }
+
+  @Test
   void oauthAssetsAllowedWithValidNonceWithoutJwt() throws Exception {
     String nonce = MetaConnectionStore.newNonce();
     connections.createPendingWithToken(nonce, orgId, userId, MetaDemoSupport.DEMO_TOKEN, "demo");

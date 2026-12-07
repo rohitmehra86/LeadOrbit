@@ -40,6 +40,13 @@ Do **not** change the OAuth callback path — customers return to Next `/app/{or
 
 **Pick-step auth:** After Meta redirects back, the pick page may load before JWT hydrate. Staging runs with `API_AUTH_REQUIRED=true`, so `GET /api/v1/orgs/{orgId}/meta/oauth/assets` is permitAll for that nonce-bound asset list (controller validates the pending nonce). Saving still requires a LeadOrbit JWT (`POST …/oauth/complete`). The UI waits for auth hydrate and retries assets with the Bearer token when present.
 
+**Pick-step save / reconnect:**
+
+- `POST …/oauth/complete` accepts `replaceExisting` as boolean or string (`true` / `1` / `yes`). When the existing row is `tokenUnreadable`, complete auto-replaces even if the client sends `false`.
+- Graph field expansions with `{…}` (Instagram / business) are URL-encoded before `URI.create` — raw braces caused staging `Illegal character in query`.
+- Instagram lookup soft-fails on the assets endpoint so Pixel / Instant Form selection still works.
+- After a successful save, the UI hard-navigates to `/app/{orgId}/meta?connected=1` (no `step=pick`), which exits the OAuth shell and restores the main AppShell Integrations view.
+
 ## Meta Developer App checklist
 
 1. Create a **Business** type app at developers.facebook.com.

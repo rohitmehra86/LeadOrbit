@@ -66,10 +66,12 @@ function MetaPageInner() {
   const [instagram, setInstagram] = useState<Named[]>([]);
   const [pixelError, setPixelError] = useState("");
   const [formError, setFormError] = useState("");
+  const [instagramError, setInstagramError] = useState("");
   const [businessId, setBusinessId] = useState("");
   const [adAccountId, setAdAccountId] = useState("");
   const [pageId, setPageId] = useState("");
   const [replaceExisting, setReplaceExisting] = useState(false);
+  const [hasExistingMetaHint, setHasExistingMetaHint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [assetsLoading, setAssetsLoading] = useState(false);
   const [dependentLoading, setDependentLoading] = useState(false);
@@ -121,8 +123,28 @@ function MetaPageInner() {
     setMeta(connection);
     setDemoMode(Boolean(res.item.demoMode || res.item.demoModeAvailable));
     if (res.item.billingNotice) setBillingNotice(res.item.billingNotice);
-    if (connection.tokenUnreadable && res.item.reconnectRequired) {
-      setError(res.item.reconnectRequired);
+    if (connection.tokenUnreadable) {
+      setReplaceExisting(true);
+      setHasExistingMetaHint(true);
+      if (res.item.reconnectRequired) setError(res.item.reconnectRequired);
+    } else if (connection.connected) {
+      setHasExistingMetaHint(true);
+    }
+    const connectedFlag = search.get("connected");
+    const leadgenFlag = search.get("leadgen");
+    if (connectedFlag === "1" && connection.connected && !connection.tokenUnreadable) {
+      if (leadgenFlag === "reauth") {
+        setError(
+          "Meta connected, but Page leadgen needs reauthorization. Use Reconnect Meta and approve pages_manage_metadata, pages_show_list, and leads_retrieval.",
+        );
+      } else if (leadgenFlag === "failed") {
+        setError(
+          "Meta connected, but Page leadgen subscription failed. Use Retry Subscription after fixing Meta access.",
+        );
+      } else {
+        // Clear leftover decrypt / replaceExisting banners after a successful reconnect.
+        setError("");
+      }
     }
     const sub =
       res.item.leadgenSubscription ||
@@ -201,18 +223,21 @@ function MetaPageInner() {
       setInstagram([]);
       setPixelError("");
       setFormError("");
+      setInstagramError("");
       return;
     }
     let cancelled = false;
     setDependentLoading(true);
     setPixelError("");
     setFormError("");
+    setInstagramError("");
     api<{
       pixels?: Named[];
       leadForms?: Named[];
       instagramAccounts?: Named[];
       pixelError?: string | null;
       leadFormError?: string | null;
+      instagramError?: string | null;
     }>(
       assetsQuery({
         adAccountId,
@@ -227,6 +252,7 @@ function MetaPageInner() {
         setInstagram(r.instagramAccounts || []);
         setPixelError(r.pixelError || "");
         setFormError(r.leadFormError || "");
+        setInstagramError(r.instagramError || "");
       })
       .catch((e) => {
         if (cancelled) return;
@@ -287,6 +313,10 @@ function MetaPageInner() {
     const fd = new FormData(e.currentTarget);
     const selectedBusiness = businesses.find((b) => b.id === businessId);
     const selectedIg = instagram.find((i) => i.id === String(fd.get("igUserId") || ""));
+    // Always replace when a row already exists / is unreadable — checkbox is confirmation UI.
+    const shouldReplace = Boolean(
+      meta?.connected || meta?.tokenUnreadable || replaceExisting || hasExistingMetaHint,
+    );
     try {
       const res = await api<{
         item: MetaPublic;
@@ -305,33 +335,25 @@ function MetaPageInner() {
           igUsername: selectedIg?.name || "",
           pixelId: String(fd.get("pixelId") || ""),
           leadGenFormId: String(fd.get("leadGenFormId") || ""),
-          replaceExisting: meta?.connected || replaceExisting ? "true" : "false",
+          replaceExisting: shouldReplace,
         },
       });
       setNonce("");
       if (res.leadgenSubscription) setLeadgen(res.leadgenSubscription);
       setLeadIntegrationReady(Boolean(res.leadIntegrationReady));
       const subStatus = res.leadgenSubscription?.status;
-      if (subStatus === "reauth_required") {
-        setError(
-          res.leadgenSubscription?.lastErrorMessage ||
-            res.leadgenSubscription?.detail ||
-            "Meta reauthorization required for Page leadgen permissions. Reconnect Meta and approve pages_manage_metadata, pages_show_list, and leads_retrieval.",
-        );
-      } else if (subStatus === "failed") {
-        setError(
-          res.leadgenSubscription?.lastErrorMessage ||
-            res.leadgenSubscription?.detail ||
-            "Page leadgen subscription failed. Use Retry Subscription after fixing Meta access.",
-        );
-      }
-      router.replace(`/app/${orgId}/meta?connected=1`);
-      await loadStatus();
+      // Hard navigation leaves the OAuth pick shell and lands in the main app Integrations page.
+      const params = new URLSearchParams({ connected: "1" });
+      if (subStatus === "reauth_required") params.set("leadgen", "reauth");
+      else if (subStatus === "failed") params.set("leadgen", "failed");
+      window.location.assign(`/app/${orgId}/meta?${params.toString()}`);
+      return;
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Could not save connection";
       setError(msg);
-      if (msg.toLowerCase().includes("replaceexisting")) {
+      if (/replaceExisting|already connected/i.test(msg)) {
         setReplaceExisting(true);
+        setHasExistingMetaHint(true);
       }
     } finally {
       setBusy(false);
@@ -484,6 +506,11 @@ function MetaPageInner() {
                 </option>
               ))}
             </select>
+            {instagramError && pageId && !dependentLoading ? (
+              <p className="mt-1 text-xs text-ink/70">
+                Instagram lookup skipped — you can still save without it. {instagramError}
+              </p>
+            ) : null}
           </div>
           <div>
             <label className="label">Pixel</label>
@@ -537,12 +564,19 @@ function MetaPageInner() {
               <p className="mt-1 text-xs text-ink-mute">{formError}</p>
             ) : null}
           </div>
-          {replaceExisting || meta?.connected ? (
+          {replaceExisting || meta?.connected || meta?.tokenUnreadable || hasExistingMetaHint ? (
             <label className="md:col-span-2 flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
-                checked={replaceExisting}
-                onChange={(e) => setReplaceExisting(e.target.checked)}
+                checked={replaceExisting || Boolean(meta?.tokenUnreadable)}
+                onChange={(e) => {
+                  setReplaceExisting(e.target.checked);
+                  if (e.target.checked) {
+                    setError((prev) =>
+                      /already connected|replaceExisting/i.test(prev) ? "" : prev,
+                    );
+                  }
+                }}
               />
               <span>
                 Replace the existing Meta connection for this organization (account switch).
