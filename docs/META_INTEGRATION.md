@@ -17,7 +17,7 @@
 | `META_ADS_OAUTH_REDIRECT_URI` | `https://<host>/api/v1/meta/oauth/callback` |
 | `META_ADS_DEMO_MODE` | **`false`** |
 | `META_ADS_ALLOW_ENV_FALLBACK` | **`false`** |
-| `TOKEN_ENCRYPTION_KEY` | Required (≥32 char random; not JWT secret) |
+| `TOKEN_ENCRYPTION_KEY` | Required (≥32 char random; not JWT secret). **Must stay stable** — rotating it makes stored Meta tokens unreadable until customers reconnect. Status UI surfaces `tokenUnreadable` instead of crashing. |
 | `META_WEBHOOK_VERIFY_TOKEN` | Hub challenge token |
 | `META_GRAPH_API_VERSION` | Optional (default `v21.0`) |
 

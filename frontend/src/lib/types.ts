@@ -115,6 +115,8 @@ export type MetaPublic = {
   leadgenLastErrorMessage?: string | null;
   leadgenRetryStatus?: string | null;
   pageAccessTokenPresent?: boolean;
+  /** Ciphertext present but TOKEN_ENCRYPTION_KEY cannot decrypt — reconnect required. */
+  tokenUnreadable?: boolean;
 };
 
 export type Dashboard = {

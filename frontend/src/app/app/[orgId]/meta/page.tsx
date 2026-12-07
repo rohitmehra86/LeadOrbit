@@ -104,6 +104,8 @@ function MetaPageInner() {
       item: {
         connection: MetaPublic;
         connected: boolean;
+        tokenUnreadable?: boolean;
+        reconnectRequired?: string;
         demoMode?: boolean;
         demoModeAvailable?: boolean;
         billingNotice?: string;
@@ -111,9 +113,17 @@ function MetaPageInner() {
         leadIntegrationReady?: boolean;
       };
     }>(`/api/v1/orgs/${orgId}/meta/status`, { token });
-    setMeta(res.item.connection);
+    const connection = {
+      ...res.item.connection,
+      tokenUnreadable:
+        res.item.connection.tokenUnreadable ?? Boolean(res.item.tokenUnreadable),
+    };
+    setMeta(connection);
     setDemoMode(Boolean(res.item.demoMode || res.item.demoModeAvailable));
     if (res.item.billingNotice) setBillingNotice(res.item.billingNotice);
+    if (connection.tokenUnreadable && res.item.reconnectRequired) {
+      setError(res.item.reconnectRequired);
+    }
     const sub =
       res.item.leadgenSubscription ||
       ({
@@ -331,6 +341,7 @@ function MetaPageInner() {
   async function disconnect() {
     if (!token) return;
     setBusy(true);
+    setError("");
     try {
       await api(`/api/v1/orgs/${orgId}/meta/oauth/disconnect`, { method: "POST", token });
       await loadStatus();
@@ -546,6 +557,35 @@ function MetaPageInner() {
         <LoadingBlock />
       ) : (
         <div className="panel p-6">
+          {meta.tokenUnreadable ? (
+            <div className="mb-4 rounded-xl border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              <p className="font-semibold">Meta tokens cannot be read on this server</p>
+              <p className="mt-1">
+                The encryption key used to store Meta tokens no longer matches{" "}
+                <code className="text-xs">TOKEN_ENCRYPTION_KEY</code> on Render (or the key was
+                never set when tokens were saved). Disconnect this broken connection, confirm the
+                key is stable on the server, then connect Meta again.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={() => void disconnect()}
+                >
+                  {busy ? "Disconnecting…" : "Disconnect broken connection"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-signal"
+                  disabled={busy}
+                  onClick={() => void startOAuth()}
+                >
+                  Reconnect Meta
+                </button>
+              </div>
+            </div>
+          ) : null}
           {demoMode ? (
             <p className="mb-4 rounded-xl border border-amber-500/30 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               Isolated demo mode (local/dev). Production requires LeadOrbit platform Meta App
@@ -559,8 +599,20 @@ function MetaPageInner() {
           )}
           <p className="text-sm">
             Connection:{" "}
-            <strong className={meta.connected ? "text-signal-dim" : "text-danger"}>
-              {meta.connected ? "Connected" : "Not connected"}
+            <strong
+              className={
+                meta.tokenUnreadable
+                  ? "text-danger"
+                  : meta.connected
+                    ? "text-signal-dim"
+                    : "text-danger"
+              }
+            >
+              {meta.tokenUnreadable
+                ? "Unreadable — reconnect required"
+                : meta.connected
+                  ? "Connected"
+                  : "Not connected"}
             </strong>
           </p>
           {meta.connected ? (
@@ -586,7 +638,7 @@ function MetaPageInner() {
               </p>
             </>
           ) : null}
-          {meta.connected ? (
+          {meta.connected || meta.tokenUnreadable ? (
             <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-2">
               {meta.metaUserName || meta.metaUserId ? (
                 <div className="sm:col-span-2">
@@ -609,11 +661,11 @@ function MetaPageInner() {
               </div>
               <div>
                 <dt className="label">Ad account</dt>
-                <dd>{meta.adAccountId}</dd>
+                <dd>{meta.adAccountId || "—"}</dd>
               </div>
               <div>
                 <dt className="label">Page</dt>
-                <dd>{meta.pageId}</dd>
+                <dd>{meta.pageId || "—"}</dd>
               </div>
               <div>
                 <dt className="label">Instagram</dt>
@@ -686,7 +738,7 @@ function MetaPageInner() {
                 Retry after reconnect
               </button>
             ) : null}
-            {meta.connected ? (
+            {meta.connected || meta.tokenUnreadable ? (
               <button className="btn-ghost" onClick={disconnect} disabled={busy}>
                 Disconnect
               </button>
