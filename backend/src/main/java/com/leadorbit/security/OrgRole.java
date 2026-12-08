@@ -27,8 +27,9 @@ public enum OrgRole {
     return this == OWNER || this == ADMIN;
   }
 
+  /** Connect / reconnect org Meta Ad Account (customer-owned). Any member may do this. */
   public boolean canManageMeta() {
-    return this == OWNER || this == ADMIN;
+    return true;
   }
 
   public boolean canManageTeam() {
@@ -43,7 +44,13 @@ public enum OrgRole {
     return this == OWNER || this == ADMIN || this == MANAGER;
   }
 
+  /** Create PAUSED Meta campaigns via Wizard / Launch. Any signed-in org member. */
   public boolean canLaunchCampaigns() {
+    return true;
+  }
+
+  /** Turn campaigns ACTIVE (spend). Keep to owners/admins/managers. */
+  public boolean canActivateCampaigns() {
     return this == OWNER || this == ADMIN || this == MANAGER;
   }
 }

@@ -124,4 +124,20 @@ public class OrgAccessService {
     }
     return user.id();
   }
+
+  /**
+   * Authenticated org member at or above {@code min}. Rejects the legacy anonymous principal so
+   * Meta Connect / publish always bind to a real LeadOrbit login.
+   */
+  public String requireAuthenticatedMinRole(String orgId, OrgRole min) {
+    UserPrincipal user = requireUser();
+    if ("legacy-local".equals(user.id())) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+    }
+    OrgRole actual = requireOrgRole(orgId);
+    if (!actual.isAtLeast(min)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Insufficient role");
+    }
+    return user.id();
+  }
 }

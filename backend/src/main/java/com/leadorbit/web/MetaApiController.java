@@ -11,6 +11,7 @@ import com.leadorbit.meta.MetaLaunchService;
 import com.leadorbit.meta.MetaLeadgenSubscriptionService;
 import com.leadorbit.meta.MetaOAuthService;
 import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.MetaConnectionStore;
 import com.leadorbit.store.UserStore;
 import java.time.Instant;
@@ -113,7 +114,7 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/leadgen-subscription/retry")
   public Map<String, Object> retryLeadgenSubscription(@PathVariable String orgId) {
-    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     try {
       return Map.of("item", leadgenSubscriptions.retrySubscription(orgId, userId));
     } catch (InsufficientMetaPermissionException e) {
@@ -125,7 +126,7 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/leadgen-subscription/verify")
   public Map<String, Object> verifyLeadgenSubscription(@PathVariable String orgId) {
-    access.requireAuthenticatedRole(orgId, "owner", "admin");
+    access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     try {
       return Map.of("item", leadgenSubscriptions.verifySubscription(orgId));
     } catch (IllegalStateException e) {
@@ -135,7 +136,8 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/start")
   public Map<String, Object> start(@PathVariable String orgId) {
-    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
+    // Any signed-in org member can connect the customer's Meta Ad Account.
+    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     String nonce = MetaConnectionStore.newNonce();
     if (metaGate.allowDemoConnect()) {
       connections.createPendingWithToken(
@@ -328,7 +330,7 @@ public class MetaApiController {
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/complete")
   public Map<String, Object> complete(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
-    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     String nonce = str(body, "nonce");
     String businessId = blankToNull(str(body, "businessId"));
     String businessName = blankToNull(str(body, "businessName"));
@@ -495,7 +497,7 @@ public class MetaApiController {
   @PatchMapping("/api/v1/orgs/{orgId}/meta/connection")
   public Map<String, Object> patchConnection(
       @PathVariable String orgId, @RequestBody Map<String, String> body) {
-    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     connections.updateLeadAssets(orgId, body.get("pixelId"), body.get("leadGenFormId"));
     users.audit(orgId, userId, "meta.connection.patch", "pixel/form update");
     return Map.of("item", connections.toPublic(orgId));
@@ -503,7 +505,7 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/oauth/disconnect")
   public Map<String, Object> disconnect(@PathVariable String orgId) {
-    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     connections.disconnect(orgId);
     users.audit(orgId, userId, "meta.oauth.disconnect", "disconnected");
     return Map.of("ok", true);
@@ -517,7 +519,8 @@ public class MetaApiController {
   @PostMapping("/api/v1/orgs/{orgId}/meta/launch")
   public ResponseEntity<Map<String, Object>> launch(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
-    String userId = access.requireRole(orgId, "owner", "admin", "manager");
+    // Any org member can prepare/approve PAUSED ads on the connected customer Ad Account.
+    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     String action = String.valueOf(body.getOrDefault("action", "prepare"));
     if ("prepare".equals(action)) {
       Map<String, Object> plan = launch.prepare(orgId, body);
@@ -547,11 +550,15 @@ public class MetaApiController {
       @PathVariable String metaCampaignId,
       @RequestBody Map<String, Object> body)
       throws Exception {
-    String userId = access.requireRole(orgId, "owner", "admin", "manager");
     String status = String.valueOf(body.getOrDefault("status", "PAUSED"));
     boolean confirm =
         Boolean.TRUE.equals(body.get("confirmActivate"))
             || "true".equalsIgnoreCase(String.valueOf(body.get("confirmActivate")));
+    // Activation spends money — managers+ only. Pause allowed for any member.
+    String userId =
+        "ACTIVE".equalsIgnoreCase(status.trim())
+            ? access.requireAuthenticatedMinRole(orgId, OrgRole.MANAGER)
+            : access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     if ("ACTIVE".equalsIgnoreCase(status.trim())) {
       quotas.assertCanActivateCampaign(orgId);
     }
@@ -617,7 +624,7 @@ public class MetaApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/meta/token/refresh")
   public Map<String, Object> refreshToken(@PathVariable String orgId) {
-    String userId = access.requireAuthenticatedRole(orgId, "owner", "admin");
+    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     var conn =
         connections
             .findSecrets(orgId)
