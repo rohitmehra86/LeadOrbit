@@ -8,6 +8,12 @@ spring:
     default: local
   thymeleaf:
     cache: false
+  servlet:
+    multipart:
+      # Wizard creative uploads: video ≤ 15 MB, image ≤ 15 MB (CreativeMediaService enforces per-kind limits).
+      max-file-size: 16MB
+      max-request-size: 17MB
+      file-size-threshold: 1MB
 
 leadorbit:
   app-url: ${APP_URL:${NEXT_PUBLIC_APP_URL:http://127.0.0.1:43127}}
@@ -107,6 +113,9 @@ spring:
 leadorbit:
   meta:
     demo-mode: ${META_ADS_DEMO_MODE:true}
+  media:
+    # Local-only disk fallback for wizard creative uploads when Supabase keys are absent.
+    local-dir: ${LEADORBIT_MEDIA_LOCAL_DIR:./.data/media}
 
 ---
 # Supabase via pooler (IPv4-friendly for Render free). Prefer:

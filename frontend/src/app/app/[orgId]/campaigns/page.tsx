@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { Campaign } from "@/lib/types";
+import type { Campaign, DraftSummary } from "@/lib/types";
+import { DraftList } from "@/components/CampaignDrafts";
 import {
   ConfirmDialog,
   EmptyState,
@@ -22,6 +23,8 @@ export default function CampaignsPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [activateId, setActivateId] = useState("");
+  const [drafts, setDrafts] = useState<DraftSummary[]>([]);
+  const [deleteDraftId, setDeleteDraftId] = useState("");
   const [toasts, setToasts] = useState<
     Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>
   >([]);
@@ -38,8 +41,34 @@ export default function CampaignsPage() {
     setItems(r.items);
   }
 
+  async function loadDrafts() {
+    if (!token) return;
+    try {
+      const r = await api<{ items: DraftSummary[] }>(`/api/v1/orgs/${orgId}/campaign-drafts`, { token });
+      setDrafts(r.items || []);
+    } catch {
+      /* drafts are optional on this page */
+    }
+  }
+
+  async function deleteDraft(id: string) {
+    if (!token) return;
+    setBusy(true);
+    try {
+      await api(`/api/v1/orgs/${orgId}/campaign-drafts/${id}`, { method: "DELETE", token });
+      toast("Draft deleted");
+      setDeleteDraftId("");
+      await loadDrafts();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not delete draft");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   useEffect(() => {
     load().catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load campaigns"));
+    void loadDrafts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId, token]);
 
@@ -68,8 +97,23 @@ export default function CampaignsPage() {
       <PageHeader
         title="Campaign management"
         subtitle="New Meta campaigns stay PAUSED until you explicitly activate them. Meta bills the connected ad account."
+        actions={
+          <Link className="btn-signal" href={`/app/${orgId}/wizard?new=1`}>
+            + New campaign
+          </Link>
+        }
       />
       {error ? <ErrorBanner message={error} /> : null}
+      {drafts.length > 0 ? (
+        <section aria-label="Drafts in progress">
+          <DraftList
+            drafts={drafts}
+            busy={busy}
+            hrefFor={(id) => `/app/${orgId}/wizard?draft=${encodeURIComponent(id)}`}
+            onDelete={(id) => setDeleteDraftId(id)}
+          />
+        </section>
+      ) : null}
       {items === null ? (
         <LoadingBlock />
       ) : items.length === 0 ? (
@@ -159,6 +203,15 @@ export default function CampaignsPage() {
         busy={busy}
         onCancel={() => setActivateId("")}
         onConfirm={() => void setStatus(activateId, "ACTIVE", true)}
+      />
+      <ConfirmDialog
+        open={!!deleteDraftId}
+        title="Delete this draft?"
+        body="The saved answers, audience map and creative choices for this draft will be removed. Launched campaigns are not affected."
+        confirmLabel="Delete draft"
+        busy={busy}
+        onCancel={() => setDeleteDraftId("")}
+        onConfirm={() => void deleteDraft(deleteDraftId)}
       />
       <ToastStack items={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </div>

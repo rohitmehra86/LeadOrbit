@@ -572,6 +572,21 @@ public class CampaignWizardService {
       boolean approve,
       boolean approvePolygonConversion)
       throws Exception {
+    return launch(orgId, brief, variantId, approve, approvePolygonConversion, null);
+  }
+
+  /**
+   * @param creative optional wizard creative choice: {@code {mode:"upload", mediaType:"image"|"video",
+   *     mediaId, thumbnailId}}. Ownership of the media ids is enforced at Meta approve time.
+   */
+  public Map<String, Object> launch(
+      String orgId,
+      Map<String, Object> brief,
+      String variantId,
+      boolean approve,
+      boolean approvePolygonConversion,
+      Map<String, Object> creative)
+      throws Exception {
     String userId = access.requireMembership(orgId);
     quotas.assertCanLaunchCampaign(orgId);
 
@@ -602,6 +617,23 @@ public class CampaignWizardService {
     draft.put("description", chosen.get("description"));
     draft.put("callToAction", chosen.get("metaCta"));
     draft.put("templateId", "local_proof");
+    if (creative != null && "upload".equals(str(creative.get("mode"), ""))) {
+      String mediaType = str(creative.get("mediaType"), "");
+      String mediaId = str(creative.get("mediaId"), "");
+      if (!mediaId.isBlank()) {
+        if (!"image".equals(mediaType) && !"video".equals(mediaType)) {
+          throw new org.springframework.web.server.ResponseStatusException(
+              org.springframework.http.HttpStatus.BAD_REQUEST,
+              "creative.mediaType must be image or video");
+        }
+        draft.put("creativeMediaType", mediaType);
+        draft.put("creativeMediaId", mediaId);
+        String thumb = str(creative.get("thumbnailId"), "");
+        if (!thumb.isBlank()) {
+          draft.put("creativeThumbnailId", thumb);
+        }
+      }
+    }
     if (!targeting.isEmpty()) {
       draft.put("metaTargeting", targeting);
       draft.put("specialAdCategories", List.of("HOUSING"));

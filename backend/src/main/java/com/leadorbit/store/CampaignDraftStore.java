@@ -24,6 +24,17 @@ public class CampaignDraftStore {
       String status,
       Instant updatedAt) {}
 
+  public static final String STATUS_DRAFT = "draft";
+  public static final String STATUS_LAUNCHED = "launched";
+  public static final String STATUS_DISCARDED = "discarded";
+
+  /** Thrown when a save targets a draft that was already launched or discarded. */
+  public static class DraftClosedException extends RuntimeException {
+    public DraftClosedException(String status) {
+      super("This draft is already " + status + ". Start a new campaign instead.");
+    }
+  }
+
   private final JdbcTemplate jdbc;
 
   public CampaignDraftStore(JdbcTemplate jdbc) {
@@ -59,12 +70,15 @@ public class CampaignDraftStore {
           nullToEmptyFc(audienceJson),
           nullToEmptyObj(creativeJson));
     } else {
+      if (!STATUS_DRAFT.equals(existing.get().status())) {
+        throw new DraftClosedException(existing.get().status());
+      }
       jdbc.update(
           """
           UPDATE lo_campaign_drafts SET
             property_id = ?, title = ?, step = ?, brief_json = ?, audience_json = ?,
             creative_json = ?, updated_at = now()
-          WHERE org_id = ? AND user_id = ? AND id = ?
+          WHERE org_id = ? AND user_id = ? AND id = ? AND status = ?
           """,
           blankToNull(propertyId),
           title,
@@ -74,7 +88,8 @@ public class CampaignDraftStore {
           nullToEmptyObj(creativeJson),
           orgId,
           userId,
-          id);
+          id,
+          STATUS_DRAFT);
     }
     return find(orgId, userId, id).orElseThrow();
   }
@@ -95,19 +110,47 @@ public class CampaignDraftStore {
   }
 
   public Optional<CampaignDraft> latest(String orgId, String userId) {
-    List<CampaignDraft> rows =
-        jdbc.query(
+    return listOpen(orgId, userId, 1).stream().findFirst();
+  }
+
+  /** Open (not launched / discarded) drafts for this user, most recently edited first. */
+  public List<CampaignDraft> listOpen(String orgId, String userId, int limit) {
+    return jdbc.query(
+        """
+        SELECT id, org_id, user_id, property_id, title, step, brief_json, audience_json,
+               creative_json, status, updated_at
+        FROM lo_campaign_drafts
+        WHERE org_id = ? AND user_id = ? AND status = ?
+        ORDER BY updated_at DESC LIMIT ?
+        """,
+        (rs, i) -> map(rs),
+        orgId,
+        userId,
+        STATUS_DRAFT,
+        Math.max(1, limit));
+  }
+
+  /**
+   * Moves an open draft to a terminal status (launched / discarded). Only open drafts transition,
+   * so a launched draft can never be reopened or discarded afterwards.
+   *
+   * @return true when a row changed
+   */
+  public boolean close(String orgId, String userId, String id, String terminalStatus) {
+    if (!STATUS_LAUNCHED.equals(terminalStatus) && !STATUS_DISCARDED.equals(terminalStatus)) {
+      throw new IllegalArgumentException("Unsupported draft status: " + terminalStatus);
+    }
+    return jdbc.update(
             """
-            SELECT id, org_id, user_id, property_id, title, step, brief_json, audience_json,
-                   creative_json, status, updated_at
-            FROM lo_campaign_drafts
-            WHERE org_id = ? AND user_id = ? AND status = 'draft'
-            ORDER BY updated_at DESC LIMIT 1
+            UPDATE lo_campaign_drafts SET status = ?, updated_at = now()
+            WHERE org_id = ? AND user_id = ? AND id = ? AND status = ?
             """,
-            (rs, i) -> map(rs),
+            terminalStatus,
             orgId,
-            userId);
-    return rows.stream().findFirst();
+            userId,
+            id,
+            STATUS_DRAFT)
+        > 0;
   }
 
   private CampaignDraft map(java.sql.ResultSet rs) throws java.sql.SQLException {

@@ -343,6 +343,61 @@ public class MetaGraphClient {
     throw new IllegalStateException("Meta adimages returned no hash");
   }
 
+  /**
+   * Uploads an ad video by URL: Meta downloads {@code fileUrl} itself (a short-lived signed
+   * Storage link), so the video never passes through LeadOrbit memory. Returns the video id.
+   */
+  public String uploadAdVideoFromUrl(String actId, String accessToken, String fileUrl, String name)
+      throws Exception {
+    String act = MetaIds.normalizeActId(actId);
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("file_url", fileUrl);
+    if (name != null && !name.isBlank()) {
+      body.put("name", name);
+    }
+    JsonNode root = postForm(graphRoot() + "/" + act + "/advideos", accessToken, body);
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError(act + "/advideos", root.path("error")));
+    }
+    String id = textOrNull(root.path("id"));
+    if (id == null) {
+      throw new IllegalStateException("Meta advideos returned no id");
+    }
+    return id;
+  }
+
+  /** Meta video processing state: {@code ready}, {@code processing}, {@code error} (or other). */
+  public String getVideoStatus(String videoId, String accessToken) throws Exception {
+    JsonNode root = getAuthed(graphRoot() + "/" + enc(videoId) + "?fields=status", accessToken);
+    throwIfError(root, videoId);
+    String s = textOrNull(root.path("status").path("video_status"));
+    return s == null ? "processing" : s;
+  }
+
+  /** Preferred Meta-generated thumbnail URL for a processed video, if any. */
+  public Optional<String> getPreferredVideoThumbnail(String videoId, String accessToken)
+      throws Exception {
+    JsonNode root =
+        getAuthed(graphRoot() + "/" + enc(videoId) + "/thumbnails?fields=uri,is_preferred", accessToken);
+    if (root.has("error")) {
+      return Optional.empty();
+    }
+    String first = null;
+    for (JsonNode t : root.path("data")) {
+      String uri = textOrNull(t.path("uri"));
+      if (uri == null) {
+        continue;
+      }
+      if (t.path("is_preferred").asBoolean(false)) {
+        return Optional.of(uri);
+      }
+      if (first == null) {
+        first = uri;
+      }
+    }
+    return Optional.ofNullable(first);
+  }
+
   public static String formatMetaError(String path, JsonNode err) {
     StringBuilder sb = new StringBuilder();
     String msg = textOrNull(err.path("message"));

@@ -325,6 +325,12 @@ CREATE TABLE IF NOT EXISTS lo_media_assets (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Campaign wizard creative uploads (photo / video / video thumbnail).
+ALTER TABLE lo_media_assets ADD COLUMN IF NOT EXISTS kind VARCHAR(32);
+ALTER TABLE lo_media_assets ADD COLUMN IF NOT EXISTS size_bytes BIGINT;
+ALTER TABLE lo_media_assets ADD COLUMN IF NOT EXISTS file_name VARCHAR(255);
+ALTER TABLE lo_media_assets ADD COLUMN IF NOT EXISTS storage_backend VARCHAR(32) DEFAULT 'supabase';
+
 MERGE INTO lo_plans (id, code, name, price_monthly_paise, price_yearly_paise, max_users, max_leads_month, max_campaigns, max_ai_generations_month, max_storage_mb, active)
 KEY(code)
 VALUES

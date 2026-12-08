@@ -1,0 +1,277 @@
+/**
+ * Campaign wizard creative — Option 1 "Upload my photo or video".
+ *
+ * Drafts persist asset ids (never URLs: signed links expire). Preview URLs are fetched fresh.
+ */
+import { ApiError, apiBase } from "@/lib/api";
+
+export type MediaKind = "image" | "video";
+export type Placement = "feed_1_1" | "feed_4_5" | "story_9_16";
+export type CreativeMode = "upload" | "ai" | "template";
+
+export type CreativeMedia = {
+  kind: MediaKind;
+  mediaId: string;
+  contentType: string;
+  fileName: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  /** Cover frame captured in the browser (video only). */
+  thumbnailId?: string;
+};
+
+export type CreativeChoice = {
+  mode: CreativeMode;
+  mediaKind: MediaKind;
+  media: CreativeMedia | null;
+  placement: Placement;
+};
+
+export const PLACEMENTS: { id: Placement; label: string; ratio: number }[] = [
+  { id: "feed_1_1", label: "Feed 1:1", ratio: 1 },
+  { id: "feed_4_5", label: "Feed 4:5", ratio: 4 / 5 },
+  { id: "story_9_16", label: "Story / Reel 9:16", ratio: 9 / 16 },
+];
+
+export const IMAGE_MAX_BYTES = 15 * 1024 * 1024;
+/** Matches the Supabase bucket: 15 MB per file, MP4 only. */
+export const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+export const IMAGE_MIN_WIDTH = 600;
+export const IMAGE_RECOMMENDED_WIDTH = 1080;
+export const VIDEO_RECOMMENDED_MAX_SEC = 60;
+export const VIDEO_MAX_SEC = 240 * 60;
+
+export const IMAGE_TYPES = ["image/jpeg", "image/png"];
+export const VIDEO_TYPES = ["video/mp4"];
+export const ACCEPT: Record<MediaKind, string> = {
+  image: ".jpg,.jpeg,.png,image/jpeg,image/png",
+  video: ".mp4,video/mp4",
+};
+
+export function defaultCreativeChoice(): CreativeChoice {
+  return { mode: "upload", mediaKind: "image", media: null, placement: "feed_1_1" };
+}
+
+/** Restores a choice from draft JSON, tolerating older drafts and partial data. */
+export function parseCreativeChoice(raw: unknown): CreativeChoice {
+  const base = defaultCreativeChoice();
+  if (!raw || typeof raw !== "object") return base;
+  const r = raw as Partial<CreativeChoice>;
+  const mediaKind: MediaKind = r.mediaKind === "video" ? "video" : "image";
+  const placement = PLACEMENTS.some((p) => p.id === r.placement) ? (r.placement as Placement) : base.placement;
+  const m = r.media as Partial<CreativeMedia> | null | undefined;
+  const media =
+    m && typeof m.mediaId === "string" && m.mediaId && (m.kind === "image" || m.kind === "video")
+      ? ({
+          kind: m.kind,
+          mediaId: m.mediaId,
+          contentType: String(m.contentType || ""),
+          fileName: String(m.fileName || ""),
+          sizeBytes: Number(m.sizeBytes) || 0,
+          width: m.width,
+          height: m.height,
+          durationSec: m.durationSec,
+          thumbnailId: m.thumbnailId,
+        } satisfies CreativeMedia)
+      : null;
+  return { mode: "upload", mediaKind: media ? media.kind : mediaKind, media, placement };
+}
+
+export function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0 KB";
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+export function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function typeOf(file: Pick<File, "type" | "name">): string {
+  if (file.type) return file.type.toLowerCase();
+  const ext = file.name.toLowerCase().split(".").pop() || "";
+  return (
+    { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", mp4: "video/mp4", mov: "video/quicktime" }[ext] ||
+    ""
+  );
+}
+
+/** Fast checks before reading the file. Returns an error message, or null when OK. */
+export function validateFileBasic(file: Pick<File, "type" | "name" | "size">, kind: MediaKind): string | null {
+  const t = typeOf(file);
+  if (kind === "image") {
+    if (!IMAGE_TYPES.includes(t)) return "Upload a JPG or PNG image.";
+    if (file.size > IMAGE_MAX_BYTES) return `Image is ${formatBytes(file.size)}. The limit is 15 MB.`;
+  } else {
+    if (!VIDEO_TYPES.includes(t)) return "Upload an MP4 video. For MOV (iPhone) videos, export or convert to MP4 first.";
+    if (file.size > VIDEO_MAX_BYTES) return `Video is ${formatBytes(file.size)}. The limit is 15 MB — compress it first.`;
+  }
+  if (file.size === 0) return "This file is empty.";
+  return null;
+}
+
+/** Blocking problems found after reading dimensions / duration. */
+export function validateProbed(kind: MediaKind, p: { width: number; height: number; durationSec?: number }): string | null {
+  if (kind === "image" && Math.min(p.width, p.height) < IMAGE_MIN_WIDTH) {
+    return `Image is ${p.width}×${p.height}px. Meta needs at least ${IMAGE_MIN_WIDTH}px on each side.`;
+  }
+  if (kind === "video" && p.durationSec !== undefined && p.durationSec > VIDEO_MAX_SEC) {
+    return "Video is longer than Meta's 240-minute limit.";
+  }
+  return null;
+}
+
+/** Non-blocking advice shown under the upload. */
+export function mediaWarnings(m: Pick<CreativeMedia, "kind" | "width" | "height" | "durationSec">, placement: Placement): string[] {
+  const out: string[] = [];
+  const w = m.width || 0;
+  const h = m.height || 0;
+  if (m.kind === "image" && w && w < IMAGE_RECOMMENDED_WIDTH) {
+    out.push(`Image is ${w}px wide — 1080px or more looks sharper on phones.`);
+  }
+  if (m.kind === "video" && m.durationSec && m.durationSec > VIDEO_RECOMMENDED_MAX_SEC) {
+    out.push(`Video is ${formatDuration(m.durationSec)} long. 15–60 seconds performs best.`);
+  }
+  if (w && h) {
+    const target = PLACEMENTS.find((p) => p.id === placement)?.ratio ?? 1;
+    const ratio = w / h;
+    if (Math.abs(ratio - target) / target > 0.25) {
+      out.push(
+        placement === "story_9_16"
+          ? "This file isn't vertical, so Stories will crop or letterbox it."
+          : "Meta will crop this file to fit the feed. Check the preview.",
+      );
+    }
+  }
+  return out;
+}
+
+export async function probeImage(file: Blob): Promise<{ width: number; height: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.decoding = "async";
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("unreadable"));
+      img.src = url;
+    });
+    return { width: img.naturalWidth, height: img.naturalHeight };
+  } catch {
+    throw new Error("This image could not be read. Try exporting it again as JPG.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * Reads video size/duration and captures a JPEG cover frame (Meta requires a video thumbnail).
+ * Browsers that can't decode the codec (e.g. some iPhone HEVC .mov on Chrome) return
+ * `playable: false`; the upload still proceeds and Meta generates the thumbnail instead.
+ */
+export async function probeVideo(
+  file: Blob,
+): Promise<{ width: number; height: number; durationSec: number; thumbnail: Blob | null; playable: boolean }> {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.onloadedmetadata = () => resolve();
+      video.onerror = () => reject(new Error("decode"));
+      video.src = url;
+    });
+    const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
+    const width = video.videoWidth;
+    const height = video.videoHeight;
+    let thumbnail: Blob | null = null;
+    if (width && height) {
+      video.currentTime = Math.min(1, durationSec / 3 || 0);
+      await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        video.onseeked = done;
+        setTimeout(done, 3000);
+      });
+      const scale = Math.min(1, 1280 / Math.max(width, height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      thumbnail = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    }
+    return { width, height, durationSec, thumbnail, playable: Boolean(width && height) };
+  } catch {
+    return { width: 0, height: 0, durationSec: 0, thumbnail: null, playable: false };
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+export type UploadedMedia = {
+  id: string;
+  kind: "image" | "video" | "thumbnail";
+  contentType: string;
+  sizeBytes: number;
+  fileName: string;
+  url: string;
+};
+
+/** Signed links from the local dev backend are API-relative; Supabase links are absolute. */
+export function resolveMediaUrl(url: string): string {
+  return url.startsWith("/") ? `${apiBase()}${url}` : url;
+}
+
+/** Multipart upload with progress (fetch has no upload progress). */
+export function uploadCreativeMedia(opts: {
+  orgId: string;
+  token: string;
+  file: Blob;
+  fileName: string;
+  kind: "image" | "video" | "thumbnail";
+  propertyId?: string;
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+}): Promise<UploadedMedia> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("file", opts.file, opts.fileName);
+    form.append("kind", opts.kind);
+    if (opts.propertyId) form.append("propertyId", opts.propertyId);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${apiBase()}/api/v1/orgs/${opts.orgId}/creative-media`);
+    xhr.setRequestHeader("Authorization", `Bearer ${opts.token}`);
+    xhr.timeout = 10 * 60 * 1000;
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) opts.onProgress?.(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(xhr.responseText || "{}");
+      } catch {
+        /* non-JSON error page */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ ...(data as UploadedMedia), url: resolveMediaUrl(String(data.url || "")) });
+      } else {
+        const detail =
+          xhr.status === 413
+            ? "File is too large for the server."
+            : String(data.detail || data.message || "Upload failed. Try again.");
+        reject(new ApiError(xhr.status, String(data.title || "Upload failed"), detail));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError(0, "Network error", "Upload failed — check your connection."));
+    xhr.ontimeout = () => reject(new ApiError(408, "Timeout", "Upload timed out. Try a smaller file."));
+    xhr.onabort = () => reject(new ApiError(499, "Cancelled", "Upload cancelled."));
+    opts.signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(form);
+  });
+}

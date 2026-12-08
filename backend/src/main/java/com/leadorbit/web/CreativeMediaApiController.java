@@ -1,0 +1,102 @@
+package com.leadorbit.web;
+
+import com.leadorbit.media.CreativeMediaService;
+import com.leadorbit.media.CreativeMediaService.MediaAsset;
+import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.security.OrgAccessService.OrgAccess;
+import com.leadorbit.store.UserStore;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+/** Upload + link endpoints for the campaign wizard "Upload my photo or video" creative option. */
+@RestController
+public class CreativeMediaApiController {
+
+  /** Preview links live long enough for a wizard session; drafts re-request on load. */
+  static final int PREVIEW_URL_TTL_SECONDS = 3 * 3600;
+
+  private final OrgAccessService access;
+  private final CreativeMediaService media;
+  private final UserStore users;
+
+  public CreativeMediaApiController(
+      OrgAccessService access, CreativeMediaService media, UserStore users) {
+    this.access = access;
+    this.media = media;
+    this.users = users;
+  }
+
+  @GetMapping("/api/v1/orgs/{orgId}/creative-media/limits")
+  public Map<String, Object> limits(@PathVariable String orgId) {
+    access.requireOrgAccess(orgId);
+    return media.limits();
+  }
+
+  @PostMapping(
+      path = "/api/v1/orgs/{orgId}/creative-media",
+      consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public Map<String, Object> upload(
+      @PathVariable String orgId,
+      @RequestParam("file") MultipartFile file,
+      @RequestParam("kind") String kind,
+      @RequestParam(value = "propertyId", required = false) String propertyId)
+      throws Exception {
+    OrgAccess oa = access.requireOrgAccess(orgId);
+    MediaAsset a = media.store(oa.orgId(), oa.userId(), kind, propertyId, file);
+    users.audit(oa.orgId(), oa.userId(), "creative.media.upload", a.kind() + ":" + a.id());
+    return toMap(a);
+  }
+
+  @GetMapping("/api/v1/orgs/{orgId}/creative-media/{id}/url")
+  public Map<String, Object> url(@PathVariable String orgId, @PathVariable String id) {
+    OrgAccess oa = access.requireOrgAccess(orgId);
+    return toMap(media.require(oa.orgId(), id));
+  }
+
+  /**
+   * Local-development file server behind HMAC-signed, expiring links (Supabase serves its own
+   * signed URLs in staging/production). Returns 404 for any invalid or expired signature.
+   */
+  @GetMapping("/api/v1/public/media/{id}")
+  public ResponseEntity<Resource> localFile(
+      @PathVariable String id, @RequestParam long exp, @RequestParam String sig) {
+    return media
+        .resolveLocalSigned(id, exp, sig)
+        .map(
+            e -> {
+              Path p = e.getValue();
+              return ResponseEntity.ok()
+                  .contentType(MediaType.parseMediaType(e.getKey().contentType()))
+                  .cacheControl(CacheControl.maxAge(1, TimeUnit.HOURS).cachePrivate())
+                  .header("X-Content-Type-Options", "nosniff")
+                  .<Resource>body(new FileSystemResource(p));
+            })
+        .orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND).build());
+  }
+
+  private Map<String, Object> toMap(MediaAsset a) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("id", a.id());
+    out.put("kind", a.kind());
+    out.put("contentType", a.contentType());
+    out.put("sizeBytes", a.sizeBytes());
+    out.put("fileName", a.fileName() == null ? "" : a.fileName());
+    out.put("url", media.signedUrl(a, PREVIEW_URL_TTL_SECONDS));
+    out.put("urlExpiresInSeconds", PREVIEW_URL_TTL_SECONDS);
+    return out;
+  }
+}

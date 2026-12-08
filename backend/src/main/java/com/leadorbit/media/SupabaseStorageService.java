@@ -48,7 +48,31 @@ public class SupabaseStorageService {
   }
 
   public boolean configured() {
-    return !supabaseUrl.isBlank() && !serviceKey.isBlank();
+    return !supabaseUrl.isBlank() && !serviceKey.isBlank() && keyProblem() == null;
+  }
+
+  /**
+   * Misconfiguration we can detect without a network call. A publishable/anon key in the
+   * service-role slot can't write to private buckets or sign URLs, so treat it as unconfigured.
+   */
+  public String keyProblem() {
+    if (serviceKey.startsWith("sb_publishable_")) {
+      return "SUPABASE_SERVICE_ROLE_KEY holds a publishable (public) key. Use the secret key"
+          + " (sb_secret_...) or the legacy service_role key.";
+    }
+    return null;
+  }
+
+  /**
+   * Supabase accepts two key styles. New secret keys ({@code sb_secret_...}) are not JWTs and go
+   * only in the {@code apikey} header (the gateway mints the upstream JWT). Legacy service_role
+   * keys are JWTs and are also sent as the Bearer token.
+   */
+  String[] authHeaders() {
+    if (serviceKey.startsWith("sb_")) {
+      return new String[] {"apikey", serviceKey};
+    }
+    return new String[] {"apikey", serviceKey, "Authorization", "Bearer " + serviceKey};
   }
 
   public UploadResult upload(
@@ -81,8 +105,7 @@ public class SupabaseStorageService {
                         + "/"
                         + path))
             .timeout(Duration.ofSeconds(60))
-            .header("Authorization", "Bearer " + serviceKey)
-            .header("apikey", serviceKey)
+            .headers(authHeaders())
             .header("Content-Type", ct)
             .header("x-upsert", "true")
             .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
@@ -100,6 +123,79 @@ public class SupabaseStorageService {
     // Prefer signed URL for app consumption when available; keep path for ACL checks.
     String served = signed != null ? signed : publicUrl;
     return new UploadResult(true, path, served, signed, null);
+  }
+
+  /**
+   * Streams an already-validated file to Storage without buffering it in memory (videos can be
+   * tens of MB on a small Render instance). Callers own type/size validation.
+   */
+  public UploadResult uploadStream(
+      String orgId,
+      String folder,
+      String safeName,
+      String contentType,
+      java.io.InputStream in,
+      long sizeBytes)
+      throws java.io.IOException, InterruptedException {
+    if (!configured()) {
+      return new UploadResult(
+          false, null, null, "SUPABASE_SERVICE_ROLE_KEY / SUPABASE_URL not configured");
+    }
+    String path = orgId + "/" + folder + "/" + UUID.randomUUID() + "-" + safeName;
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(supabaseUrl + "/storage/v1/object/" + bucket + "/" + path))
+            .timeout(Duration.ofSeconds(180))
+            .headers(authHeaders())
+            .header("Content-Type", contentType)
+            .header("x-upsert", "false")
+            .POST(
+                HttpRequest.BodyPublishers.fromPublisher(
+                    HttpRequest.BodyPublishers.ofInputStream(() -> in), sizeBytes))
+            .build();
+    HttpResponse<String> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    if (response.statusCode() >= 300) {
+      return new UploadResult(
+          false, null, null, null, storageRejection(response.statusCode(), response.body()));
+    }
+    return new UploadResult(true, path, null, null, null);
+  }
+
+  /**
+   * Turns Storage's rejection into a stable reason code: {@code too_large}, {@code type_not_allowed}
+   * or {@code storage_http_<status>}. Bucket limits (size / MIME list) are configured in Supabase
+   * and can be stricter than the app's own limits.
+   */
+  static String storageRejection(int httpStatus, String body) {
+    String b = body == null ? "" : body.toLowerCase(Locale.ROOT);
+    if (httpStatus == 413 || b.contains("\"413\"") || b.contains("too large") || b.contains("exceeded the maximum")) {
+      return "too_large";
+    }
+    if (b.contains("mime") || b.contains("not supported") || b.contains("invalid_mime_type")) {
+      return "type_not_allowed";
+    }
+    return "storage_http_" + httpStatus;
+  }
+
+  /** Reads an object back (service role), e.g. to hand photo bytes to Meta adimages. */
+  public byte[] download(String path) throws java.io.IOException, InterruptedException {
+    if (!configured()) {
+      throw new IllegalStateException("Supabase Storage not configured");
+    }
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(supabaseUrl + "/storage/v1/object/" + bucket + "/" + path))
+            .timeout(Duration.ofSeconds(60))
+            .headers(authHeaders())
+            .GET()
+            .build();
+    HttpResponse<byte[]> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());
+    if (response.statusCode() >= 300) {
+      throw new IllegalStateException("Storage download failed (HTTP " + response.statusCode() + ")");
+    }
+    return response.body();
   }
 
   /** Creates a time-limited signed URL. Empty if Storage rejects (e.g. public-only bucket). */
@@ -120,8 +216,7 @@ public class SupabaseStorageService {
                           + "/"
                           + path))
               .timeout(Duration.ofSeconds(20))
-              .header("Authorization", "Bearer " + serviceKey)
-              .header("apikey", serviceKey)
+              .headers(authHeaders())
               .header("Content-Type", "application/json")
               .POST(HttpRequest.BodyPublishers.ofString(payload))
               .build();
@@ -145,12 +240,15 @@ public class SupabaseStorageService {
   }
 
   public Map<String, Object> status() {
+    String problem = keyProblem();
     return Map.of(
         "configured",
         configured(),
         "bucket",
         bucket,
         "preferSignedUrls",
-        preferSignedUrls);
+        preferSignedUrls,
+        "keyProblem",
+        problem == null ? "" : problem);
   }
 }

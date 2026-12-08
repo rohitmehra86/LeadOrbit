@@ -149,3 +149,13 @@ export const CRM_STAGES = [
   { id: "won", label: "Won" },
   { id: "lost", label: "Lost" },
 ] as const;
+
+/** Open campaign-wizard draft (summary row from GET /campaign-drafts). */
+export type DraftSummary = {
+  id: string;
+  propertyId: string;
+  title: string;
+  step: number;
+  status: string;
+  updatedAt: string;
+};
