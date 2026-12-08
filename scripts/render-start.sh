@@ -16,10 +16,21 @@ SPRING_PID=$!
 i=0
 while [ "$i" -lt 90 ]; do
   if curl -fsS "http://127.0.0.1:${SPRING_PORT}/livez" >/dev/null 2>&1; then
-    echo "Spring is ready"
+    echo "Spring is live"
     break
   fi
   i=$((i + 1))
+  sleep 1
+done
+
+# Warm Hikari → Supabase so the first browser login is not a 15–20s cold connect.
+j=0
+while [ "$j" -lt 30 ]; do
+  if curl -fsS "http://127.0.0.1:${SPRING_PORT}/readyz" >/dev/null 2>&1; then
+    echo "Database pool warmed"
+    break
+  fi
+  j=$((j + 1))
   sleep 1
 done
 
