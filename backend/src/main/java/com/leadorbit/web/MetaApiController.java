@@ -552,6 +552,9 @@ public class MetaApiController {
     boolean confirm =
         Boolean.TRUE.equals(body.get("confirmActivate"))
             || "true".equalsIgnoreCase(String.valueOf(body.get("confirmActivate")));
+    if ("ACTIVE".equalsIgnoreCase(status.trim())) {
+      quotas.assertCanActivateCampaign(orgId);
+    }
     Map<String, Object> result = launch.setCampaignStatus(orgId, metaCampaignId, status, confirm);
     users.audit(orgId, userId, "meta.campaign.status", metaCampaignId + ":" + status);
     return result;
