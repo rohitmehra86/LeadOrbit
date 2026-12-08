@@ -31,10 +31,15 @@ Use your public Render host (example: `https://leadorbit-tsaf.onrender.com`):
 |--------------|-----------|
 | Valid OAuth Redirect URI | `https://leadorbit-tsaf.onrender.com/api/v1/meta/oauth/callback` |
 | Deauthorize Callback URL | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/deauthorize` |
-| Data Deletion Request URL | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/data-deletion` |
+| Data Deletion Request URL (POST callback) | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/data-deletion` |
+| Data deletion instructions URL (GET / Basic settings) | `https://leadorbit-tsaf.onrender.com/data-deletion` |
 | Privacy Policy URL | `https://leadorbit-tsaf.onrender.com/privacy` |
 | Terms of Service URL | `https://leadorbit-tsaf.onrender.com/terms` |
 | Data deletion status (returned by API) | `https://leadorbit-tsaf.onrender.com/api/v1/meta/facebook/data-deletion/status/{confirmation_code}` |
+
+**Basic → User data deletion:** prefer the dropdown **Data deletion instructions URL** →
+`https://leadorbit-tsaf.onrender.com/data-deletion` (public GET page). The API path also serves GET
+HTML instructions; Meta’s automated deletion still POSTs `signed_request` to the same API path.
 
 Do **not** change the OAuth callback path — customers return to Next `/app/{orgId}/meta?step=pick&nonce=...`.
 
