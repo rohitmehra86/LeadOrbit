@@ -3,6 +3,7 @@ package com.leadorbit.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -17,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -29,7 +31,9 @@ import org.springframework.test.web.servlet.ResultActions;
     properties = {
       "spring.datasource.url=jdbc:h2:mem:lo_draft_lifecycle_test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH",
       "leadorbit.api-auth-required=true",
-      "leadorbit.token-encryption-key=test-token-encryption-key-32b!!"
+      "leadorbit.token-encryption-key=test-token-encryption-key-32b!!",
+      "leadorbit.supabase.service-role-key=",
+      "leadorbit.media.local-dir=target/test-media"
     })
 class CampaignDraftLifecycleTest {
 
@@ -78,6 +82,83 @@ class CampaignDraftLifecycleTest {
     mvc.perform(delete(base + "/" + a).header("Authorization", bearer(s))).andExpect(status().isConflict());
     JsonNode after = json(mvc.perform(get(base).header("Authorization", bearer(s))));
     assertThat(after.path("items")).isEmpty();
+  }
+
+  @Test
+  void listCardsCarryProjectSubtitleAndSignedThumbnail() throws Exception {
+    Session s = register("drafts-thumbs");
+    Session other = register("drafts-thumbs-other");
+    String base = "/api/v1/orgs/" + s.orgId() + "/campaign-drafts";
+    byte[] png = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H'};
+    String mine = uploadPng(s, png);
+    String foreign = uploadPng(other, png);
+
+    String withPhoto = UUID.randomUUID().toString();
+    String withForeign = UUID.randomUUID().toString();
+    String bare = UUID.randomUUID().toString();
+    saveRaw(s, base, withPhoto, "Sunrise flats", "Sunrise Residency", creativeFor("image", mine));
+    // Another org's asset id must never be signed for this org.
+    saveRaw(s, base, withForeign, "Borrowed", "", creativeFor("image", foreign));
+    saveRaw(s, base, bare, "No media", "", "{}");
+
+    JsonNode items = json(mvc.perform(get(base).header("Authorization", bearer(s)))).path("items");
+    assertThat(items).hasSize(3);
+    JsonNode photo = byId(items, withPhoto);
+    assertThat(photo.path("subtitle").asText()).isEqualTo("Sunrise Residency");
+    assertThat(photo.path("mediaKind").asText()).isEqualTo("image");
+    String thumb = photo.path("thumbnailUrl").asText();
+    assertThat(thumb).startsWith("/api/v1/public/media/" + mine + "?exp=");
+    mvc.perform(get(thumb)).andExpect(status().isOk());
+
+    assertThat(byId(items, withForeign).path("thumbnailUrl").asText()).isEmpty();
+    assertThat(byId(items, bare).path("thumbnailUrl").asText()).isEmpty();
+    assertThat(byId(items, bare).path("mediaKind").asText()).isEmpty();
+  }
+
+  private JsonNode byId(JsonNode items, String id) {
+    for (JsonNode n : items) {
+      if (id.equals(n.path("id").asText())) return n;
+    }
+    throw new AssertionError("draft " + id + " not in list");
+  }
+
+  private String creativeFor(String kind, String mediaId) throws Exception {
+    return mapper.writeValueAsString(
+        java.util.Map.of(
+            "creative",
+            java.util.Map.of(
+                "mode", "upload", "media", java.util.Map.of("kind", kind, "mediaId", mediaId))));
+  }
+
+  private void saveRaw(
+      Session s, String base, String id, String title, String project, String creativeJson)
+      throws Exception {
+    String body =
+        mapper.writeValueAsString(
+            java.util.Map.of(
+                "id", id,
+                "title", title,
+                "step", 5,
+                "briefJson", mapper.writeValueAsString(java.util.Map.of("project", project)),
+                "creativeJson", creativeJson));
+    mvc.perform(
+            put(base)
+                .header("Authorization", bearer(s))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isOk());
+  }
+
+  private String uploadPng(Session s, byte[] png) throws Exception {
+    return json(
+            mvc.perform(
+                    multipart("/api/v1/orgs/" + s.orgId() + "/creative-media")
+                        .file(new MockMultipartFile("file", "site.png", "image/png", png))
+                        .param("kind", "image")
+                        .header("Authorization", bearer(s)))
+                .andExpect(status().isOk()))
+        .path("id")
+        .asText();
   }
 
   @Test

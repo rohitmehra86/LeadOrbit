@@ -5,6 +5,7 @@ import {
   formatDuration,
   mediaWarnings,
   parseCreativeChoice,
+  suggestPlacement,
   validateFileBasic,
   validateProbed,
 } from "./creativeMedia";
@@ -57,6 +58,24 @@ describe("validateProbed / mediaWarnings", () => {
       expect.stringMatching(/isn't vertical/),
     ]);
     expect(mediaWarnings({ kind: "image", width: 1080, height: 1350 }, "feed_4_5")).toEqual([]);
+  });
+
+  it("treats 1200×628 landscape as a fit for Feed 1.91:1 but a crop for square", () => {
+    expect(mediaWarnings({ kind: "image", width: 1200, height: 628 }, "feed_1_91")).toEqual([]);
+    expect(mediaWarnings({ kind: "image", width: 1200, height: 628 }, "feed_1_1")).toEqual([
+      expect.stringMatching(/crop/),
+    ]);
+  });
+});
+
+describe("suggestPlacement", () => {
+  it("picks the frame that matches the file's shape", () => {
+    expect(suggestPlacement(1200, 628)).toBe("feed_1_91");
+    expect(suggestPlacement(1920, 1080)).toBe("feed_1_91");
+    expect(suggestPlacement(1080, 1080)).toBe("feed_1_1");
+    expect(suggestPlacement(1080, 1350)).toBe("feed_4_5");
+    expect(suggestPlacement(1080, 1920)).toBe("story_9_16");
+    expect(suggestPlacement(undefined, undefined)).toBe("feed_1_1");
   });
 });
 

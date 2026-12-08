@@ -1,11 +1,16 @@
 package com.leadorbit.web;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.campaign.AudienceGeoValidator;
+import com.leadorbit.media.CreativeMediaService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgAccessService.OrgAccess;
 import com.leadorbit.store.CampaignDraftStore;
 import com.leadorbit.store.CampaignDraftStore.CampaignDraft;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -18,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class CampaignDraftApiController {
 
   static final int MAX_OPEN_DRAFTS = 50;
+  static final int THUMBNAIL_URL_TTL_SECONDS = 3600;
 
   /** Clients may mint draft ids up front (avoids duplicate drafts from racing saves). */
   private static final Pattern UUID_PATTERN =
@@ -26,12 +32,20 @@ public class CampaignDraftApiController {
   private final OrgAccessService access;
   private final CampaignDraftStore drafts;
   private final AudienceGeoValidator audienceGeoValidator;
+  private final CreativeMediaService media;
+  private final ObjectMapper mapper;
 
   public CampaignDraftApiController(
-      OrgAccessService access, CampaignDraftStore drafts, AudienceGeoValidator audienceGeoValidator) {
+      OrgAccessService access,
+      CampaignDraftStore drafts,
+      AudienceGeoValidator audienceGeoValidator,
+      CreativeMediaService media,
+      ObjectMapper mapper) {
     this.access = access;
     this.drafts = drafts;
     this.audienceGeoValidator = audienceGeoValidator;
+    this.media = media;
+    this.mapper = mapper;
   }
 
   @GetMapping("/latest")
@@ -47,11 +61,54 @@ public class CampaignDraftApiController {
   @GetMapping
   public Map<String, Object> list(@PathVariable String orgId, HttpServletRequest request) {
     OrgAccess oa = requireMember(orgId, request);
-    List<Map<String, Object>> items =
-        drafts.listOpen(oa.orgId(), oa.userId(), MAX_OPEN_DRAFTS).stream()
-            .map(this::toSummary)
-            .toList();
+    List<CampaignDraft> open = drafts.listOpen(oa.orgId(), oa.userId(), MAX_OPEN_DRAFTS);
+    List<DraftCard> cards = open.stream().map(this::cardOf).toList();
+    // One batch signing call for every thumbnail (photo itself, or a video's cover frame).
+    Map<String, String> urls = Map.of();
+    try {
+      urls =
+          media.signedUrls(
+              oa.orgId(),
+              cards.stream().map(DraftCard::thumbnailId).filter(s -> !s.isEmpty()).toList(),
+              THUMBNAIL_URL_TTL_SECONDS);
+    } catch (RuntimeException e) {
+      // Thumbnails are cosmetic; the list must still load.
+    }
+    List<Map<String, Object>> items = new ArrayList<>();
+    for (int i = 0; i < open.size(); i++) {
+      items.add(toSummary(open.get(i), cards.get(i), urls));
+    }
     return Map.of("items", items);
+  }
+
+  /** What a drafts-list card needs from a draft's JSON blobs. */
+  record DraftCard(String subtitle, String mediaKind, String thumbnailId) {}
+
+  private DraftCard cardOf(CampaignDraft d) {
+    String subtitle = "";
+    String kind = "";
+    String thumb = "";
+    try {
+      subtitle = mapper.readTree(nz(d.briefJson(), "{}")).path("project").asText("").trim();
+    } catch (Exception ignored) {
+      // Older or hand-edited drafts: no subtitle.
+    }
+    try {
+      JsonNode m = mapper.readTree(nz(d.creativeJson(), "{}")).path("creative").path("media");
+      kind = m.path("kind").asText("");
+      thumb = "video".equals(kind) ? m.path("thumbnailId").asText("") : m.path("mediaId").asText("");
+      if (!"image".equals(kind) && !"video".equals(kind)) {
+        kind = "";
+        thumb = "";
+      }
+    } catch (Exception ignored) {
+      // No creative yet.
+    }
+    return new DraftCard(subtitle, kind, thumb);
+  }
+
+  private static String nz(String s, String fallback) {
+    return s == null || s.isBlank() ? fallback : s;
   }
 
   /** Soft-deletes an open draft (status → discarded). Launched drafts cannot be discarded. */
@@ -110,14 +167,18 @@ public class CampaignDraftApiController {
     return toMap(d);
   }
 
-  private Map<String, Object> toSummary(CampaignDraft d) {
-    return Map.of(
-        "id", d.id(),
-        "propertyId", d.propertyId() == null ? "" : d.propertyId(),
-        "title", d.title() == null || d.title().isBlank() ? "Untitled campaign" : d.title(),
-        "step", d.step(),
-        "status", d.status(),
-        "updatedAt", d.updatedAt().toString());
+  private Map<String, Object> toSummary(CampaignDraft d, DraftCard c, Map<String, String> urls) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("id", d.id());
+    out.put("propertyId", d.propertyId() == null ? "" : d.propertyId());
+    out.put("title", d.title() == null || d.title().isBlank() ? "Untitled campaign" : d.title());
+    out.put("subtitle", c.subtitle());
+    out.put("step", d.step());
+    out.put("status", d.status());
+    out.put("updatedAt", d.updatedAt().toString());
+    out.put("mediaKind", c.mediaKind());
+    out.put("thumbnailUrl", urls.getOrDefault(c.thumbnailId(), ""));
+    return out;
   }
 
   private Map<String, Object> toMap(CampaignDraft d) {

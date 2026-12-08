@@ -239,6 +239,46 @@ public class SupabaseStorageService {
     }
   }
 
+  /**
+   * Signs many objects in one request (drafts list thumbnails). Returns path → absolute URL;
+   * paths that fail to sign are simply missing from the map.
+   */
+  public Map<String, String> createSignedUrls(java.util.Collection<String> paths, int expiresSeconds) {
+    Map<String, String> out = new java.util.HashMap<>();
+    if (!configured() || paths == null || paths.isEmpty()) {
+      return out;
+    }
+    try {
+      String payload =
+          mapper.writeValueAsString(
+              Map.of("expiresIn", Math.max(60, expiresSeconds), "paths", java.util.List.copyOf(paths)));
+      HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(URI.create(supabaseUrl + "/storage/v1/object/sign/" + bucket))
+              .timeout(Duration.ofSeconds(20))
+              .headers(authHeaders())
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString(payload))
+              .build();
+      HttpResponse<String> response =
+          HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() >= 300) {
+        return out;
+      }
+      for (JsonNode n : mapper.readTree(response.body())) {
+        String path = n.path("path").asText("");
+        String signed = n.path("signedURL").asText(n.path("signedUrl").asText(""));
+        if (path.isBlank() || signed.isBlank() || n.hasNonNull("error")) {
+          continue;
+        }
+        out.put(path, signed.startsWith("http") ? signed : supabaseUrl + "/storage/v1" + signed);
+      }
+    } catch (Exception e) {
+      // Thumbnails are cosmetic: the list still renders without them.
+    }
+    return out;
+  }
+
   public Map<String, Object> status() {
     String problem = keyProblem();
     return Map.of(

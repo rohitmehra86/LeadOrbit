@@ -58,6 +58,19 @@ public class CreativeMediaService {
       String fileName,
       String storageBackend) {}
 
+  private static final org.springframework.jdbc.core.RowMapper<MediaAsset> ASSET_ROW =
+      (rs, i) ->
+          new MediaAsset(
+              rs.getString("id"),
+              rs.getString("org_id"),
+              rs.getString("property_id"),
+              rs.getString("path"),
+              rs.getString("content_type"),
+              rs.getString("kind"),
+              rs.getLong("size_bytes"),
+              rs.getString("file_name"),
+              rs.getString("storage_backend"));
+
   private final JdbcTemplate jdbc;
   private final SupabaseStorageService supabase;
   private final String localDir;
@@ -188,17 +201,7 @@ public class CreativeMediaService {
                    storage_backend
             FROM lo_media_assets WHERE org_id = ? AND id = ?
             """,
-            (rs, i) ->
-                new MediaAsset(
-                    rs.getString("id"),
-                    rs.getString("org_id"),
-                    rs.getString("property_id"),
-                    rs.getString("path"),
-                    rs.getString("content_type"),
-                    rs.getString("kind"),
-                    rs.getLong("size_bytes"),
-                    rs.getString("file_name"),
-                    rs.getString("storage_backend")),
+            ASSET_ROW,
             orgId,
             id)
         .stream()
@@ -228,6 +231,43 @@ public class CreativeMediaService {
             () ->
                 new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY, "Could not create a link for this file"));
+  }
+
+  /**
+   * Signed links for many assets of one org (drafts list thumbnails): one query, and one
+   * Supabase request for all storage-backed files. Returns asset id → URL; unknown ids, other
+   * orgs' ids and signing failures are omitted.
+   */
+  public Map<String, String> signedUrls(String orgId, java.util.Collection<String> ids, int ttlSeconds) {
+    Map<String, String> out = new java.util.HashMap<>();
+    List<String> wanted = ids.stream().filter(s -> s != null && !s.isBlank()).distinct().toList();
+    if (orgId == null || wanted.isEmpty()) {
+      return out;
+    }
+    String marks = String.join(",", java.util.Collections.nCopies(wanted.size(), "?"));
+    List<Object> args = new java.util.ArrayList<>();
+    args.add(orgId);
+    args.addAll(wanted);
+    List<MediaAsset> assets =
+        jdbc.query(
+            "SELECT id, org_id, property_id, path, content_type, kind, size_bytes, file_name,"
+                + " storage_backend FROM lo_media_assets WHERE org_id = ? AND id IN ("
+                + marks
+                + ")",
+            ASSET_ROW,
+            args.toArray());
+    Map<String, String> remoteIdByPath = new java.util.HashMap<>();
+    for (MediaAsset a : assets) {
+      if ("local".equals(a.storageBackend())) {
+        out.put(a.id(), signedUrl(a, ttlSeconds));
+      } else if (a.path() != null && !a.path().isBlank()) {
+        remoteIdByPath.put(a.path(), a.id());
+      }
+    }
+    supabase
+        .createSignedUrls(remoteIdByPath.keySet(), ttlSeconds)
+        .forEach((path, url) -> out.put(remoteIdByPath.get(path), url));
+    return out;
   }
 
   public byte[] readBytes(MediaAsset a) throws IOException, InterruptedException {

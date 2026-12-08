@@ -284,7 +284,7 @@ export function AppShell({
             </form>
 
             <div className="ml-auto flex items-center gap-2">
-              <Link href={`/app/${orgId}/wizard`} className="btn-signal h-9 px-3">
+              <Link href={`/app/${orgId}/wizard?new=1`} className="btn-signal h-9 px-3">
                 <Plus size={14} />
                 <span className="hidden sm:inline">New campaign</span>
               </Link>

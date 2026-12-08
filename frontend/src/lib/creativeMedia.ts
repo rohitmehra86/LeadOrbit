@@ -6,7 +6,7 @@
 import { ApiError, apiBase } from "@/lib/api";
 
 export type MediaKind = "image" | "video";
-export type Placement = "feed_1_1" | "feed_4_5" | "story_9_16";
+export type Placement = "feed_1_1" | "feed_4_5" | "feed_1_91" | "story_9_16";
 export type CreativeMode = "upload" | "ai" | "template";
 
 export type CreativeMedia = {
@@ -32,8 +32,22 @@ export type CreativeChoice = {
 export const PLACEMENTS: { id: Placement; label: string; ratio: number }[] = [
   { id: "feed_1_1", label: "Feed 1:1", ratio: 1 },
   { id: "feed_4_5", label: "Feed 4:5", ratio: 4 / 5 },
+  { id: "feed_1_91", label: "Feed 1.91:1", ratio: 1.91 },
   { id: "story_9_16", label: "Story / Reel 9:16", ratio: 9 / 16 },
 ];
+
+/**
+ * Best preview frame for an uploaded file's shape: landscape → 1.91:1 (Meta's link-ad size),
+ * tall → Story, portrait → 4:5, otherwise square.
+ */
+export function suggestPlacement(width?: number, height?: number): Placement {
+  if (!width || !height) return "feed_1_1";
+  const r = width / height;
+  if (r > 1.5) return "feed_1_91";
+  if (r < 0.65) return "story_9_16";
+  if (r < 0.9) return "feed_4_5";
+  return "feed_1_1";
+}
 
 export const IMAGE_MAX_BYTES = 15 * 1024 * 1024;
 /** Matches the Supabase bucket: 15 MB per file, MP4 only. */

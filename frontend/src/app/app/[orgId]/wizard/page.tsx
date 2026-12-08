@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, usePathname, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ConfirmDialog, ErrorBanner } from "@/components/ui";
-import { DraftList } from "@/components/CampaignDrafts";
+import { ErrorBanner, LoadingBlock } from "@/components/ui";
+import { DraftsHome } from "@/components/CampaignDrafts";
+import { adopt, initialNav, onUrl, wizardView } from "@/lib/wizardNav";
 import { AdPreview, type PreviewMedia } from "@/components/creative/AdPreview";
 import { CreativeUploader } from "@/components/creative/CreativeUploader";
 import {
@@ -17,6 +18,7 @@ import {
   formatDuration,
   parseCreativeChoice,
   resolveMediaUrl,
+  suggestPlacement,
 } from "@/lib/creativeMedia";
 import { AudienceMapEditor } from "@/components/audience/AudienceMapEditor";
 import {
@@ -28,7 +30,7 @@ import {
   regionsFromFc,
   seedPuneDemoRegions,
 } from "@/lib/audienceRegions";
-import type { DraftSummary, Property } from "@/lib/types";
+import type { Property } from "@/lib/types";
 import {
   AREA_UNITS,
   AreaUnit,
@@ -171,7 +173,72 @@ const OBJECTIVE_GOALS = GOALS.filter(
     ].includes(g),
 );
 
+type SessionState = {
+  brief?: WizardBrief;
+  step?: number;
+  draftId?: string;
+  creative?: unknown;
+  variant?: string;
+  /** Identifies the `?new=` link an unsaved campaign belongs to (refresh-safe, tab-local). */
+  newToken?: string;
+};
+
+/**
+ * /wizard            → drafts page (or straight to a new campaign when there are none)
+ * /wizard?new=1      → blank wizard
+ * /wizard?draft=<id> → resume that draft
+ *
+ * The editor may rewrite its own URL (new=1 → new=<token> → draft=<id> after the first save)
+ * without remounting; any other navigation starts a fresh editor.
+ */
 export default function CampaignWizardPage() {
+  return (
+    <Suspense fallback={<LoadingBlock />}>
+      <WizardRouter />
+    </Suspense>
+  );
+}
+
+function WizardRouter() {
+  const { orgId } = useParams<{ orgId: string }>();
+  const { token } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const search = params.toString();
+  const [nav, setNav] = useState(() => initialNav(search));
+  const synced = onUrl(nav, search);
+  if (synced !== nav) setNav(synced); // derived-state update during render (React-sanctioned)
+  const adoptUrl = useCallback(
+    (next: string) => {
+      setNav((v) => adopt(v, next));
+      router.replace(`${pathname}?${next}`, { scroll: false });
+    },
+    [router, pathname],
+  );
+
+  if (wizardView(synced, params) === "drafts") {
+    return <DraftsHome orgId={orgId} token={token} />;
+  }
+  return (
+    <WizardEditor
+      key={synced.n}
+      initialDraftId={params.get("draft") || ""}
+      newToken={params.get("new") || ""}
+      onAdoptUrl={adoptUrl}
+    />
+  );
+}
+
+function WizardEditor({
+  initialDraftId,
+  newToken,
+  onAdoptUrl,
+}: {
+  initialDraftId: string;
+  newToken: string;
+  onAdoptUrl: (search: string) => void;
+}) {
   const { orgId } = useParams<{ orgId: string }>();
   const { token } = useAuth();
   const [brief, setBrief] = useState<WizardBrief>(defaultBrief);
@@ -195,15 +262,32 @@ export default function CampaignWizardPage() {
     "idle" | "saving" | "saved" | "error"
   >("idle");
   const [draftStatus, setDraftStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [drafts, setDrafts] = useState<DraftSummary[]>([]);
-  const [showDrafts, setShowDrafts] = useState(false);
-  const [pendingDeleteId, setPendingDeleteId] = useState("");
+  /** Set when a `?draft=` link can't be opened (deleted, launched, or another user's). */
+  const [openError, setOpenError] = useState("");
   const draftSaveSeq = useRef(0);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
   const initDone = useRef(false);
+  const newTokenRef = useRef(newToken);
+  /** Draft id the URL currently points at (so saves only rewrite the URL when it changes). */
+  const urlDraftRef = useRef(initialDraftId);
+  const aliveRef = useRef(true);
   const router = useRouter();
   const pathname = usePathname();
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  /** Points the address bar at the saved draft, so refresh / share / back all resume it. */
+  function claimDraftUrl(id: string) {
+    if (!id || id === urlDraftRef.current || !aliveRef.current) return;
+    urlDraftRef.current = id;
+    onAdoptUrl(`draft=${encodeURIComponent(id)}`);
+  }
 
   /** Reuses the current draft id, or mints one up front so racing saves never create duplicates. */
   function ensureDraftId(): string {
@@ -277,121 +361,84 @@ export default function CampaignWizardPage() {
     setError("");
   }
 
-  async function refreshDrafts() {
-    if (!token) return;
+  function readSession(): SessionState | null {
     try {
-      const r = await api<{ items: DraftSummary[] }>(`/api/v1/orgs/${orgId}/campaign-drafts`, { token });
-      setDrafts(r.items || []);
+      const raw = sessionStorage.getItem(storageKey(orgId));
+      return raw ? (JSON.parse(raw) as SessionState) : null;
     } catch {
-      /* drafts list is optional */
+      return null;
     }
   }
 
-  function startNewCampaign() {
-    resetWizard();
-    setShowDrafts(false);
-    router.replace(pathname);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  async function openDraft(id: string) {
-    if (!token) return;
-    setBusy(true);
-    try {
-      const d = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts/${id}`, { token });
-      applyDraftRecord(d);
-      setShowDrafts(false);
-      router.replace(pathname);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not open draft");
-    } finally {
-      setBusy(false);
+  /** Restores this tab's latest state (can be newer than the server copy between autosaves). */
+  function applySession(s: SessionState) {
+    if (s.brief) setBrief({ ...defaultBrief(), ...s.brief });
+    applyCreativeJson(JSON.stringify({ creative: s.creative, variant: s.variant }));
+    if (s.step) setStep(Math.min(5, Math.max(1, s.step)));
+    if (s.draftId) {
+      draftIdRef.current = s.draftId;
+      setDraftId(s.draftId);
     }
-  }
-
-  async function discardDraft(id: string) {
-    if (!token) return;
-    setBusy(true);
-    try {
-      await api(`/api/v1/orgs/${orgId}/campaign-drafts/${id}`, { method: "DELETE", token });
-      if (id === draftIdRef.current) startNewCampaign();
-      await refreshDrafts();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not delete draft");
-    } finally {
-      setBusy(false);
-      setPendingDeleteId("");
+    if (s.brief?.audienceJson) {
+      try {
+        setRegions(regionsFromFc(JSON.parse(s.brief.audienceJson) as AudienceFeatureCollection));
+      } catch {
+        /* ignore */
+      }
     }
   }
 
   /**
-   * Initial load, in priority order:
-   *   ?new=1        → blank wizard
-   *   ?draft=<id>   → that saved draft
-   *   tab session   → unsaved in-progress state from this browser tab
-   *   otherwise     → most recently edited open draft
+   * Initial load from the URL:
+   *   ?draft=<id> → this tab's copy of that draft if it has one, else the server copy
+   *   ?new=<tok>  → this tab's unsaved work for the same link (refresh), else a blank wizard
    */
   useEffect(() => {
     if (!token || initDone.current) return;
     initDone.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const requestedDraft = params.get("draft");
     void (async () => {
       try {
-        if (params.get("new")) {
-          resetWizard();
-          return;
-        }
-        if (requestedDraft) {
+        const saved = readSession();
+        if (initialDraftId) {
+          if (saved?.draftId === initialDraftId) {
+            applySession(saved);
+            return;
+          }
           try {
-            applyDraftRecord(
-              await api<Record<string, unknown>>(
-                `/api/v1/orgs/${orgId}/campaign-drafts/${encodeURIComponent(requestedDraft)}`,
-                { token },
-              ),
+            const d = await api<Record<string, unknown>>(
+              `/api/v1/orgs/${orgId}/campaign-drafts/${encodeURIComponent(initialDraftId)}`,
+              { token },
             );
-          } catch (err) {
-            setError(err instanceof ApiError ? err.message : "Could not open draft");
-          }
-          return;
-        }
-        const raw = sessionStorage.getItem(storageKey(orgId));
-        if (raw) {
-          const parsed = JSON.parse(raw) as {
-            brief?: WizardBrief;
-            step?: number;
-            draftId?: string;
-            creative?: unknown;
-            variant?: string;
-          };
-          if (parsed.brief) setBrief({ ...defaultBrief(), ...parsed.brief });
-          applyCreativeJson(JSON.stringify({ creative: parsed.creative, variant: parsed.variant }));
-          if (parsed.step) setStep(Math.min(6, Math.max(1, parsed.step)));
-          if (parsed.draftId) {
-            draftIdRef.current = parsed.draftId;
-            setDraftId(parsed.draftId);
-          }
-          if (parsed.brief?.audienceJson) {
-            try {
-              setRegions(regionsFromFc(JSON.parse(parsed.brief.audienceJson) as AudienceFeatureCollection));
-            } catch {
-              /* ignore */
+            if (d.status && d.status !== "draft") {
+              setOpenError(
+                d.status === "launched"
+                  ? "This draft was already launched. Find it under Campaigns."
+                  : "This draft was deleted.",
+              );
+              return;
             }
+            applyDraftRecord(d);
+          } catch (err) {
+            setOpenError(
+              err instanceof ApiError && err.status === 404
+                ? "This draft no longer exists."
+                : err instanceof ApiError
+                  ? err.message
+                  : "Could not open this draft.",
+            );
           }
           return;
         }
-        const latest = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts/latest`, {
-          token,
-        }).catch(() => null);
-        if (latest && !latest.empty) applyDraftRecord(latest);
-      } catch {
-        /* fall back to a blank wizard */
+        if (saved && !saved.draftId && newToken && saved.newToken === newToken) {
+          applySession(saved);
+          return;
+        }
+        resetWizard();
+        // Unique per new campaign, so a refresh restores it but another "New" link starts clean.
+        newTokenRef.current = crypto.randomUUID().slice(0, 8);
+        onAdoptUrl(`new=${newTokenRef.current}`);
       } finally {
-        // Drop ?new / ?draft once consumed so a refresh resumes from the tab session
-        // instead of wiping progress or reloading an older server copy.
-        if (params.has("new") || requestedDraft) router.replace(pathname);
         setHydrated(true);
-        void refreshDrafts();
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -432,20 +479,33 @@ export default function CampaignWizardPage() {
   }, [token, orgId, activeMediaId, activeThumbId, mediaUrls?.id]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || openError || phase === "done") return;
     const audienceJson = JSON.stringify(fcFromRegions(regions));
     const next = { ...brief, audienceJson };
-    sessionStorage.setItem(
-      storageKey(orgId),
-      JSON.stringify({ brief: next, step, draftId, creative, variant: selectedVariant }),
-    );
-  }, [brief, step, orgId, hydrated, regions, draftId, creative, selectedVariant]);
+    const state: SessionState = {
+      brief: next,
+      step,
+      draftId,
+      creative,
+      variant: selectedVariant,
+      newToken: draftId ? "" : newTokenRef.current,
+    };
+    sessionStorage.setItem(storageKey(orgId), JSON.stringify(state));
+  }, [brief, step, orgId, hydrated, regions, draftId, creative, selectedVariant, openError, phase]);
+
+  /**
+   * Worth keeping as a draft: already saved, past step 1, a property picked, or media attached.
+   * (The blank brief has sample values, so typing on step 1 alone doesn't create a draft;
+   * the tab session still survives a refresh.)
+   */
+  const hasProgress = Boolean(draftId || step > 1 || brief.propertyId || creative.media);
 
   // Debounced remote draft autosave (prevents stale overwrites via seq token).
   useEffect(() => {
-    // Steps with expensive-to-redo work (map drawing, media upload) autosave on every change.
-    if (!hydrated || !token || (step !== 3 && step !== 5)) return;
+    if (!hydrated || !token || openError || phase !== "questions" || !hasProgress) return;
     const seq = ++draftSaveSeq.current;
+    // Map drawing and media are expensive to redo: save those steps quickly.
+    const delay = step === 3 || step === 5 ? 900 : 2000;
     setAudienceSaveStatus("saving");
     const timer = window.setTimeout(() => {
       void (async () => {
@@ -459,10 +519,10 @@ export default function CampaignWizardPage() {
           setAudienceSaveStatus("error");
         }
       })();
-    }, 900);
+    }, delay);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regions, hydrated, token, orgId, step, brief, creative, selectedVariant]);
+  }, [regions, hydrated, token, orgId, step, brief, creative, selectedVariant, phase, hasProgress, openError]);
 
   /**
    * Upserts the current wizard state into the active draft. If that draft was launched or
@@ -485,20 +545,22 @@ export default function CampaignWizardPage() {
       }),
     });
     const url = `/api/v1/orgs/${orgId}/campaign-drafts`;
+    let saved: Record<string, unknown>;
     try {
-      return await api<Record<string, unknown>>(url, { method: "PUT", token, body: payload(ensureDraftId()) });
+      saved = await api<Record<string, unknown>>(url, { method: "PUT", token, body: payload(ensureDraftId()) });
     } catch (err) {
       if (!(err instanceof ApiError) || err.status !== 409) throw err;
       draftIdRef.current = "";
       setDraftId("");
-      const saved = await api<Record<string, unknown>>(url, {
+      saved = await api<Record<string, unknown>>(url, {
         method: "PUT",
         token,
         body: payload(ensureDraftId()),
       });
       setError("That draft was already launched or deleted, so your changes were saved as a new draft.");
-      return saved;
     }
+    claimDraftUrl(String(saved.id || ""));
+    return saved;
   }
 
   useEffect(() => {
@@ -630,13 +692,21 @@ export default function CampaignWizardPage() {
     try {
       await putDraft();
       setDraftStatus("saved");
-      void refreshDrafts();
     } catch (err) {
       setDraftStatus("error");
       if (!silent) setError(err instanceof ApiError ? err.message : "Could not save draft");
     } finally {
       if (!silent) setBusy(false);
     }
+  }
+
+  /** Saves pending edits (autosave is debounced) so the drafts list shows them, then leaves. */
+  async function goToDrafts() {
+    if (hasProgress && draftStatus !== "saved") {
+      draftSaveSeq.current++; // supersede a queued autosave
+      await persistDraft(true);
+    }
+    router.push(pathname);
   }
 
   async function approveLaunch() {
@@ -674,13 +744,15 @@ export default function CampaignWizardPage() {
         timeoutMs: creative.media?.kind === "video" ? 240000 : 60000,
       });
       draftSaveSeq.current++;
+      const launchedId = draftIdRef.current;
       draftIdRef.current = "";
       setDraftId("");
       setResult(res);
       setPhase("done");
       sessionStorage.removeItem(storageKey(orgId));
-      router.replace(pathname);
-      void refreshDrafts();
+      // The draft is closed now; refreshing this URL lands on the drafts page, not a stale editor.
+      urlDraftRef.current = "";
+      onAdoptUrl(`launched=${encodeURIComponent(launchedId || "1")}`);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       setError(
@@ -766,13 +838,35 @@ export default function CampaignWizardPage() {
           <Link className="btn-ghost" href={`/app/${orgId}/campaigns`}>
             View campaigns
           </Link>
-          <button type="button" className="btn-ghost" onClick={startNewCampaign}>
+          <Link className="btn-ghost" href={pathname}>
+            Back to drafts
+          </Link>
+          <Link className="btn-ghost" href={`${pathname}?new=1`}>
             + New campaign
-          </button>
+          </Link>
         </div>
       </div>
     );
   }
+
+  if (openError) {
+    return (
+      <div className="animate-rise mx-auto max-w-xl space-y-4 py-10 text-center">
+        <h1 className="font-display text-2xl font-extrabold">Can&apos;t open this draft</h1>
+        <p className="text-ink-mute">{openError}</p>
+        <div className="flex flex-wrap justify-center gap-3">
+          <Link className="btn-signal" href={pathname}>
+            All drafts
+          </Link>
+          <Link className="btn-ghost" href={`${pathname}?new=1`}>
+            + New campaign
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hydrated) return <LoadingBlock />;
 
   if (phase === "review" || step === 6) {
     const polyCount = regions.filter((r) => r.regionType === "polygon").length;
@@ -969,6 +1063,14 @@ export default function CampaignWizardPage() {
     <div className="animate-rise">
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
+          <button
+            type="button"
+            className="mb-2 text-sm font-semibold text-signal-dim disabled:opacity-60"
+            disabled={busy}
+            onClick={() => void goToDrafts()}
+          >
+            ← All drafts
+          </button>
           <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-[40px] md:leading-tight">
             Campaign Wizard
           </h1>
@@ -978,45 +1080,11 @@ export default function CampaignWizardPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="btn-ghost"
-            aria-expanded={showDrafts}
-            onClick={() => {
-              setShowDrafts((v) => !v);
-              void refreshDrafts();
-            }}
-          >
-            Drafts{drafts.length ? ` (${drafts.length})` : ""}
-          </button>
-          <button type="button" className="btn-ghost" onClick={startNewCampaign}>
+          <Link className="btn-ghost" href={`${pathname}?new=1`}>
             + New campaign
-          </button>
+          </Link>
         </div>
       </div>
-
-      {showDrafts ? (
-        <DraftList
-          drafts={drafts}
-          activeId={draftId}
-          busy={busy}
-          onOpen={(id) => void openDraft(id)}
-          onDelete={(id) => setPendingDeleteId(id)}
-        />
-      ) : null}
-      <ConfirmDialog
-        open={!!pendingDeleteId}
-        title="Delete this draft?"
-        body={
-          pendingDeleteId === draftId
-            ? "This is the draft you are editing. It will be removed and the wizard will start fresh."
-            : "The saved answers, audience map and creative choices for this draft will be removed."
-        }
-        confirmLabel="Delete draft"
-        busy={busy}
-        onCancel={() => setPendingDeleteId("")}
-        onConfirm={() => void discardDraft(pendingDeleteId)}
-      />
 
       {error ? <ErrorBanner message={error} /> : null}
 
@@ -1576,9 +1644,8 @@ export default function CampaignWizardPage() {
                         ...c,
                         mediaKind: m.kind,
                         media: m,
-                        // Vertical uploads read best previewed as a Story.
-                        placement:
-                          m.width && m.height && m.height / m.width > 1.5 ? "story_9_16" : c.placement,
+                        // Preview in the frame that fits the file (landscape → 1.91:1, tall → Story).
+                        placement: m.width && m.height ? suggestPlacement(m.width, m.height) : c.placement,
                       }));
                     }}
                     onRemove={() => {

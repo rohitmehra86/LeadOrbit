@@ -73,6 +73,10 @@ class CreativeMediaApiTest {
     mvc.perform(get(url + "tampered")).andExpect(status().isNotFound());
     String id = up.path("id").asText();
     mvc.perform(get("/api/v1/public/media/" + id + "?exp=1&sig=abc")).andExpect(status().isNotFound());
+    // Malformed links (missing or non-numeric params) are 404 too, never 400/500.
+    mvc.perform(get("/api/v1/public/media/" + id)).andExpect(status().isNotFound());
+    mvc.perform(get("/api/v1/public/media/" + id + "?exp=soon&sig=abc")).andExpect(status().isNotFound());
+    mvc.perform(get("/api/v1/public/media/" + id + "?exp=1")).andExpect(status().isNotFound());
 
     // Fresh link for drafts reopened later.
     mvc.perform(

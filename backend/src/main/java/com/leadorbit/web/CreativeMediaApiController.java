@@ -73,9 +73,19 @@ public class CreativeMediaApiController {
    */
   @GetMapping("/api/v1/public/media/{id}")
   public ResponseEntity<Resource> localFile(
-      @PathVariable String id, @RequestParam long exp, @RequestParam String sig) {
+      @PathVariable String id,
+      @RequestParam(required = false) String exp,
+      @RequestParam(required = false) String sig) {
+    // Malformed or truncated links look exactly like missing files (no 400/500 oracle).
+    long expiry;
+    try {
+      expiry = Long.parseLong(exp == null ? "" : exp);
+    } catch (NumberFormatException e) {
+      return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+    }
+    if (sig == null || sig.isBlank()) return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
     return media
-        .resolveLocalSigned(id, exp, sig)
+        .resolveLocalSigned(id, expiry, sig)
         .map(
             e -> {
               Path p = e.getValue();

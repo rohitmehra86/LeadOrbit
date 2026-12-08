@@ -158,4 +158,10 @@ export type DraftSummary = {
   step: number;
   status: string;
   updatedAt: string;
+  /** Project name from the brief (may be empty). */
+  subtitle?: string;
+  /** "image" | "video" when a creative is attached, else "". */
+  mediaKind?: string;
+  /** Short-lived signed link: the photo, or a video's cover frame. */
+  thumbnailUrl?: string;
 };
