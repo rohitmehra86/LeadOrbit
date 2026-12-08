@@ -1,6 +1,8 @@
 package com.leadorbit.meta;
 
 import com.leadorbit.config.AppProperties;
+import com.leadorbit.media.CreativeMediaService;
+import com.leadorbit.media.CreativeMediaService.MediaAsset;
 import com.leadorbit.store.LeadStore;
 import com.leadorbit.store.MetaConnectionStore;
 import java.util.Base64;
@@ -49,18 +51,26 @@ public class MetaLaunchService {
   private final MetaGraphClient graph;
   private final MetaOAuthService oauth;
   private final AppProperties app;
+  private final CreativeMediaService media;
+
+  /** How long launch waits for Meta to finish processing an uploaded ad video. */
+  static final long VIDEO_READY_TIMEOUT_MS = 150_000L;
+
+  private static final long VIDEO_POLL_MS = 4_000L;
 
   public MetaLaunchService(
       MetaConnectionStore connections,
       LeadStore leads,
       MetaGraphClient graph,
       MetaOAuthService oauth,
-      AppProperties app) {
+      AppProperties app,
+      CreativeMediaService media) {
     this.connections = connections;
     this.leads = leads;
     this.graph = graph;
     this.oauth = oauth;
     this.app = app;
+    this.media = media;
   }
 
   public Map<String, Object> prepare(String orgId, Map<String, Object> input) {
@@ -120,6 +130,14 @@ public class MetaLaunchService {
       plan.put("imageBase64", stripDataUrl(imageBase64));
       plan.put("imageName", imageName);
     }
+    // Customer-uploaded creative (wizard Option 1). Only asset ids travel in the plan; bytes are
+    // fetched at approve time so large blobs never land in stored proposals.
+    String creativeMediaType = str(input.get("creativeMediaType"), null);
+    if (creativeMediaType != null) {
+      plan.put("creativeMediaType", creativeMediaType);
+      plan.put("creativeMediaId", str(input.get("creativeMediaId"), null));
+      plan.put("creativeThumbnailId", str(input.get("creativeThumbnailId"), null));
+    }
     plan.put("landingPageUrl", landingUrl);
     plan.put("localCampaignId", localCampaignId);
     plan.put("slug", page.slug());
@@ -169,9 +187,12 @@ public class MetaLaunchService {
       saved.put("metaAdsetId", adsetId);
       saved.put("metaAdId", adId);
       saved.put("status", "demo_paused");
+      // Still verify the creative belongs to this org so demo mirrors production authorization.
+      resolveCreativeAssets(orgId, plan);
       leads.saveLaunchPlan(saved);
       Map<String, Object> result = new LinkedHashMap<>();
       result.put("status", "demo_paused");
+      result.put("creativeMediaType", plan.get("creativeMediaType"));
       result.put("demoMode", true);
       result.put("meta_created", false);
       result.put("metaCampaignId", campaignId);
@@ -211,6 +232,45 @@ public class MetaLaunchService {
     String country = guessCountry(geo);
     long dailyBudgetMinor = Math.max(100L, Math.round(budget * 100));
 
+    // Upload customer media FIRST: if Meta rejects or can't process it, nothing has been created
+    // in the ad account yet (no orphan PAUSED campaigns).
+    CreativeAssets assets = resolveCreativeAssets(orgId, plan);
+    String videoId = null;
+    String videoThumbHash = null;
+    String videoThumbUrl = null;
+    if (assets.image() != null) {
+      imageBase64 = Base64.getEncoder().encodeToString(media.readBytes(assets.image()));
+      imageName = assets.image().fileName();
+      imageUrl = null;
+    } else if (assets.video() != null) {
+      String fileUrl = media.signedUrl(assets.video(), 2 * 3600);
+      if (!fileUrl.startsWith("http")) {
+        throw new IllegalStateException(
+            "Video ads need Supabase Storage so Meta can download the file. Local-only uploads"
+                + " work for preview but cannot be sent to Meta.");
+      }
+      videoId = graph.uploadAdVideoFromUrl(act, conn.accessToken(), fileUrl, name + " video");
+      if (assets.thumbnail() != null) {
+        videoThumbHash =
+            graph.uploadAdImage(
+                act,
+                conn.accessToken(),
+                Base64.getEncoder().encodeToString(media.readBytes(assets.thumbnail())),
+                assets.thumbnail().fileName());
+      }
+      waitForVideoReady(videoId, conn.accessToken());
+      if (videoThumbHash == null) {
+        videoThumbUrl =
+            graph
+                .getPreferredVideoThumbnail(videoId, conn.accessToken())
+                .orElseThrow(
+                    () ->
+                        new IllegalStateException(
+                            "Meta did not return a thumbnail for the video. Re-upload it from the"
+                                + " wizard so a cover image is captured."));
+      }
+    }
+
     // Real-estate campaigns must declare Housing Special Ad Category (Meta policy).
     boolean housingCategory =
         !"false".equalsIgnoreCase(str(plan.get("housingSpecialAdCategory"), "true"));
@@ -248,14 +308,22 @@ public class MetaLaunchService {
       imageHash = graph.uploadAdImage(act, conn.accessToken(), imageBase64, imageName);
     }
 
-    String linkData =
-        buildLinkData(landing, primary, headline, description, cta, imageHash, imageUrl);
-
     Map<String, Object> creativeBody = new LinkedHashMap<>();
     creativeBody.put("name", name + " creative");
-    creativeBody.put(
-        "object_story_spec",
-        "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\",\"link_data\":" + linkData + "}");
+    if (videoId != null) {
+      String videoData =
+          buildVideoData(
+              landing, primary, headline, description, cta, videoId, videoThumbHash, videoThumbUrl);
+      creativeBody.put(
+          "object_story_spec",
+          "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\",\"video_data\":" + videoData + "}");
+    } else {
+      String linkData =
+          buildLinkData(landing, primary, headline, description, cta, imageHash, imageUrl);
+      creativeBody.put(
+          "object_story_spec",
+          "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\",\"link_data\":" + linkData + "}");
+    }
     // Supported Advantage+ Creative enhancements only — not a prompt-to-image API.
     if (Boolean.TRUE.equals(plan.get("advantagePlusCreative"))
         || "true".equalsIgnoreCase(str(plan.get("advantagePlusCreative"), "false"))) {
@@ -290,6 +358,7 @@ public class MetaLaunchService {
     saved.put("metaAdsetId", adsetId);
     saved.put("metaAdId", adId);
     saved.put("metaImageHash", imageHash);
+    saved.put("metaVideoId", videoId);
     saved.put("status", "created_paused");
     leads.saveLaunchPlan(saved);
 
@@ -304,7 +373,11 @@ public class MetaLaunchService {
             + adsetId
             + " ad_id="
             + adId
-            + (imageHash != null ? " with uploaded photo" : imageUrl != null ? " with image URL" : "")
+            + (videoId != null
+                ? " with uploaded video"
+                : imageHash != null
+                    ? " with uploaded photo"
+                    : imageUrl != null ? " with image URL" : "")
             + ". Confirm in Ads Manager (filter PAUSED).");
     result.put("campaign_id", campaignId);
     result.put("adset_id", adsetId);
@@ -319,7 +392,9 @@ public class MetaLaunchService {
             "ad_id",
             adId,
             "image_hash",
-            imageHash == null ? "" : imageHash));
+            imageHash == null ? "" : imageHash,
+            "video_id",
+            videoId == null ? "" : videoId));
     result.put(
         "local",
         Map.of("campaign_id", plan.get("localCampaignId"), "status", "paused"));
@@ -373,6 +448,86 @@ public class MetaLaunchService {
             ? "Campaign activated after explicit approval"
             : "Campaign paused");
     return out;
+  }
+
+  record CreativeAssets(MediaAsset image, MediaAsset video, MediaAsset thumbnail) {}
+
+  /**
+   * Resolves the plan's uploaded creative to org-owned assets. Asset ids from another org are
+   * rejected as "not found" by {@link CreativeMediaService#require}.
+   */
+  CreativeAssets resolveCreativeAssets(String orgId, Map<String, Object> plan) {
+    String type = str(plan.get("creativeMediaType"), null);
+    if (type == null) {
+      return new CreativeAssets(null, null, null);
+    }
+    String id = str(plan.get("creativeMediaId"), null);
+    if (id == null) {
+      throw new IllegalArgumentException("Upload a photo or video before publishing");
+    }
+    if (CreativeMediaService.KIND_IMAGE.equals(type)) {
+      return new CreativeAssets(
+          media.require(orgId, id, CreativeMediaService.KIND_IMAGE), null, null);
+    }
+    if (CreativeMediaService.KIND_VIDEO.equals(type)) {
+      String thumbId = str(plan.get("creativeThumbnailId"), null);
+      MediaAsset thumb =
+          thumbId == null ? null : media.require(orgId, thumbId, CreativeMediaService.KIND_THUMBNAIL);
+      return new CreativeAssets(
+          null, media.require(orgId, id, CreativeMediaService.KIND_VIDEO), thumb);
+    }
+    throw new IllegalArgumentException("creativeMediaType must be image or video");
+  }
+
+  private void waitForVideoReady(String videoId, String accessToken) throws Exception {
+    long deadline = System.currentTimeMillis() + VIDEO_READY_TIMEOUT_MS;
+    while (true) {
+      String status = graph.getVideoStatus(videoId, accessToken);
+      if ("ready".equalsIgnoreCase(status)) {
+        return;
+      }
+      if ("error".equalsIgnoreCase(status)) {
+        throw new IllegalStateException(
+            "Meta could not process this video. Try an MP4 (H.264) under 15 MB.");
+      }
+      if (System.currentTimeMillis() >= deadline) {
+        throw new IllegalStateException(
+            "Meta is still processing your video. Nothing was created yet — wait a minute and"
+                + " publish again.");
+      }
+      Thread.sleep(VIDEO_POLL_MS);
+    }
+  }
+
+  /** Video ad story spec. Meta requires a cover image: our uploaded frame, else Meta's own. */
+  static String buildVideoData(
+      String landing,
+      String primary,
+      String headline,
+      String description,
+      String cta,
+      String videoId,
+      String thumbHash,
+      String thumbUrl) {
+    StringBuilder vd = new StringBuilder("{");
+    vd.append("\"video_id\":\"").append(escapeJson(videoId)).append("\"");
+    vd.append(",\"message\":\"").append(escapeJson(primary)).append("\"");
+    vd.append(",\"title\":\"").append(escapeJson(headline)).append("\"");
+    if (description != null && !description.isBlank()) {
+      vd.append(",\"link_description\":\"").append(escapeJson(description)).append("\"");
+    }
+    if (thumbHash != null && !thumbHash.isBlank()) {
+      vd.append(",\"image_hash\":\"").append(escapeJson(thumbHash)).append("\"");
+    } else if (thumbUrl != null && !thumbUrl.isBlank()) {
+      vd.append(",\"image_url\":\"").append(escapeJson(thumbUrl)).append("\"");
+    }
+    vd.append(",\"call_to_action\":{\"type\":\"")
+        .append(escapeJson(cta))
+        .append("\",\"value\":{\"link\":\"")
+        .append(escapeJson(landing))
+        .append("\"}}");
+    vd.append('}');
+    return vd.toString();
   }
 
   static String buildLinkData(
