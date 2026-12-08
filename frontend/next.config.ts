@@ -23,6 +23,10 @@ const nextConfig: NextConfig = {
         destination: `${apiProxyTarget}/livez`,
       },
       {
+        source: "/readyz",
+        destination: `${apiProxyTarget}/readyz`,
+      },
+      {
         source: "/api/v1/:path*",
         destination: `${apiProxyTarget}/api/v1/:path*`,
       },

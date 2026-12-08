@@ -3,7 +3,9 @@
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "/api-proxy";
 
-const DEFAULT_TIMEOUT_MS = 15000;
+// Render free + Supabase pooler often needs a cold JDBC connect (~15–20s).
+// Keep this above Hikari connectionTimeout so login does not abort as "unreachable".
+const DEFAULT_TIMEOUT_MS = 45000;
 
 export class ApiError extends Error {
   status: number;
@@ -52,7 +54,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ApiError(408, "Timeout", "API request timed out — is the backend reachable?");
+      throw new ApiError(
+        408,
+        "Timeout",
+        "API request timed out — the server or database may still be waking up. Wait a few seconds and try again.",
+      );
     }
     throw new ApiError(0, "Network error", "Could not reach the API. Check API_PROXY_TARGET / backend.");
   } finally {
