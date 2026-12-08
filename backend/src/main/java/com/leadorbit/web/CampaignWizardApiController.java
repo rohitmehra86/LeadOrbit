@@ -1,6 +1,7 @@
 package com.leadorbit.web;
 
 import com.leadorbit.campaign.CampaignWizardService;
+import com.leadorbit.meta.MetaLaunchProblem;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.CampaignDraftStore;
@@ -57,8 +58,13 @@ public class CampaignWizardApiController {
     @SuppressWarnings("unchecked")
     Map<String, Object> creative =
         body.get("creative") instanceof Map<?, ?> c ? (Map<String, Object>) c : null;
-    Map<String, Object> result =
-        wizard.launch(orgId, brief, variantId, approve, approvePolygonConversion, creative);
+    Map<String, Object> result;
+    try {
+      result = wizard.launch(orgId, brief, variantId, approve, approvePolygonConversion, creative);
+    } catch (IllegalStateException e) {
+      // Plain-language message + which step fixes it; raw Meta codes kept as "technical".
+      throw MetaLaunchProblem.from(e);
+    }
     // Launch throws on failure, so reaching here with approve=true means the campaign exists.
     // Close the source draft so it can't be resumed and launched a second time.
     String draftId = body.get("draftId") == null ? "" : String.valueOf(body.get("draftId")).trim();

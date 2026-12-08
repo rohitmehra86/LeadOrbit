@@ -397,6 +397,17 @@ const CITY_CENTERS: Record<string, { lat: number; lng: number }> = {
 };
 
 /**
+ * Name for a searched place: what the user typed or clicked ("mohali, punjab" → "Mohali"),
+ * falling back to Google's name. Google's official names ("Sahibzada Ajit Singh Nagar")
+ * are often not what buyers call the place, and this name is used in the ad copy.
+ */
+export function placeLabel(typed: string, fallback: string): string {
+  const first = (typed || "").split(",")[0].trim().replace(/\s+/g, " ");
+  if (!first || /^-?\d+(\.\d+)?\s/.test(first)) return fallback;
+  return first.replace(/\b([a-z])/g, (c) => c.toUpperCase());
+}
+
+/**
  * One default radius region for the dealer's main city. Returns [] when the city is unknown,
  * so the dealer searches for a location instead. More regions can be added afterwards.
  */

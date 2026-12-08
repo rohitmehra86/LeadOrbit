@@ -16,6 +16,7 @@ import {
   displayRadius,
   duplicateRegion,
   findNearDuplicateRadius,
+  placeLabel,
   radiusFromDisplay,
   unionCoverageKm2,
   validateRadiusKm,
@@ -229,7 +230,9 @@ export function AudienceMapEditor({
         setError("Could not resolve that place.");
         return;
       }
-      setPendingPlace(place);
+      // Keep the name the user clicked ("Mohali"), not Google's official one
+      // ("Sahibzada Ajit Singh Nagar") — this name appears in the ad copy.
+      setPendingPlace({ ...place, name: placeLabel(item.description, place.name) });
       mapRef.current?.panTo(place.lat, place.lng, 12);
       setTool("radius");
     } catch (e) {
@@ -251,7 +254,7 @@ export function AudienceMapEditor({
           setError("No results for that search.");
           return;
         }
-        setPendingPlace(place);
+        setPendingPlace({ ...place, name: placeLabel(q, place.name) });
         mapRef.current?.panTo(place.lat, place.lng, 12);
         setTool("radius");
       } catch (e) {

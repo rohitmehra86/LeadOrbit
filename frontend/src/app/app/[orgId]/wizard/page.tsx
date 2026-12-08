@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
@@ -14,7 +14,6 @@ import {
   type CreativeChoice,
   type CreativeMode,
   defaultCreativeChoice,
-  formatBytes,
   formatDuration,
   parseCreativeChoice,
   resolveMediaUrl,
@@ -35,7 +34,10 @@ import {
   AREA_UNITS,
   AreaUnit,
   BUYERS,
+  COPY_TONES,
   buyersOf,
+  normalizeTone,
+  toneForVariant,
   FEATURES_BY_TYPE,
   SIZE_OPTIONS,
   STATUSES_PLOT,
@@ -161,8 +163,6 @@ const CREATIVE_OPTIONS: { mode: CreativeMode; title: string; body: string; avail
   },
 ];
 
-const COPY_TONES = ["professional", "premium", "modern", "family-oriented", "investment-focused"];
-
 const OBJECTIVE_GOALS = GOALS.filter(
   (g) =>
     ![
@@ -174,6 +174,83 @@ const OBJECTIVE_GOALS = GOALS.filter(
 );
 
 type MetaReady = "unknown" | "ready" | "missing" | "unreadable";
+
+/** One titled group of related fields on step 1. */
+function FormBlock({
+  letter,
+  title,
+  hint,
+  children,
+}: {
+  letter: string;
+  title: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-4 rounded-2xl border border-ink/10 p-4 md:p-5" aria-label={title}>
+      <header>
+        <p className="text-xs font-bold uppercase tracking-wide text-signal-dim">{letter}</p>
+        <h2 className="font-display text-lg font-bold">{title}</h2>
+        {hint ? <p className="text-sm text-ink-mute">{hint}</p> : null}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+type LaunchProblem = {
+  message: string;
+  fix: "audience" | "schedule" | "budget" | "creative" | "meta" | "none";
+  technical: string;
+};
+
+const FIX_ACTIONS: Record<string, { label: string; step: number }> = {
+  audience: { label: "Fix audience & location", step: 3 },
+  schedule: { label: "Fix dates & times", step: 4 },
+  budget: { label: "Fix budget", step: 4 },
+  creative: { label: "Change photo or video", step: 5 },
+};
+
+function LaunchProblemBanner({
+  problem,
+  orgId,
+  onFix,
+  onDismiss,
+}: {
+  problem: LaunchProblem;
+  orgId: string;
+  onFix: (step: number) => void;
+  onDismiss: () => void;
+}) {
+  const action = FIX_ACTIONS[problem.fix];
+  return (
+    <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-950">
+      <p className="font-semibold">Couldn&apos;t publish yet</p>
+      <p className="mt-1">{problem.message}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {action ? (
+          <button type="button" className="btn-signal" onClick={() => onFix(action.step)}>
+            {action.label}
+          </button>
+        ) : problem.fix === "meta" ? (
+          <Link className="btn-signal inline-flex" href={`/app/${orgId}/meta`}>
+            Open Meta Integrations
+          </Link>
+        ) : null}
+        <button type="button" className="btn-ghost" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+      {problem.technical ? (
+        <details className="mt-3 text-xs text-red-900/80">
+          <summary className="cursor-pointer select-none">Technical details (for support)</summary>
+          <p className="mt-1 break-words font-mono">{problem.technical}</p>
+        </details>
+      ) : null}
+    </div>
+  );
+}
 
 type SessionState = {
   brief?: WizardBrief;
@@ -248,6 +325,7 @@ function WizardEditor({
   const [phase, setPhase] = useState<Phase>("questions");
   const [selectedVariant, setSelectedVariant] = useState("A");
   const [error, setError] = useState("");
+  const [launchProblem, setLaunchProblem] = useState<LaunchProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -256,7 +334,11 @@ function WizardEditor({
   const [draftId, setDraftId] = useState("");
   const [creative, setCreative] = useState<CreativeChoice>(defaultCreativeChoice);
   /** Signed preview links for the current creative (never persisted — they expire). */
-  const [mediaUrls, setMediaUrls] = useState<{ id: string; url: string; posterUrl?: string } | null>(null);
+  const [mediaUrls, setMediaUrls] = useState<{
+    id: string;
+    url: string;
+    posterUrl?: string;
+  } | null>(null);
   const [mediaBusy, setMediaBusy] = useState<string | null>(null);
   const [audienceSaveStatus, setAudienceSaveStatus] = useState<
     "idle" | "saving" | "saved" | "error"
@@ -785,6 +867,7 @@ function WizardEditor({
     if (!token) return;
     setBusy(true);
     setError("");
+    setLaunchProblem(null);
     try {
       const ready = await refreshMetaReady();
       if (ready === "unreadable") {
@@ -845,10 +928,16 @@ function WizardEditor({
         if (aliveRef.current) router.push(`/app/${orgId}/campaigns?published=1`);
       }, 2500);
     } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : "Launch failed. Connect Meta in Integrations, then retry.";
+      if (err instanceof ApiError && typeof err.body.fix === "string") {
+        setLaunchProblem({
+          message: err.message,
+          fix: err.body.fix as LaunchProblem["fix"],
+          technical: typeof err.body.technical === "string" ? err.body.technical : "",
+        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      const msg = err instanceof ApiError ? err.message : "Launch failed. Connect Meta in Integrations, then retry.";
       if (/token|decrypt|unreadable|Connect Meta|Meta connection/i.test(msg)) {
         setError(`${msg} Open Integrations → Meta, connect or reconnect with your Meta login, then publish again.`);
       } else {
@@ -934,31 +1023,66 @@ function WizardEditor({
 
   if (phase === "review" || step === 6) {
     const polyCount = regions.filter((r) => r.regionType === "polygon").length;
+    const metaBlocked = metaReady === "missing" || metaReady === "unreadable";
+    const editStep = (n: number) => {
+      setLaunchProblem(null);
+      setPhase("questions");
+      setStep(n);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    const thumbUrl =
+      creative.media && mediaUrls?.id === creative.media.mediaId
+        ? creative.media.kind === "video"
+          ? mediaUrls.posterUrl
+          : mediaUrls.url
+        : undefined;
+    const audienceText = regions.length
+      ? regions
+          .map((r) =>
+            r.regionType === "radius"
+              ? `${r.name} · ${displayRadius(r.radiusKm || 5, r.radiusUnit || "km")} ${r.radiusUnit || "km"} around`
+              : `${r.name} · custom area`,
+          )
+          .join("\n")
+      : "No location picked";
+    const rows: { label: string; value: string; step: number }[] = [
+      { label: "Property", value: brief.project, step: 1 },
+      { label: "Objective", value: brief.goal, step: 2 },
+      { label: "Audience", value: audienceText, step: 3 },
+      {
+        label: "Budget",
+        value: `₹${brief.budget.toLocaleString("en-IN")} ${brief.budgetType === "lifetime" ? "total (lifetime)" : "per day"}`,
+        step: 4,
+      },
+      {
+        label: "Schedule",
+        value: formatDisplayRange(brief.startDate, brief.endDate, brief.startTime, brief.endTime),
+        step: 4,
+      },
+    ];
     return (
       <div className="animate-rise space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <button
-              type="button"
-              className="mb-3 text-sm font-semibold text-signal-dim"
-              onClick={() => {
-                setPhase("questions");
-                setStep(5);
-              }}
-            >
-              ← Back to creatives
-            </button>
-            <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-4xl">
-              Review & publish
-            </h1>
-            <p className="mt-2 max-w-2xl text-ink-mute">
-              Nothing is live yet. Approving creates everything as PAUSED in Ads Manager on{" "}
-              <strong>your</strong> Meta Ad Account after you connect it once.
-            </p>
-          </div>
+        <div>
+          <button type="button" className="mb-3 text-sm font-semibold text-signal-dim" onClick={() => editStep(5)}>
+            ← Back to creatives
+          </button>
+          <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-4xl">Review & publish</h1>
+          <p className="mt-2 max-w-2xl text-ink-mute">
+            Nothing is live yet. Approving creates everything as PAUSED on <strong>your</strong> Meta Ad Account.
+          </p>
         </div>
-        {error ? <ErrorBanner message={error} /> : null}
-        {metaReady === "missing" || metaReady === "unreadable" ? (
+
+        {launchProblem ? (
+          <LaunchProblemBanner
+            problem={launchProblem}
+            orgId={orgId}
+            onFix={editStep}
+            onDismiss={() => setLaunchProblem(null)}
+          />
+        ) : error ? (
+          <ErrorBanner message={error} />
+        ) : null}
+        {metaBlocked ? (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             <p className="font-semibold">
               {metaReady === "unreadable"
@@ -974,180 +1098,157 @@ function WizardEditor({
               Open Meta Integrations
             </Link>
           </div>
-        ) : metaReady === "ready" ? (
-          <p className="rounded-xl border border-signal/30 bg-white px-4 py-3 text-sm text-ink">
-            Meta is connected for this organization. Publish creates a <strong>PAUSED</strong> campaign on
-            your Ad Account (Meta bills you directly).
-          </p>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            ["PROPERTY", brief.project],
-            ["OBJECTIVE", brief.goal],
-            ["AUDIENCE", `${regions.length} region(s)`],
-            ["BUDGET", `₹${brief.budget.toLocaleString("en-IN")} ${brief.budgetType}`],
-            ["SCHEDULE", formatDisplayRange(brief.startDate, brief.endDate, brief.startTime, brief.endTime)],
-            ["ESTIMATE (NOT A PROMISE)", `${pack.leadsLow}–${pack.leadsHigh} leads`],
-          ].map(([k, v]) => (
-            <div key={k} className="panel p-4">
-              <p className="label">{k}</p>
-              <p className="mt-1 text-sm font-semibold">{v}</p>
-            </div>
-          ))}
-        </div>
-
-        <div className="panel space-y-2 p-5 text-sm">
-          <p className="label">Audience regions</p>
-          <ul className="list-disc space-y-1 pl-5">
-            {regions.map((r) => (
-              <li key={r.id}>
-                {r.name} —{" "}
-                {r.regionType === "radius"
-                  ? `${displayRadius(r.radiusKm || 5, r.radiusUnit || "km")} ${r.radiusUnit || "km"} radius @ ${r.center?.lat.toFixed(4) ?? "—"}, ${r.center?.lng.toFixed(4) ?? "—"}`
-                  : "custom polygon (LeadOrbit only — Meta needs approved radius conversion)"}
-              </li>
-            ))}
-          </ul>
-          {polyCount > 0 ? (
-            <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
-              <p className="font-semibold text-amber-900">
-                {polyCount} polygon(s) cannot be sent directly to Meta
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)] lg:items-start">
+          {/* Preview + publish: first on phones, sticky right column on desktop. */}
+          <aside className="space-y-4 lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1">
+            <AdPreview
+              {...adPreviewProps}
+              placement={creative.placement}
+              onPlacementChange={(p) => setCreative((c) => ({ ...c, placement: p }))}
+            />
+            {creative.media?.kind === "video" ? (
+              <p className="rounded-xl bg-mist/70 p-3 text-sm text-ink-mute">
+                Publishing a video takes 2–3 minutes while Meta processes it. Keep this page open.
               </p>
-              <p className="mt-1 text-amber-900/80">
-                LeadOrbit keeps your exact polygon. Meta only supports country/region/city/postal/radius
-                locations. Approve a radius approximation only if you accept the trade-off — we never
-                convert silently.
-              </p>
-              <label className="mt-3 flex items-center gap-2 font-semibold">
-                <input
-                  type="checkbox"
-                  checked={brief.approvePolygonConversion}
-                  onChange={(e) => set("approvePolygonConversion", e.target.checked)}
-                  className="accent-signal"
-                />
-                I approve converting polygons to approximate radius targeting for Meta
-              </label>
+            ) : null}
+            <div className="panel space-y-3 p-4">
+              <button
+                type="button"
+                className="btn-signal w-full justify-center"
+                disabled={busy || metaBlocked}
+                onClick={approveLaunch}
+              >
+                {busy
+                  ? creative.media?.kind === "video"
+                    ? "Uploading video to Meta…"
+                    : "Creating…"
+                  : metaBlocked
+                    ? "Connect Meta to publish"
+                    : "Approve and create (paused)"}
+              </button>
+              {metaReady === "ready" ? (
+                <p className="text-xs text-ink-mute">
+                  Meta is connected. The campaign is created <strong>paused</strong>; Meta bills your ad account
+                  directly once you activate it.
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className="btn-ghost w-full justify-center"
+                disabled={busy}
+                onClick={() => persistDraft()}
+              >
+                Save as draft
+              </button>
             </div>
-          ) : null}
-        </div>
+          </aside>
 
-        <div className="panel grid items-start gap-6 p-4 sm:p-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
-          <AdPreview
-            {...adPreviewProps}
-            placement={creative.placement}
-            onPlacementChange={(p) => setCreative((c) => ({ ...c, placement: p }))}
-          />
-          <div className="space-y-3 text-sm">
-            <p className="label mb-0">Creative</p>
-            {creative.media ? (
-              <>
-                <p className="font-semibold">
-                  {creative.media.kind === "video" ? "Your video" : "Your photo"}: {creative.media.fileName}
-                </p>
-                <p className="text-ink-mute">
-                  {[
-                    formatBytes(creative.media.sizeBytes),
-                    creative.media.width && creative.media.height
-                      ? `${creative.media.width}×${creative.media.height}`
-                      : "",
-                    creative.media.durationSec ? formatDuration(creative.media.durationSec) : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-                {creative.media.kind === "video" ? (
-                  <p className="rounded-xl bg-mist/70 p-3 text-ink-mute">
-                    Publishing a video takes up to 2–3 minutes while Meta processes it. Keep this page
-                    open. If Meta is still processing, nothing is created and you can publish again.
-                  </p>
-                ) : null}
-              </>
-            ) : (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">
-                <p className="font-semibold">No photo or video attached</p>
-                <p className="mt-1 text-amber-900/80">
-                  Meta will fall back to your landing page&apos;s preview image. Ads with a real site photo
-                  usually get more enquiries.
-                </p>
+          <div className="space-y-4 lg:col-start-1 lg:row-start-1">
+            <div className="panel divide-y divide-ink/10">
+              {rows.map((r) => (
+                <div key={r.label} className="flex items-start justify-between gap-4 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="label mb-0.5">{r.label}</p>
+                    <p className="whitespace-pre-line text-sm font-semibold">{r.value || "—"}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="shrink-0 text-sm font-semibold text-signal-dim"
+                    onClick={() => editStep(r.step)}
+                    aria-label={`Edit ${r.label.toLowerCase()}`}
+                  >
+                    Edit
+                  </button>
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-4 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  {creative.media ? (
+                    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-mist">
+                      {thumbUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived storage URL
+                        <img src={thumbUrl} alt="" className="h-full w-full object-cover" />
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div className="min-w-0">
+                    <p className="label mb-0.5">Creative</p>
+                    <p className="text-sm font-semibold">
+                      {creative.media
+                        ? creative.media.kind === "video"
+                          ? `Your video${creative.media.durationSec ? ` · ${formatDuration(creative.media.durationSec)}` : ""}`
+                          : "Your photo"
+                        : "No photo or video yet"}
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  className="mt-2 font-semibold text-signal-dim underline"
-                  onClick={() => {
-                    setPhase("questions");
-                    setStep(5);
-                  }}
+                  className="shrink-0 text-sm font-semibold text-signal-dim"
+                  onClick={() => editStep(5)}
                 >
-                  Add a photo or video
+                  {creative.media ? "Change" : "Add"}
                 </button>
               </div>
-            )}
-          </div>
-        </div>
+              <div className="px-4 py-3">
+                <p className="label mb-0.5">Estimate (not a promise)</p>
+                <p className="text-sm font-semibold">
+                  {pack.leadsLow}–{pack.leadsHigh} leads
+                </p>
+              </div>
+            </div>
 
-        <div>
-          <p className="label mb-3">Ad variants</p>
-          <div className="grid gap-4 lg:grid-cols-3">
-            {pack.variants.map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => setSelectedVariant(v.id)}
-                className={clsx(
-                  "panel overflow-hidden text-left transition",
-                  selectedVariant === v.id ? "ring-2 ring-signal" : "hover:border-signal/40",
-                )}
-              >
-                <div
-                  className="px-4 py-5 text-white"
-                  style={{
-                    background: `linear-gradient(135deg, ${v.accent}, #12303a)`,
-                    minHeight: 96,
-                  }}
-                >
-                  <p className="text-xs font-bold tracking-wide opacity-90">{v.tag}</p>
-                  <p className="mt-2 font-display text-lg font-bold leading-snug">{v.headline}</p>
-                </div>
-                <div className="space-y-2 p-4">
-                  <p className="text-sm text-ink-mute">{brief.project}</p>
-                  <p className="text-sm leading-relaxed">{v.primaryText}</p>
-                  <span className="inline-block rounded-full bg-signal-dim px-3 py-1 text-xs font-bold text-white">
-                    {v.callToAction}
-                  </span>
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
+            {!creative.media ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                <p className="font-semibold">No photo or video attached</p>
+                <p className="mt-1 text-amber-900/80">
+                  Meta will use your landing page&apos;s preview image. Ads with a real site photo usually get more
+                  enquiries.
+                </p>
+              </div>
+            ) : null}
 
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            className="btn-signal"
-            disabled={busy || metaReady === "missing" || metaReady === "unreadable"}
-            onClick={approveLaunch}
-          >
-            {busy
-              ? creative.media?.kind === "video"
-                ? "Uploading video to Meta…"
-                : "Creating…"
-              : metaReady === "missing" || metaReady === "unreadable"
-                ? "Connect Meta to publish"
-                : "Approve and create (paused)"}
-          </button>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => {
-              setPhase("questions");
-              setStep(1);
-            }}
-          >
-            Edit any step
-          </button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => persistDraft()}>
-            Save as draft
-          </button>
+            {polyCount > 0 ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+                <p className="font-semibold text-amber-900">
+                  {polyCount} drawn area(s) can&apos;t be sent to Meta as drawn
+                </p>
+                <p className="mt-1 text-amber-900/80">
+                  Meta only accepts circles around a point. Approve a circle that covers each drawn area, or replace it
+                  with a circle in Audience & location.
+                </p>
+                <label className="mt-3 flex items-center gap-2 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={brief.approvePolygonConversion}
+                    onChange={(e) => set("approvePolygonConversion", e.target.checked)}
+                    className="accent-signal"
+                  />
+                  Convert drawn areas to approximate circles for Meta
+                </label>
+              </div>
+            ) : null}
+
+            <div className="panel p-4">
+              <p className="label">Tone of the ad text</p>
+              <p className="mb-3 text-sm text-ink-mute">Pick one; the preview shows it.</p>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Ad text version">
+                {pack.variants.map((v) => (
+                  <Chip
+                    key={v.id}
+                    label={v.tag}
+                    on={selectedVariant === v.id}
+                    onClick={() => {
+                      setSelectedVariant(v.id);
+                      set("creativeTone", toneForVariant(v.id));
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -1210,164 +1311,167 @@ function WizardEditor({
         >
           {step === 1 ? (
             <>
-              <div>
-                <p className="label">Select existing property</p>
-                {properties.length === 0 ? (
-                  <p className="text-sm text-ink-mute">
-                    No saved properties yet — fill in the project details below.
-                  </p>
-                ) : (
+              <FormBlock letter="A" title="Property identity" hint="What you are selling and who builds it.">
+                <div>
+                  <p className="label">Select existing property</p>
+                  {properties.length === 0 ? (
+                    <p className="text-sm text-ink-mute">
+                      No saved properties yet — fill in the project details below.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {properties.map((p) => (
+                        <Chip
+                          key={p.id}
+                          label={p.name}
+                          on={brief.propertyId === p.id}
+                          onClick={() => applyProperty(p)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <p className="label">Property type</p>
                   <div className="flex flex-wrap gap-2">
-                    {properties.map((p) => (
-                      <Chip
-                        key={p.id}
-                        label={p.name}
-                        on={brief.propertyId === p.id}
-                        onClick={() => applyProperty(p)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div>
-                <p className="label">Property type</p>
-                <div className="flex flex-wrap gap-2">
-                  {PROPERTY_TYPES.map((t) => (
-                    <Chip key={t} label={t} on={brief.ptype === t} onClick={() => changeType(t)} />
-                  ))}
-                </div>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <label className="label" htmlFor="project">
-                    Project name
-                  </label>
-                  <input
-                    id="project"
-                    className="field"
-                    value={brief.project}
-                    onChange={(e) => set("project", e.target.value)}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="label" htmlFor="rera">
-                    RERA number (recommended)
-                  </label>
-                  <input
-                    id="rera"
-                    className="field"
-                    placeholder="Shown on the ad to build trust"
-                    value={brief.rera}
-                    onChange={(e) => set("rera", e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <label className="label" htmlFor="developer">
-                    Developer / builder name
-                  </label>
-                  <input
-                    id="developer"
-                    className="field"
-                    placeholder="e.g. VRS Group"
-                    value={brief.developer}
-                    onChange={(e) => set("developer", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="label" htmlFor="agentRera">
-                    Your agent RERA number (recommended)
-                  </label>
-                  <input
-                    id="agentRera"
-                    className="field"
-                    placeholder="For dealers and channel partners"
-                    value={brief.agentRera}
-                    onChange={(e) => set("agentRera", e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <p className="label">{sizeTitle}</p>
-                <div className="flex flex-wrap gap-2">
-                  {SIZE_OPTIONS[brief.ptype].map((t) => (
-                    <Chip key={t} label={t} on={brief.sizes.includes(t)} onClick={() => toggleList("sizes", t)} />
-                  ))}
-                </div>
-              </div>
-              {brief.ptype === "Villa" ? (
-                <div>
-                  <p className="label">Bedrooms (pick one or more)</p>
-                  <div className="flex flex-wrap gap-2">
-                    {VILLA_BHKS.map((t) => (
-                      <Chip key={t} label={t} on={brief.vBhk.includes(t)} onClick={() => toggleList("vBhk", t)} />
+                    {PROPERTY_TYPES.map((t) => (
+                      <Chip key={t} label={t} on={brief.ptype === t} onClick={() => changeType(t)} />
                     ))}
                   </div>
                 </div>
-              ) : null}
-
-              <div className="grid gap-4 md:grid-cols-4">
-                {brief.ptype === "Flat" || brief.ptype === "Commercial" ? (
-                  <>
-                    <NumField id="areaFrom" label={brief.ptype === "Flat" ? "Carpet area from (sq ft)" : "Area from (sq ft)"} value={brief.areaFrom} onChange={(v) => set("areaFrom", v)} />
-                    <NumField id="areaTo" label={brief.ptype === "Flat" ? "Carpet area up to (sq ft)" : "Area up to (sq ft)"} value={brief.areaTo} onChange={(v) => set("areaTo", v)} />
-                  </>
-                ) : null}
-                {brief.ptype === "Flat" || brief.ptype === "Villa" ? (
-                  <>
-                    <NumField id="price" label="Price from (₹ lakh)" value={brief.price} onChange={(v) => set("price", v)} />
-                    <NumField id="priceHigh" label="Price up to (₹ lakh)" value={brief.priceHigh} onChange={(v) => set("priceHigh", v)} />
-                  </>
-                ) : null}
-                {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
-                  <>
-                    <NumField id="rateFrom" label={brief.ptype === "Plot" ? "Rate from (₹ per gaj)" : "Rate from (₹ per sq ft)"} value={brief.rateFrom} onChange={(v) => set("rateFrom", v)} />
-                    <NumField id="rateTo" label={brief.ptype === "Plot" ? "Rate up to (₹ per gaj)" : "Rate up to (₹ per sq ft)"} value={brief.rateTo} onChange={(v) => set("rateTo", v)} />
-                  </>
-                ) : null}
-              </div>
-              {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
-                <p className="rounded-xl bg-mist/70 p-3 text-sm">Total price works out to {desc.priceRange}.</p>
-              ) : null}
-              {desc.rangeError ? (
-                <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">
-                  <strong>Check the range.</strong> {desc.rangeError}
-                </p>
-              ) : null}
-
-              <div className="space-y-3 rounded-xl border border-ink/10 bg-mist/40 p-4">
-                <p className="label mb-0">Area converter (gaj, sq ft, sq m, marla, kanal)</p>
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="w-36">
-                    <label className="label" htmlFor="convVal">
-                      Area
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="label" htmlFor="project">
+                      Project name
                     </label>
                     <input
-                      id="convVal"
-                      type="number"
-                      min={0}
+                      id="project"
                       className="field"
-                      value={convVal}
-                      onChange={(e) => setConvVal(e.target.value)}
+                      value={brief.project}
+                      onChange={(e) => set("project", e.target.value)}
+                      required
                     />
                   </div>
+                  <div>
+                    <label className="label" htmlFor="rera">
+                      RERA number (recommended)
+                    </label>
+                    <input
+                      id="rera"
+                      className="field"
+                      placeholder="Shown on the ad to build trust"
+                      value={brief.rera}
+                      onChange={(e) => set("rera", e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="label" htmlFor="developer">
+                      Developer / builder name
+                    </label>
+                    <input
+                      id="developer"
+                      className="field"
+                      placeholder="e.g. VRS Group"
+                      value={brief.developer}
+                      onChange={(e) => set("developer", e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="agentRera">
+                      Your agent RERA number (recommended)
+                    </label>
+                    <input
+                      id="agentRera"
+                      className="field"
+                      placeholder="For dealers and channel partners"
+                      value={brief.agentRera}
+                      onChange={(e) => set("agentRera", e.target.value)}
+                    />
+                  </div>
+                </div>
+              </FormBlock>
+
+              <FormBlock letter="B" title="Size & price" hint="Buyers filter by these first.">
+                <div>
+                  <p className="label">{sizeTitle}</p>
                   <div className="flex flex-wrap gap-2">
-                    {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
-                      <Chip key={u} label={u} on={convUnit === u} onClick={() => setConvUnit(u)} />
+                    {SIZE_OPTIONS[brief.ptype].map((t) => (
+                      <Chip key={t} label={t} on={brief.sizes.includes(t)} onClick={() => toggleList("sizes", t)} />
                     ))}
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-                  {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
-                    <div key={u} className="rounded-lg border border-ink/10 bg-white px-3 py-2">
-                      <p className="text-xs text-ink-mute">{u === "Gaj" ? "Gaj (sq yd)" : u}</p>
-                      <p className="text-base font-extrabold">{fmtConv(converted[u])}</p>
+                {brief.ptype === "Villa" ? (
+                  <div>
+                    <p className="label">Bedrooms (pick one or more)</p>
+                    <div className="flex flex-wrap gap-2">
+                      {VILLA_BHKS.map((t) => (
+                        <Chip key={t} label={t} on={brief.vBhk.includes(t)} onClick={() => toggleList("vBhk", t)} />
+                      ))}
                     </div>
-                  ))}
+                  </div>
+                ) : null}
+
+                <div className="grid gap-4 md:grid-cols-4">
+                  {brief.ptype === "Flat" || brief.ptype === "Commercial" ? (
+                    <>
+                      <NumField
+                        id="areaFrom"
+                        label={brief.ptype === "Flat" ? "Carpet area from (sq ft)" : "Area from (sq ft)"}
+                        value={brief.areaFrom}
+                        onChange={(v) => set("areaFrom", v)}
+                      />
+                      <NumField
+                        id="areaTo"
+                        label={brief.ptype === "Flat" ? "Carpet area up to (sq ft)" : "Area up to (sq ft)"}
+                        value={brief.areaTo}
+                        onChange={(v) => set("areaTo", v)}
+                      />
+                    </>
+                  ) : null}
+                  {brief.ptype === "Flat" || brief.ptype === "Villa" ? (
+                    <>
+                      <NumField
+                        id="price"
+                        label="Price from (₹ lakh)"
+                        value={brief.price}
+                        onChange={(v) => set("price", v)}
+                      />
+                      <NumField
+                        id="priceHigh"
+                        label="Price up to (₹ lakh)"
+                        value={brief.priceHigh}
+                        onChange={(v) => set("priceHigh", v)}
+                      />
+                    </>
+                  ) : null}
+                  {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
+                    <>
+                      <NumField
+                        id="rateFrom"
+                        label={brief.ptype === "Plot" ? "Rate from (₹ per gaj)" : "Rate from (₹ per sq ft)"}
+                        value={brief.rateFrom}
+                        onChange={(v) => set("rateFrom", v)}
+                      />
+                      <NumField
+                        id="rateTo"
+                        label={brief.ptype === "Plot" ? "Rate up to (₹ per gaj)" : "Rate up to (₹ per sq ft)"}
+                        value={brief.rateTo}
+                        onChange={(v) => set("rateTo", v)}
+                      />
+                    </>
+                  ) : null}
                 </div>
+                {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
+                  <p className="rounded-xl bg-mist/70 p-3 text-sm">Total price works out to {desc.priceRange}.</p>
+                ) : null}
+                {desc.rangeError ? (
+                  <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">
+                    <strong>Check the range.</strong> {desc.rangeError}
+                  </p>
+                ) : null}
+
                 {brief.ptype !== "Flat" ? (
                   <div>
                     <p className="label">Show area in the ad as</p>
@@ -1378,93 +1482,139 @@ function WizardEditor({
                     </div>
                   </div>
                 ) : null}
-                <p className="text-xs text-ink-mute">
-                  1 gaj = 1 sq yard = 9 sq ft. 1 marla = 272.25 sq ft. 1 kanal = 20 marla. Marla size can differ by area, so check local records.
-                </p>
-              </div>
 
-              <div>
-                <p className="label">{brief.ptype === "Plot" ? "Project status" : "Possession status"}</p>
-                <div className="flex flex-wrap gap-2">
-                  {(brief.ptype === "Plot" ? STATUSES_PLOT : STATUSES).map((t) => (
-                    <Chip
-                      key={t}
-                      label={t}
-                      on={brief.status === t}
-                      onClick={() => {
-                        set("status", t);
-                        const sug = suggestObjective({ status: t, offer: brief.offer, ptype: brief.ptype });
+                <details className="rounded-xl border border-ink/10 bg-mist/40 p-4">
+                  <summary className="cursor-pointer select-none text-sm font-semibold text-signal-dim">
+                    Area converter (gaj, sq ft, sq m, marla, kanal)
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div className="w-36">
+                        <label className="label" htmlFor="convVal">
+                          Area
+                        </label>
+                        <input
+                          id="convVal"
+                          type="number"
+                          min={0}
+                          className="field"
+                          value={convVal}
+                          onChange={(e) => setConvVal(e.target.value)}
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
+                          <Chip key={u} label={u} on={convUnit === u} onClick={() => setConvUnit(u)} />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+                      {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
+                        <div key={u} className="rounded-lg border border-ink/10 bg-white px-3 py-2">
+                          <p className="text-xs text-ink-mute">{u === "Gaj" ? "Gaj (sq yd)" : u}</p>
+                          <p className="text-base font-extrabold">{fmtConv(converted[u])}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-xs text-ink-mute">
+                      1 gaj = 1 sq yard = 9 sq ft. 1 marla = 272.25 sq ft. 1 kanal = 20 marla. Marla size can differ by
+                      area, so check local records.
+                    </p>
+                  </div>
+                </details>
+              </FormBlock>
+
+              <FormBlock
+                letter="C"
+                title="Status & offer"
+                hint="An offer with an end date gives buyers a reason to act now."
+              >
+                <div>
+                  <p className="label">{brief.ptype === "Plot" ? "Project status" : "Possession status"}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(brief.ptype === "Plot" ? STATUSES_PLOT : STATUSES).map((t) => (
+                      <Chip
+                        key={t}
+                        label={t}
+                        on={brief.status === t}
+                        onClick={() => {
+                          set("status", t);
+                          const sug = suggestObjective({
+                            status: t,
+                            offer: brief.offer,
+                            ptype: brief.ptype,
+                          });
+                          set("goalAiSuggested", sug);
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                {brief.status === "Pre-launch" && !brief.rera.trim() ? (
+                  <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                    <strong>Tip:</strong> For pre-launch projects, add the RERA number if you have one. Collecting leads
+                    before registration can break RERA rules, so check with your builder.
+                  </p>
+                ) : null}
+
+                <div className="grid gap-4 md:grid-cols-3">
+                  <div className="md:col-span-2">
+                    <label className="label" htmlFor="offer">
+                      Special offer (optional)
+                    </label>
+                    <input
+                      id="offer"
+                      className="field"
+                      placeholder="e.g. Free registry"
+                      value={brief.offer}
+                      onChange={(e) => {
+                        set("offer", e.target.value);
+                        const sug = suggestObjective({
+                          status: brief.status,
+                          offer: e.target.value,
+                          ptype: brief.ptype,
+                        });
                         set("goalAiSuggested", sug);
                       }}
                     />
-                  ))}
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="offerEnd">
+                      Offer valid till
+                    </label>
+                    <input
+                      id="offerEnd"
+                      type="date"
+                      className="field"
+                      value={brief.offerEnd}
+                      onChange={(e) => set("offerEnd", e.target.value)}
+                    />
+                  </div>
                 </div>
-              </div>
-              {brief.status === "Pre-launch" && !brief.rera.trim() ? (
-                <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-                  <strong>Tip:</strong> For pre-launch projects, add the RERA number if you have one. Collecting leads before registration can break RERA rules, so check with your builder.
-                </p>
-              ) : null}
+              </FormBlock>
 
-              <div className="grid gap-4 md:grid-cols-3">
-                <div className="md:col-span-2">
-                  <label className="label" htmlFor="offer">
-                    Special offer (optional)
+              <FormBlock letter="D" title="Location & amenities" hint="These appear in the ad as 📍 and ✨ lines.">
+                <div>
+                  <label className="label" htmlFor="landmarks">
+                    Nearby landmarks (up to 3)
                   </label>
                   <input
-                    id="offer"
+                    id="landmarks"
                     className="field"
-                    placeholder="e.g. Free registry"
-                    value={brief.offer}
-                    onChange={(e) => {
-                      set("offer", e.target.value);
-                      const sug = suggestObjective({
-                        status: brief.status,
-                        offer: e.target.value,
-                        ptype: brief.ptype,
-                      });
-                      set("goalAiSuggested", sug);
-                    }}
+                    placeholder="e.g. Highway, Govt. school, Bus stand"
+                    value={brief.landmarks}
+                    onChange={(e) => set("landmarks", e.target.value)}
                   />
                 </div>
                 <div>
-                  <label className="label" htmlFor="offerEnd">
-                    Offer valid till
-                  </label>
-                  <input
-                    id="offerEnd"
-                    type="date"
-                    className="field"
-                    value={brief.offerEnd}
-                    onChange={(e) => set("offerEnd", e.target.value)}
-                  />
+                  <p className="label">Verified amenities & selling points (up to 3)</p>
+                  <div className="flex flex-wrap gap-2">
+                    {FEATURES_BY_TYPE[brief.ptype].map((t) => (
+                      <Chip key={t} label={t} on={brief.feats.includes(t)} onClick={() => toggleFeat(t)} />
+                    ))}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <label className="label" htmlFor="landmarks">
-                  Nearby landmarks (up to 3)
-                </label>
-                <input
-                  id="landmarks"
-                  className="field"
-                  placeholder="e.g. Highway, Govt. school, Bus stand"
-                  value={brief.landmarks}
-                  onChange={(e) => set("landmarks", e.target.value)}
-                />
-              </div>
-              <div>
-                <p className="label">Verified amenities & selling points (up to 3)</p>
-                <div className="flex flex-wrap gap-2">
-                  {FEATURES_BY_TYPE[brief.ptype].map((t) => (
-                    <Chip
-                      key={t}
-                      label={t}
-                      on={brief.feats.includes(t)}
-                      onClick={() => toggleFeat(t)}
-                    />
-                  ))}
-                </div>
-              </div>
+              </FormBlock>
             </>
           ) : null}
 
@@ -1757,7 +1907,15 @@ function WizardEditor({
                     <p className="label">Tone of the copy</p>
                     <div className="flex flex-wrap gap-2">
                       {COPY_TONES.map((t) => (
-                        <Chip key={t} label={t} on={brief.creativeTone === t} onClick={() => set("creativeTone", t)} />
+                        <Chip
+                          key={t.id}
+                          label={t.label}
+                          on={normalizeTone(brief.creativeTone) === t.id}
+                          onClick={() => {
+                            set("creativeTone", t.id);
+                            setSelectedVariant(t.variant);
+                          }}
+                        />
                       ))}
                     </div>
                   </div>
@@ -1853,7 +2011,7 @@ function WizardEditor({
               <p className="text-sm font-semibold">
                 {regions.length
                   ? `${regions.length} mapped region(s)`
-                  : `${brief.city} (add regions in step 3)`}
+                  : "No location yet (pick one in step 3)"}
               </p>
             </div>
             <div className="rounded-xl bg-mist/70 p-3">

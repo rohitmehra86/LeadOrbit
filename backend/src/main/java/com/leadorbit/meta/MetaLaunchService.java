@@ -371,9 +371,14 @@ public class MetaLaunchService {
         "{\"pixel_id\":\""
             + escapeJson(conn.pixelId())
             + "\",\"custom_event_type\":\"LEAD\"}");
-    String adsetId = graph.createObject(act + "/adsets", conn.accessToken(), adsetBody);
-
+    String adsetId;
     String imageHash = null;
+    String adId;
+    // Anything failing after the campaign exists would leave an empty PAUSED campaign in the
+    // customer's ad account (one per retry). Roll it back so a retry starts clean.
+    try {
+    adsetId = graph.createObject(act + "/adsets", conn.accessToken(), adsetBody);
+
     if (imageBase64 != null && !imageBase64.isBlank()) {
       imageHash = graph.uploadAdImage(act, conn.accessToken(), imageBase64, imageName);
     }
@@ -407,7 +412,7 @@ public class MetaLaunchService {
     }
     String creativeId = graph.createObject(act + "/adcreatives", conn.accessToken(), creativeBody);
 
-    String adId =
+    adId =
         graph.createObject(
             act + "/ads",
             conn.accessToken(),
@@ -420,6 +425,17 @@ public class MetaLaunchService {
                 "{\"creative_id\":\"" + creativeId + "\"}",
                 "status",
                 "PAUSED"));
+    } catch (Exception e) {
+      if (!graph.deleteObject(campaignId, conn.accessToken())) {
+        throw new IllegalStateException(
+            e.getMessage()
+                + " — Note: an empty paused campaign may remain in Ads Manager (ID "
+                + campaignId
+                + "). You can delete it there.",
+            e);
+      }
+      throw e;
+    }
 
     Map<String, Object> saved = new LinkedHashMap<>(plan);
     saved.remove("imageBase64"); // don't persist large blobs
@@ -636,38 +652,42 @@ public class MetaLaunchService {
   @SuppressWarnings("unchecked")
   public static String buildTargetingJson(
       Map<String, Object> plan, String country, boolean housingCategory) {
-    StringBuilder geo = new StringBuilder("{\"countries\":[\"" + escapeJson(country) + "\"]");
-    Object targeting = plan.get("metaTargeting");
-    if (targeting instanceof Map<?, ?> tm) {
-      Object geoLoc = tm.get("geoLocations");
-      if (geoLoc instanceof Map<?, ?> gl) {
-        Object customs = gl.get("custom_locations");
-        if (customs instanceof java.util.List<?> list && !list.isEmpty()) {
-          geo.append(",\"custom_locations\":[");
-          boolean first = true;
-          for (Object item : list) {
-            if (!(item instanceof Map<?, ?> loc)) continue;
-            if (!first) geo.append(',');
-            first = false;
-            geo.append('{')
-                .append("\"latitude\":")
-                .append(loc.get("latitude"))
-                .append(",\"longitude\":")
-                .append(loc.get("longitude"))
-                .append(",\"radius\":")
-                .append(loc.get("radius"))
-                .append(",\"distance_unit\":\"")
-                .append(
-                    escapeJson(
-                        String.valueOf(
-                            loc.get("distance_unit") == null
-                                ? "kilometer"
-                                : loc.get("distance_unit"))))
-                .append("\"}");
-          }
-          geo.append(']');
+    // Meta rejects overlapping locations (error 100 / 1487756): a country plus a radius inside it
+    // overlaps. So the map's areas are sent alone; the whole country only when no areas exist.
+    java.util.List<Map<?, ?>> customs = new java.util.ArrayList<>();
+    if (plan.get("metaTargeting") instanceof Map<?, ?> tm
+        && tm.get("geoLocations") instanceof Map<?, ?> gl
+        && gl.get("custom_locations") instanceof java.util.List<?> list) {
+      for (Object item : list) {
+        if (item instanceof Map<?, ?> loc && loc.get("latitude") != null && loc.get("longitude") != null) {
+          customs.add(loc);
         }
       }
+    }
+    StringBuilder geo = new StringBuilder("{");
+    if (customs.isEmpty()) {
+      geo.append("\"countries\":[\"").append(escapeJson(country)).append("\"]");
+    } else {
+      geo.append("\"custom_locations\":[");
+      boolean first = true;
+      for (Map<?, ?> loc : customs) {
+        if (!first) geo.append(',');
+        first = false;
+        geo.append('{')
+            .append("\"latitude\":")
+            .append(loc.get("latitude"))
+            .append(",\"longitude\":")
+            .append(loc.get("longitude"))
+            .append(",\"radius\":")
+            .append(loc.get("radius"))
+            .append(",\"distance_unit\":\"")
+            .append(
+                escapeJson(
+                    String.valueOf(
+                        loc.get("distance_unit") == null ? "kilometer" : loc.get("distance_unit"))))
+            .append("\"}");
+      }
+      geo.append(']');
     }
     geo.append('}');
     // Housing: do not send age/gender demographic targeting that violates Special Ad Category rules.

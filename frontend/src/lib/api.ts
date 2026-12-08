@@ -10,11 +10,14 @@ const DEFAULT_TIMEOUT_MS = 45000;
 export class ApiError extends Error {
   status: number;
   title: string;
+  /** Full problem body, for endpoints that add fields (e.g. launch `fix` / `technical`). */
+  body: Record<string, unknown>;
 
-  constructor(status: number, title: string, detail: string) {
+  constructor(status: number, title: string, detail: string, body: Record<string, unknown> = {}) {
     super(detail);
     this.status = status;
     this.title = title;
+    this.body = body;
   }
 }
 
@@ -81,6 +84,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       res.status,
       obj.title || "Request failed",
       obj.detail || obj.message || res.statusText,
+      typeof data === "object" && data ? (data as Record<string, unknown>) : {},
     );
   }
 

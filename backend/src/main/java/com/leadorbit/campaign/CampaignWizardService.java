@@ -110,26 +110,49 @@ public class CampaignWizardService {
     String kind = goalKind(goal);
     String ctaLabel = ctaLabel(goal);
     String metaCta = toMetaCta(ctaLabel);
-    String offerTxt = offerText(offer, offerEnd);
-    String closing = closingFor(kind, tone);
-    String featTxt = feats.isEmpty() ? "" : String.join(", ", feats) + ". ";
-    String near = landmarks.isBlank() ? "" : "Near " + landmarks + ". ";
-    String buyerLine =
-        "NRI".equals(buyer)
-            ? "Video tour and remote booking support. "
-            : "Investor".equals(buyer)
-                ? "Fast-developing location. "
-                : ("flats".equals(d.noun()) || "villas".equals(d.noun()))
-                    ? "Easy home loan support. "
-                    : "Clear title and easy registry. ";
-    String primary =
-        status + " " + d.noun() + " by " + project + ". " + featTxt + near + d.hook() + offerTxt + buyerLine + closing;
-    String headline = headlineFor(kind, d, city, project);
-    String reraLine = reraLine(rera, agentRera);
-    String description =
-        reraLine.isBlank()
-            ? "Enquire for details, pricing and a callback today."
-            : reraLine + ". Enquire for details and pricing.";
+    // Same copy rules as campaignWizard.ts (captionFor / headlineFor / descriptionFor), so the
+    // published ad matches the preview.
+    Copy copy =
+        new Copy(
+            project,
+            str(brief.get("developer"), ""),
+            city.equals("India") ? "your area" : city,
+            status,
+            landmarks,
+            feats,
+            offer,
+            offerEnd,
+            reraLine(rera, agentRera),
+            !rera.isBlank(),
+            kind,
+            d);
+    List<Map<String, Object>> variants = new ArrayList<>();
+    String[][] tones = {
+      {"A", "family", "Family", "#1c8f86"},
+      {"B", "urgent", "Urgent offer", "#c2562b"},
+      {"C", "investment", "Investment", "#2a7da8"}
+    };
+    String mainId = variantForTone(tone);
+    Map<String, Object> main = null;
+    for (String[] t : tones) {
+      Map<String, Object> v =
+          variant(
+              t[0],
+              t[2],
+              copy.caption(t[1]),
+              copy.headline(t[1]),
+              copy.description(t[1]),
+              ctaLabel,
+              metaCta,
+              t[3]);
+      variants.add(v);
+      if (t[0].equals(mainId)) {
+        main = v;
+      }
+    }
+    String primary = String.valueOf(main.get("primaryText"));
+    String headline = String.valueOf(main.get("headline"));
+    String description = String.valueOf(main.get("description"));
     String campaignName = project + " – " + ptype + " – " + city + " – " + goalShort(goal);
     int total = lifetime ? budget : budget * 30;
     int[] cpl = seededCpl(ptype, d.fromLakh());
@@ -147,48 +170,6 @@ public class CampaignWizardService {
             + (nri
                 ? "NRI mode adds UK, Canada, Australia, UAE. For the US and Canada, Meta's housing rules lock age, gender and lookalike targeting."
                 : "Retargeting of video viewers is added after launch.");
-
-    List<Map<String, Object>> variants = new ArrayList<>();
-    variants.add(
-        variant(
-            "A",
-            "COPY A · " + goalShort(goal).toUpperCase(Locale.ROOT),
-            primary,
-            headline,
-            description,
-            ctaLabel,
-            metaCta,
-            "#1c8f86"));
-    variants.add(
-        variant(
-            "B",
-            "COPY B · PRICE",
-            d.unit()
-                + " in "
-                + city
-                + ". "
-                + d.area()
-                + ". "
-                + d.priceHeadline()
-                + ". "
-                + offerTxt
-                + "Message us to see price and plan.",
-            d.priceHeadline(),
-            description,
-            "Get Quote",
-            "GET_QUOTE",
-            "#2a7da8"));
-    String feat0 = feats.isEmpty() ? "A good location" : feats.get(0);
-    variants.add(
-        variant(
-            "C",
-            "COPY C · LOCAL PROOF",
-            "People in " + city + " are looking at " + project + ". " + feat0 + ". " + closing,
-            capitalize(d.noun()) + " in " + city + " worth a look",
-            description,
-            "Book Now",
-            "SIGN_UP",
-            "#7a5aa8"));
 
     boolean hasRera = !rera.isBlank();
     List<Map<String, Object>> checks = new ArrayList<>();
@@ -520,19 +501,163 @@ public class CampaignWizardService {
     return offer + till + ". ";
   }
 
-  private static String closingFor(String kind, String tone) {
-    if ("visits".equals(kind)) {
-      return "family-oriented".equals(tone)
-          ? "Bring your family for a free site visit this weekend."
-          : "Book a free site visit this weekend.";
-    }
+  static final int HEADLINE_MAX = 40;
+  static final int DESCRIPTION_MAX = 30;
+
+  /** Old tone names from saved drafts map onto family / urgent / investment. */
+  static String normalizeTone(String tone) {
     return switch (tone) {
-      case "premium" -> "Request a private viewing today.";
-      case "modern" -> "Tap to see plans and price.";
-      case "family-oriented" -> "Bring your family for a free site visit.";
-      case "investment-focused" -> "Check the location and growth plans.";
-      default -> "Share your number and we call you today.";
+      case "family", "urgent", "investment" -> tone;
+      case "investment-focused" -> "investment";
+      default -> "family";
     };
+  }
+
+  static String variantForTone(String tone) {
+    return switch (normalizeTone(tone)) {
+      case "urgent" -> "B";
+      case "investment" -> "C";
+      default -> "A";
+    };
+  }
+
+  /** The first option that fits {@code max}; otherwise the first option cut at its last whole word. */
+  static String fitText(List<String> options, int max) {
+    List<String> clean = new ArrayList<>();
+    for (String o : options) {
+      String c = o == null ? "" : o.replaceAll("\\s+", " ").trim();
+      if (!c.isEmpty()) {
+        clean.add(c);
+      }
+    }
+    for (String c : clean) {
+      if (c.length() <= max) {
+        return c;
+      }
+    }
+    String first = clean.isEmpty() ? "" : clean.get(0);
+    String cut = first.substring(0, Math.min(first.length(), max + 1));
+    int space = cut.lastIndexOf(' ');
+    String out = space > max / 2 ? cut.substring(0, space) : first.substring(0, Math.min(first.length(), max));
+    return out.replaceAll("[\\s·:,&|-]+$", "");
+  }
+
+  /** Ad text per tone. Mirrors captionFor / headlineFor / descriptionFor in campaignWizard.ts. */
+  private record Copy(
+      String project,
+      String developer,
+      String city,
+      String status,
+      String landmarks,
+      List<String> feats,
+      String offer,
+      String offerEnd,
+      String reraLine,
+      boolean hasRera,
+      String kind,
+      Desc d) {
+
+    String caption(String tone) {
+      String near = landmarks.isBlank() ? "" : "📍 Near " + landmarks;
+      String featTxt = String.join(", ", feats.subList(0, Math.min(3, feats.size())));
+      String amenities = featTxt.isEmpty() ? "" : "✨ " + featTxt;
+      String spots = near.isEmpty() || amenities.isEmpty() ? near + amenities : near + " | " + amenities;
+      String closing = closing(tone);
+      List<String> lines =
+          List.of(
+              hook(tone),
+              d.unit() + " in " + city + " · " + d.area(),
+              d.priceHeadline() + " · " + status,
+              spots,
+              offer.isBlank() ? "" : "🎁 " + offerText(offer, offerEnd).trim(),
+              reraLine.isBlank() ? closing : reraLine + " · " + closing);
+      List<String> kept = new ArrayList<>();
+      for (String l : lines) {
+        if (!l.isBlank()) {
+          kept.add(l);
+        }
+      }
+      return String.join("\n", kept);
+    }
+
+    private String hook(String tone) {
+      String by = developer.isBlank() ? "" : " By " + developer + ".";
+      String hook;
+      if ("urgent".equals(tone)) {
+        hook = offer.isBlank() ? "Last few units left at " + project + "!" : "Limited-period offer at " + project + "!";
+      } else if ("investment".equals(tone)) {
+        hook = "A smart investment: " + project + ".";
+      } else if ("plots".equals(d.noun())) {
+        hook = "Build your family's dream home at " + project + ".";
+      } else if ("commercial spaces".equals(d.noun())) {
+        hook = "A place to grow your business: " + project + ".";
+      } else {
+        hook = "Your family's next home: " + project + ".";
+      }
+      return hook + by;
+    }
+
+    private String closing(String tone) {
+      boolean visits = "visits".equals(kind);
+      if ("urgent".equals(tone)) {
+        return visits ? "Book your site visit today." : "Enquire now before it ends.";
+      }
+      if ("investment".equals(tone)) {
+        return visits ? "Visit the site and see the growth." : "Get the price list and payment plan.";
+      }
+      return visits ? "Bring your family for a free site visit." : "Tap below and we'll call you today.";
+    }
+
+    String headline(String tone) {
+      String unit = d.unit();
+      String noun = capitalize(d.noun());
+      if ("urgent".equals(tone)) {
+        return fitText(
+            List.of("Last few " + unit + " in " + city, "Last few " + unit + " left", "Last few " + d.noun() + " left"),
+            HEADLINE_MAX);
+      }
+      if ("investment".equals(tone)) {
+        String from = money(d.fromLakh());
+        return fitText(List.of(unit + " from " + from, noun + " from " + from, noun + " in " + city), HEADLINE_MAX);
+      }
+      return switch (kind) {
+        case "visits" ->
+            fitText(
+                List.of(unit + " in " + city + ": Visit Today", unit + " in " + city, "Visit " + project, unit),
+                HEADLINE_MAX);
+        case "launch" -> fitText(List.of("Now launching: " + project, unit + " in " + city, unit), HEADLINE_MAX);
+        default -> fitText(List.of(unit + " in " + city, noun + " in " + city, unit), HEADLINE_MAX);
+      };
+    }
+
+    String description(String tone) {
+      if ("urgent".equals(tone)) {
+        String till = offer.isBlank() ? "" : offerTill(offerEnd);
+        return fitText(
+            List.of(till.isEmpty() ? "" : "Offer till " + till + " · Call now", "Few units left · Call now"),
+            DESCRIPTION_MAX);
+      }
+      if ("investment".equals(tone)) {
+        boolean home = "flats".equals(d.noun()) || "villas".equals(d.noun());
+        return fitText(
+            List.of(
+                home ? "EMI from " + emiFromLakh(String.valueOf(d.fromLakh())) + "/month" : "",
+                "Clear title · Easy registry"),
+            DESCRIPTION_MAX);
+      }
+      return fitText(
+          List.of(hasRera ? "RERA registered · Enquire now" : "", "Free site visit · Call today"),
+          DESCRIPTION_MAX);
+    }
+  }
+
+  private static String offerTill(String offerEnd) {
+    try {
+      return java.time.LocalDate.parse(offerEnd)
+          .format(java.time.format.DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("en-IN")));
+    } catch (Exception e) {
+      return "";
+    }
   }
 
   private static String reraLine(String rera, String agentRera) {
@@ -766,15 +891,6 @@ public class CampaignWizardService {
       case "launch", "awareness" -> "Learn More";
       case "offer" -> "Call Now";
       default -> "Get Quote";
-    };
-  }
-
-  private static String headlineFor(String kind, Desc d, String city, String project) {
-    return switch (kind) {
-      case "visits" -> d.unit() + " in " + city + ": Book a Site Visit";
-      case "launch" -> "Now launching in " + city + ": " + project;
-      case "offer" -> "Last few " + d.unit() + " in " + city;
-      default -> d.unit() + " in " + city + " from " + money(d.fromLakh());
     };
   }
 

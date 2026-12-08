@@ -36,6 +36,22 @@ public class ApiExceptionHandler {
     return problem(HttpStatus.BAD_REQUEST, "Validation Error", detail);
   }
 
+  /** Launch failures: plain message + which wizard step fixes it + raw Meta details for support. */
+  @ExceptionHandler(com.leadorbit.meta.MetaLaunchProblem.class)
+  public ResponseEntity<Map<String, Object>> launchProblem(com.leadorbit.meta.MetaLaunchProblem ex) {
+    Map<String, Object> body = new java.util.LinkedHashMap<>();
+    body.put("type", "https://leadorbit.dev/problems/launch");
+    body.put("title", "Could not publish");
+    body.put("status", HttpStatus.CONFLICT.value());
+    body.put("detail", ErrorSanitizer.sanitize(ex.getMessage()));
+    body.put("fix", ex.fix());
+    String technical = ex.technical();
+    body.put("technical", technical == null || technical.isBlank() ? "" : ErrorSanitizer.sanitize(technical));
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .header("Content-Type", "application/problem+json")
+        .body(body);
+  }
+
   @ExceptionHandler(IllegalStateException.class)
   public ResponseEntity<Map<String, Object>> illegalState(IllegalStateException ex) {
     return problem(HttpStatus.CONFLICT, "Conflict", ErrorSanitizer.sanitize(ex.getMessage()));

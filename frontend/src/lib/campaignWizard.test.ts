@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { buildPack, defaultBrief, formatDisplayRange, formatTime12, scheduleCheck } from "./campaignWizard";
+import {
+  DESCRIPTION_MAX,
+  GOALS,
+  HEADLINE_MAX,
+  PROPERTY_TYPES,
+  buildPack,
+  defaultBrief,
+  fitText,
+  formatDisplayRange,
+  formatTime12,
+  normalizeTone,
+  scheduleCheck,
+} from "./campaignWizard";
 
 /** 8 Dec 2026, 10:00 IST. */
 const NOW = Date.parse("2026-12-08T10:00:00+05:30");
@@ -51,5 +63,67 @@ describe("city", () => {
     expect(blank).not.toMatch(/Pune/);
     expect(blank).toMatch(/your area/);
     expect(allText(buildPack({ ...b, city: "Rajpura" }))).toMatch(/Rajpura/);
+  });
+});
+
+describe("ad copy", () => {
+  const rich = {
+    ...defaultBrief(),
+    project: "Green Valley Heights Residency",
+    developer: "Sunrise Builders",
+    rera: "PBRERA-SAS80-PR0123",
+    city: "Sahibzada Ajit Singh Nagar",
+    price: "45",
+    priceHigh: "90",
+    landmarks: "Airport Road, Chandigarh University",
+    feats: ["Gated society", "Clubhouse", "Power backup", "Park"],
+    offer: "Free modular kitchen",
+    offerEnd: "2026-12-31",
+  };
+
+  it("keeps every headline within 40 and every description within 30 characters", () => {
+    for (const ptype of PROPERTY_TYPES) {
+      for (const goal of GOALS) {
+        const pack = buildPack({ ...rich, ptype, goal, rateFrom: "25000", rateTo: "32000", areaFrom: "900", areaTo: "1500" });
+        for (const v of pack.variants) {
+          expect(v.headline.length, v.headline).toBeLessThanOrEqual(HEADLINE_MAX);
+          expect(v.description.length, v.description).toBeLessThanOrEqual(DESCRIPTION_MAX);
+          expect(v.headline).not.toMatch(/[\s·:,&|-]$/);
+        }
+      }
+    }
+  });
+
+  it("offers Family, Urgent offer and Investment versions", () => {
+    expect(buildPack(rich).variants.map((v) => [v.id, v.tag])).toEqual([
+      ["A", "Family"],
+      ["B", "Urgent offer"],
+      ["C", "Investment"],
+    ]);
+  });
+
+  it("builds a line-by-line caption with developer, landmarks, amenities, offer and RERA", () => {
+    const lines = buildPack(rich).variants[0].primaryText.split("\n");
+    expect(lines[0]).toBe("Your family's next home: Green Valley Heights Residency. By Sunrise Builders.");
+    expect(lines).toContain("📍 Near Airport Road, Chandigarh University | ✨ Gated society, Clubhouse, Power backup");
+    expect(lines.some((l) => l.startsWith("🎁 Free modular kitchen (till 31 Dec)"))).toBe(true);
+    expect(lines[lines.length - 1]).toMatch(/^RERA: PBRERA-SAS80-PR0123 · /);
+  });
+
+  it("drops empty lines when optional details are missing", () => {
+    const text = buildPack({ ...rich, developer: "", landmarks: "", feats: [], offer: "", rera: "" }).variants[1].primaryText;
+    expect(text).not.toMatch(/By |📍|✨|🎁|RERA|\n\n/);
+    expect(text.split("\n")[0]).toBe("Last few units left at Green Valley Heights Residency!");
+  });
+
+  it("uses the chosen tone for the main copy and maps old tone names", () => {
+    expect(buildPack({ ...rich, creativeTone: "investment" }).headline).toBe(buildPack(rich).variants[2].headline);
+    expect(normalizeTone("professional")).toBe("family");
+    expect(normalizeTone("investment-focused")).toBe("investment");
+  });
+
+  it("fitText falls back, then cuts at a whole word", () => {
+    expect(fitText(["a long headline that will not fit", "short"], 10)).toBe("short");
+    expect(fitText(["Premium flats near the airport road"], 20)).toBe("Premium flats near");
   });
 });

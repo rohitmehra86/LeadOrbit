@@ -243,7 +243,7 @@ export function defaultBrief(): WizardBrief {
     currency: "INR",
     campaignName: "",
     autoCreative: true,
-    creativeTone: "professional",
+    creativeTone: "family",
     waOn: true,
     waPhone: "",
     hours: "10am–7pm",
@@ -519,45 +519,127 @@ function offerText(b: WizardBrief): string {
   return `${b.offer.trim()}${till}. `;
 }
 
-function closingFor(b: WizardBrief): string {
-  const kind = goalKind(b.goal);
-  if (kind === "visits") return b.creativeTone === "family-oriented" ? "Bring your family for a free site visit this weekend." : "Book a free site visit this weekend.";
-  return (
-    {
-      professional: "Share your number and we call you today.",
-      premium: "Request a private viewing today.",
-      modern: "Tap to see plans and price.",
-      "family-oriented": "Bring your family for a free site visit.",
-      "investment-focused": "Check the location and growth plans.",
-    }[b.creativeTone] || "Share your number and we call you today."
-  );
+/** Meta shows about 40 characters of a headline and 30 of a description before cutting them off. */
+export const HEADLINE_MAX = 40;
+export const DESCRIPTION_MAX = 30;
+
+/** Copy tones. Each tone is one ad text version (A, B, C) the dealer can pick. */
+export const COPY_TONES = [
+  { id: "family", label: "Family", variant: "A" },
+  { id: "urgent", label: "Urgent offer", variant: "B" },
+  { id: "investment", label: "Investment", variant: "C" },
+] as const;
+export type CopyTone = (typeof COPY_TONES)[number]["id"];
+
+/** Maps old tone names (professional, premium, …) from saved drafts to the current three. */
+export function normalizeTone(tone: string): CopyTone {
+  if (tone === "family" || tone === "urgent" || tone === "investment") return tone;
+  if (tone === "investment-focused") return "investment";
+  return "family";
 }
 
-function buyerLine(b: WizardBrief, d: PropertyDescription): string {
-  const first = buyersOf(b)[0];
-  if (first === "NRI") return "Video tour and remote booking support. ";
-  if (first === "Investor") return "Fast-developing location. ";
-  return d.noun === "flats" || d.noun === "villas" ? "Easy home loan support. " : "Clear title and easy registry. ";
+export function variantForTone(tone: string): string {
+  const t = normalizeTone(tone);
+  return COPY_TONES.find((x) => x.id === t)?.variant || "A";
 }
 
-function headlineFor(brief: WizardBrief, d: PropertyDescription): string {
-  const { city, project } = brief;
-  switch (goalKind(brief.goal)) {
+export function toneForVariant(id: string): CopyTone {
+  return COPY_TONES.find((x) => x.variant === id)?.id || "family";
+}
+
+/** The first option that fits `max`; otherwise the first option cut at its last whole word. */
+export function fitText(options: string[], max: number): string {
+  const clean = options.map((o) => o.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const fit = clean.find((o) => o.length <= max);
+  if (fit) return fit;
+  const first = clean[0] || "";
+  const cut = first.slice(0, max + 1);
+  const space = cut.lastIndexOf(" ");
+  const out = space > max / 2 ? cut.slice(0, space) : first.slice(0, max);
+  return out.replace(/[\s·:,&|-]+$/, "");
+}
+
+function offerTill(b: WizardBrief): string {
+  const d = parseLocal(b.offerEnd);
+  return d ? d.toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
+}
+
+function hookFor(tone: CopyTone, b: WizardBrief, d: PropertyDescription): string {
+  const p = b.project.trim();
+  const by = b.developer.trim() ? ` By ${b.developer.trim()}.` : "";
+  let hook: string;
+  if (tone === "urgent") {
+    hook = b.offer.trim() ? `Limited-period offer at ${p}!` : `Last few units left at ${p}!`;
+  } else if (tone === "investment") {
+    hook = `A smart investment: ${p}.`;
+  } else if (d.noun === "plots") {
+    hook = `Build your family's dream home at ${p}.`;
+  } else if (d.noun === "commercial spaces") {
+    hook = `A place to grow your business: ${p}.`;
+  } else {
+    hook = `Your family's next home: ${p}.`;
+  }
+  return hook + by;
+}
+
+function closingFor(tone: CopyTone, b: WizardBrief): string {
+  const visits = goalKind(b.goal) === "visits";
+  if (tone === "urgent") return visits ? "Book your site visit today." : "Enquire now before it ends.";
+  if (tone === "investment") return visits ? "Visit the site and see the growth." : "Get the price list and payment plan.";
+  return visits ? "Bring your family for a free site visit." : "Tap below and we'll call you today.";
+}
+
+/**
+ * The ad caption, one idea per line (empty lines dropped):
+ * hook (+ developer) · type, city and area · price and status · 📍 landmarks | ✨ amenities ·
+ * 🎁 offer · RERA and call to action.
+ */
+export function captionFor(tone: CopyTone, b: WizardBrief, d: PropertyDescription): string {
+  const near = b.landmarks.trim() ? `📍 Near ${b.landmarks.trim()}` : "";
+  const feats = b.feats.slice(0, 3).join(", ");
+  const amenities = feats ? `✨ ${feats}` : "";
+  const lines = [
+    hookFor(tone, b, d),
+    `${d.unit} in ${b.city} · ${d.area}`,
+    `${d.priceHeadline} · ${b.status}`,
+    [near, amenities].filter(Boolean).join(" | "),
+    b.offer.trim() ? `🎁 ${offerText(b).trim()}` : "",
+    [reraLine(b), closingFor(tone, b)].filter(Boolean).join(" · "),
+  ];
+  return lines.filter((l) => l.trim()).join("\n");
+}
+
+export function headlineFor(tone: CopyTone, b: WizardBrief, d: PropertyDescription): string {
+  const { city, project } = b;
+  const unit = d.unit;
+  const noun = cap(d.noun);
+  if (tone === "urgent") {
+    return fitText([`Last few ${unit} in ${city}`, `Last few ${unit} left`, `Last few ${d.noun} left`], HEADLINE_MAX);
+  }
+  if (tone === "investment") {
+    const from = money(d.fromLakh);
+    return fitText([`${unit} from ${from}`, `${noun} from ${from}`, `${noun} in ${city}`], HEADLINE_MAX);
+  }
+  switch (goalKind(b.goal)) {
     case "visits":
-      return `${d.unit} in ${city}: Book a Site Visit`;
+      return fitText([`${unit} in ${city}: Visit Today`, `${unit} in ${city}`, `Visit ${project}`, unit], HEADLINE_MAX);
     case "launch":
-      return `Now launching in ${city}: ${project}`;
-    case "offer":
-      return `Last few ${d.unit} in ${city}`;
+      return fitText([`Now launching: ${project}`, `${unit} in ${city}`, unit], HEADLINE_MAX);
     default:
-      return `${d.unit} in ${city} from ${money(d.fromLakh)}`;
+      return fitText([`${unit} in ${city}`, `${noun} in ${city}`, unit], HEADLINE_MAX);
   }
 }
 
-function primaryFor(brief: WizardBrief, d: PropertyDescription): string {
-  const feats = brief.feats.length ? `${brief.feats.join(", ")}. ` : "";
-  const near = brief.landmarks.trim() ? `Near ${brief.landmarks.trim()}. ` : "";
-  return `${brief.status} ${d.noun} by ${brief.project}. ${feats}${near}${d.hook}${offerText(brief)}${buyerLine(brief, d)}${closingFor(brief)}`;
+export function descriptionFor(tone: CopyTone, b: WizardBrief, d: PropertyDescription): string {
+  if (tone === "urgent") {
+    const till = b.offer.trim() ? offerTill(b) : "";
+    return fitText([till ? `Offer till ${till} · Call now` : "", "Few units left · Call now"], DESCRIPTION_MAX);
+  }
+  if (tone === "investment") {
+    const home = d.noun === "flats" || d.noun === "villas";
+    return fitText([home ? `EMI from ${emiFromLakh(d.fromLakh)}/month` : "", "Clear title · Easy registry"], DESCRIPTION_MAX);
+  }
+  return fitText([b.rera.trim() ? "RERA registered · Enquire now" : "", "Free site visit · Call today"], DESCRIPTION_MAX);
 }
 
 function reraLine(b: WizardBrief): string {
@@ -572,10 +654,21 @@ export function buildPack(input: WizardBrief): CampaignPack {
   const emiTxt = emiFromLakh(d.fromLakh);
   const cta = ctaLabel(brief.goal);
   const metaCta = toMetaCta(cta);
-  const primary = primaryFor(brief, d);
-  const headline = headlineFor(brief, d);
-  const rl = reraLine(brief);
-  const description = rl ? `${rl}. Enquire for details and pricing.` : "Enquire for details, pricing and a callback today.";
+  const accents = ["#1c8f86", "#c2562b", "#2a7da8"];
+  const variants: AdVariant[] = COPY_TONES.map((t, i) => ({
+    id: t.variant,
+    tag: t.label,
+    primaryText: captionFor(t.id, brief, d),
+    headline: headlineFor(t.id, brief, d),
+    description: descriptionFor(t.id, brief, d),
+    callToAction: cta,
+    metaCta,
+    accent: accents[i],
+  }));
+  const main = variants.find((v) => v.id === variantForTone(brief.creativeTone)) || variants[0];
+  const primary = main.primaryText;
+  const headline = main.headline;
+  const description = main.description;
   const campaignName = `${brief.project} – ${brief.ptype} – ${brief.city} – ${goalShort(brief.goal)}`;
   const total = brief.budgetType === "lifetime" ? brief.budget : brief.budget * 30;
   const cpl = seededCpl(brief.ptype, d.fromLakh);
@@ -595,31 +688,6 @@ export function buildPack(input: WizardBrief): CampaignPack {
     (buyersOf(brief).includes("NRI")
       ? "NRI mode adds UK, Canada, Australia, UAE. For the US and Canada, Meta's housing rules lock age, gender and lookalike targeting."
       : "Retargeting of video viewers is added after launch.");
-
-  const feat0 = brief.feats[0] || "A good location";
-  const variants: AdVariant[] = [
-    { id: "A", tag: `COPY A · ${goalShort(brief.goal).toUpperCase()}`, primaryText: primary, headline, description, callToAction: cta, metaCta, accent: "#1c8f86" },
-    {
-      id: "B",
-      tag: "COPY B · PRICE",
-      primaryText: `${d.unit} in ${brief.city}. ${d.area}. ${d.priceHeadline}. ${offerText(brief)}Message us to see price and plan.`,
-      headline: d.priceHeadline,
-      description,
-      callToAction: "Get Quote",
-      metaCta: "GET_QUOTE",
-      accent: "#2a7da8",
-    },
-    {
-      id: "C",
-      tag: "COPY C · LOCAL PROOF",
-      primaryText: `People in ${brief.city} are looking at ${brief.project}. ${feat0}. ${closingFor(brief)}`,
-      headline: `${cap(d.noun)} in ${brief.city} worth a look`,
-      description,
-      callToAction: "Book Now",
-      metaCta: "SIGN_UP",
-      accent: "#7a5aa8",
-    },
-  ];
 
   const hasRera = Boolean(brief.rera.trim());
   const checks = [

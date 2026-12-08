@@ -584,6 +584,29 @@ public class MetaGraphClient {
     return mapper.readTree(res.body());
   }
 
+  /**
+   * Best-effort delete (used to roll back a half-created launch). Returns false instead of
+   * throwing, so a cleanup problem never hides the original error.
+   */
+  public boolean deleteObject(String objectId, String accessToken) {
+    try {
+      HttpRequest req =
+          HttpRequest.newBuilder(URI.create(graphRoot() + "/" + objectId))
+              .timeout(Duration.ofSeconds(30))
+              .header("Authorization", "Bearer " + accessToken)
+              .DELETE()
+              .build();
+      HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+      JsonNode root = mapper.readTree(res.body() == null ? "{}" : res.body());
+      return !root.has("error") && root.path("success").asBoolean(res.statusCode() < 300);
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+      return false;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   private static void throwIfError(JsonNode root, String path) {
     if (root.has("error")) {
       throw new IllegalStateException(formatMetaError(path, root.path("error")));
