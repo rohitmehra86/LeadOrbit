@@ -47,14 +47,17 @@ public class DataSourceConfig {
     ds.setUsername(n.username());
     ds.setPassword(n.password());
     ds.setDriverClassName("org.postgresql.Driver");
-    ds.setMaximumPoolSize(2);
-    ds.setMinimumIdle(0);
+    ds.setMaximumPoolSize(3);
+    // Keep one warm connection — minIdle=0 made every post-sleep login wait ~15–20s
+    // for a new Supabase pooler TCP+SSL handshake, racing the browser API timeout.
+    ds.setMinimumIdle(1);
     ds.setConnectionTimeout(20_000);
     // Don't block Spring boot if Supabase is slow/unreachable (Render free cold start).
     ds.setInitializationFailTimeout(-1);
     ds.setValidationTimeout(5_000);
-    ds.setIdleTimeout(60_000);
-    ds.setMaxLifetime(300_000);
+    ds.setKeepaliveTime(30_000);
+    ds.setIdleTimeout(240_000);
+    ds.setMaxLifetime(480_000);
     return ds;
   }
 

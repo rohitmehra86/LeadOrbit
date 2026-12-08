@@ -754,12 +754,21 @@ function WizardEditor({
       urlDraftRef.current = "";
       onAdoptUrl(`launched=${encodeURIComponent(launchedId || "1")}`);
       window.scrollTo({ top: 0, behavior: "smooth" });
+      // Soft land in campaigns after a beat so the success screen is readable
+      // (skipped if the user already moved on, e.g. clicked "New campaign").
+      window.setTimeout(() => {
+        if (aliveRef.current) router.push(`/app/${orgId}/campaigns?published=1`);
+      }, 2500);
     } catch (err) {
-      setError(
+      const msg =
         err instanceof ApiError
           ? err.message
-          : "Launch failed. Connect Meta (or demo mode) in Meta Connect, then retry.",
-      );
+          : "Launch failed. Connect Meta (or demo mode) in Meta Connect, then retry.";
+      if (/token|decrypt|unreadable|Meta not connected/i.test(msg)) {
+        setError(`${msg} Open Integrations → Meta, use Disconnect & reconnect Meta, then publish again.`);
+      } else {
+        setError(msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -805,8 +814,7 @@ function WizardEditor({
             Campaign created (paused)
           </h1>
           <p className="mt-2 max-w-2xl text-ink-mute">
-            Nothing is spending yet. Open Ads Manager when you are ready, or start collecting leads on
-            the landing page.
+            Nothing is spending yet. Opening Campaigns in a moment — or jump there now.
           </p>
         </div>
         {error ? <ErrorBanner message={error} /> : null}

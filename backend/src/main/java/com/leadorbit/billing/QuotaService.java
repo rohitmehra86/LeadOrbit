@@ -43,6 +43,8 @@ public class QuotaService {
         leads.listLeads(orgId).size(),
         "campaigns",
         campaignCount(orgId),
+        "activeCampaigns",
+        activeCampaignCount(orgId),
         "aiGenerationsThisMonth",
         aiUsage.countThisMonth(orgId),
         "status",
@@ -71,10 +73,23 @@ public class QuotaService {
     var sub = billing.ensureTrial(orgId);
     assertNotPastDue(sub);
     int max = intOf(sub.get("maxCampaigns"), 3);
-    if (campaignCount(orgId) >= max) {
+    // Only ACTIVE Meta campaigns consume the "active" quota. Wizard publishes as PAUSED,
+    // so counting every lo_meta_launch_plans row blocked staging orgs after a few tests.
+    int active = activeCampaignCount(orgId);
+    if (active >= max) {
       throw new ResponseStatusException(
-          HttpStatus.PAYMENT_REQUIRED, "Active campaign quota exceeded for plan");
+          HttpStatus.PAYMENT_REQUIRED,
+          "Active campaign quota exceeded for plan ("
+              + active
+              + "/"
+              + max
+              + "). Pause or archive an active campaign, or upgrade your plan.");
     }
+  }
+
+  /** Used when flipping PAUSED → ACTIVE (explicit activation). */
+  public void assertCanActivateCampaign(String orgId) {
+    assertCanLaunchCampaign(orgId);
   }
 
   public void assertCanUseAi(String orgId) {
@@ -99,7 +114,33 @@ public class QuotaService {
     try {
       Integer c =
           jdbc.queryForObject(
-              "SELECT COUNT(*) FROM lo_meta_launch_plans WHERE org_id = ?", Integer.class, orgId);
+              """
+              SELECT COUNT(*) FROM lo_meta_launch_plans
+              WHERE org_id = ?
+                AND meta_campaign_id IS NOT NULL
+                AND TRIM(meta_campaign_id) <> ''
+              """,
+              Integer.class,
+              orgId);
+      return c == null ? 0 : c;
+    } catch (Exception e) {
+      return 0;
+    }
+  }
+
+  private int activeCampaignCount(String orgId) {
+    try {
+      Integer c =
+          jdbc.queryForObject(
+              """
+              SELECT COUNT(*) FROM lo_meta_launch_plans
+              WHERE org_id = ?
+                AND meta_campaign_id IS NOT NULL
+                AND TRIM(meta_campaign_id) <> ''
+                AND LOWER(TRIM(status)) IN ('active')
+              """,
+              Integer.class,
+              orgId);
       return c == null ? 0 : c;
     } catch (Exception e) {
       return 0;

@@ -366,10 +366,39 @@ function MetaPageInner() {
     setError("");
     try {
       await api(`/api/v1/orgs/${orgId}/meta/oauth/disconnect`, { method: "POST", token });
+      setHasExistingMetaHint(false);
+      setReplaceExisting(false);
       await loadStatus();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Disconnect failed");
     } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Clears broken ciphertext then starts a fresh Meta OAuth (required after key mismatch). */
+  async function disconnectAndReconnect() {
+    if (!token) {
+      setError("Sign in first, then reconnect Meta.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/v1/orgs/${orgId}/meta/oauth/disconnect`, { method: "POST", token });
+      setHasExistingMetaHint(false);
+      setReplaceExisting(false);
+      setMeta({
+        orgId,
+        connected: false,
+        adAccountId: null,
+        pageId: null,
+        pixelId: null,
+        leadGenFormId: null,
+      });
+      await startOAuth();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not disconnect and reconnect Meta");
       setBusy(false);
     }
   }
@@ -603,19 +632,19 @@ function MetaPageInner() {
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
+                  className="btn-signal"
+                  disabled={busy}
+                  onClick={() => void disconnectAndReconnect()}
+                >
+                  {busy ? "Working…" : "Disconnect & reconnect Meta"}
+                </button>
+                <button
+                  type="button"
                   className="btn-ghost"
                   disabled={busy}
                   onClick={() => void disconnect()}
                 >
-                  {busy ? "Disconnecting…" : "Disconnect broken connection"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-signal"
-                  disabled={busy}
-                  onClick={() => void startOAuth()}
-                >
-                  Reconnect Meta
+                  Disconnect only
                 </button>
               </div>
             </div>

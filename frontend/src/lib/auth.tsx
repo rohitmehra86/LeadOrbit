@@ -106,6 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data = await api<AuthResponse>("/api/v1/auth/login", {
       method: "POST",
       body: { email, password },
+      timeoutMs: 60000,
     });
     const selected = applySession(data);
     setToken(data.token);
@@ -125,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = await api<AuthResponse>("/api/v1/auth/register", {
         method: "POST",
         body: input,
+        timeoutMs: 60000,
       });
       const selected = applySession(data);
       setToken(data.token);

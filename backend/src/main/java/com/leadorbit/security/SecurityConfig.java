@@ -71,6 +71,7 @@ public class SecurityConfig {
               auth.requestMatchers(
                       "/livez",
                       "/healthz",
+                      "/readyz",
                       "/actuator/health",
                       "/actuator/info",
                       "/api/v1/health",
