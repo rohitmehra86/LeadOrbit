@@ -53,9 +53,16 @@ export type WizardBrief = {
   waPhone: string;
   hours: string;
   startDate: string;
+  /** "HH:MM", India time (IST). Ads start at startDate + startTime. */
+  startTime: string;
   endDate: string;
+  /** "HH:MM", India time (IST). Ads stop at endDate + endTime. */
+  endTime: string;
   approvePolygonConversion: boolean;
 };
+
+export const DEFAULT_START_TIME = "09:00";
+export const DEFAULT_END_TIME = "21:00";
 
 export type AdVariant = {
   id: string;
@@ -102,7 +109,9 @@ export type CampaignPack = {
     whatsappAlerts: boolean;
     callingHours: string;
     startDate: string;
+    startTime: string;
     endDate: string;
+    endTime: string;
   };
 };
 
@@ -225,7 +234,8 @@ export function defaultBrief(): WizardBrief {
     buyer: "Self-use",
     buyers: ["Self-use"],
     lang: "English",
-    city: "Pune",
+    // Set from the audience map (step 3) — never a hard-coded city.
+    city: "",
     radius: 5,
     audienceJson: "{\"type\":\"FeatureCollection\",\"features\":[]}",
     budget: 1000,
@@ -238,7 +248,9 @@ export function defaultBrief(): WizardBrief {
     waPhone: "",
     hours: "10am–7pm",
     startDate: toInputDate(start),
+    startTime: DEFAULT_START_TIME,
     endDate: toInputDate(end),
+    endTime: DEFAULT_END_TIME,
     approvePolygonConversion: false,
   };
 }
@@ -253,17 +265,70 @@ export function suggestObjective(brief: Pick<WizardBrief, "status" | "offer" | "
   return "Book site visits";
 }
 
+/** Local calendar date (toISOString would give yesterday in IST before 5:30 am). */
 export function toInputDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-export function formatDisplayRange(start: string, end: string): string {
+/** "09:00" → "9:00 am" */
+export function formatTime12(hhmm: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm || "");
+  if (!m) return "";
+  const h = Number(m[1]);
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? "am" : "pm"}`;
+}
+
+export function formatDisplayRange(start: string, end: string, startTime = "", endTime = ""): string {
   const a = parseLocal(start);
   const b = parseLocal(end);
   if (!a || !b) return `${start} – ${end}`;
-  const fmt = (x: Date) =>
-    x.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  return `${fmt(a)} – ${fmt(b)}`;
+  const fmt = (x: Date, t: string) =>
+    [x.toLocaleDateString("en-IN", { day: "numeric", month: "short" }), formatTime12(t)].filter(Boolean).join(", ");
+  return `${fmt(a, startTime)} – ${fmt(b, endTime)}`;
+}
+
+/** Epoch milliseconds for an IST date + "HH:MM" (NaN when incomplete). */
+function istMillis(date: string, time: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^\d{2}:\d{2}$/.test(time || "")) return NaN;
+  return Date.parse(`${date}T${time}:00+05:30`);
+}
+
+/**
+ * Schedule check for step 4. `error` blocks Continue; `note` is advice.
+ * Mirrors Meta's rules: lifetime budgets need an end; daily budgets with an end must run > 24 h.
+ */
+export function scheduleCheck(
+  b: Pick<WizardBrief, "startDate" | "startTime" | "endDate" | "endTime" | "budgetType">,
+  now: number = Date.now(),
+): { error: string; note: string } {
+  const start = istMillis(b.startDate, b.startTime || DEFAULT_START_TIME);
+  const hasEnd = Boolean(b.endDate);
+  const end = istMillis(b.endDate, b.endTime || DEFAULT_END_TIME);
+  if (!b.startDate || Number.isNaN(start)) return { error: "Pick a start date and time.", note: "" };
+  if (!hasEnd && b.budgetType === "lifetime") {
+    return { error: "A lifetime budget needs an end date.", note: "" };
+  }
+  if (hasEnd && Number.isNaN(end)) return { error: "Pick a valid end date and time.", note: "" };
+  if (hasEnd && end <= now) return { error: "The end time has already passed.", note: "" };
+  const runMs = end - Math.max(start, now);
+  // Meta allows a daily budget only when the ad set runs longer than 24 hours.
+  if (hasEnd && b.budgetType === "daily" && runMs <= 24 * 60 * 60 * 1000) {
+    return {
+      error: "With a daily budget the campaign must run for more than 24 hours. Move the end later, clear the end date, or use a lifetime budget.",
+      note: "",
+    };
+  }
+  if (hasEnd && runMs < 60 * 60 * 1000) {
+    return { error: "End must be at least 1 hour after the start.", note: "" };
+  }
+  const note =
+    start <= now
+      ? "The start time has passed, so ads can run as soon as you activate the campaign."
+      : hasEnd
+        ? ""
+        : "No end date: ads run until you pause them.";
+  return { error: "", note };
 }
 
 function parseLocal(iso: string): Date | null {
@@ -500,7 +565,9 @@ function reraLine(b: WizardBrief): string {
   return parts.join(" · ");
 }
 
-export function buildPack(brief: WizardBrief): CampaignPack {
+export function buildPack(input: WizardBrief): CampaignPack {
+  // The city is picked on the audience map (step 3); until then the copy reads naturally.
+  const brief: WizardBrief = { ...input, city: input.city.trim() || "your area" };
   const d = describeProperty(brief);
   const emiTxt = emiFromLakh(d.fromLakh);
   const cta = ctaLabel(brief.goal);
@@ -632,7 +699,9 @@ export function buildPack(brief: WizardBrief): CampaignPack {
       whatsappAlerts: brief.waOn,
       callingHours: brief.hours,
       startDate: brief.startDate,
+      startTime: brief.startTime,
       endDate: brief.endDate,
+      endTime: brief.endTime,
     },
   };
 }

@@ -115,7 +115,15 @@ public class MetaLaunchService {
     plan.put("name", name);
     plan.put("objective", "OUTCOME_LEADS");
     plan.put("geo", geo);
-    plan.put("budgetType", "daily");
+    plan.put(
+        "budgetType", "lifetime".equals(str(input.get("budgetType"), "daily")) ? "lifetime" : "daily");
+    // Schedule (IST date + "HH:MM"), applied to the ad set at approve time.
+    for (String k : List.of("startDate", "startTime", "endDate", "endTime")) {
+      String v = str(input.get(k), null);
+      if (v != null) {
+        plan.put(k, v);
+      }
+    }
     plan.put("budgetAmount", budget);
     plan.put("currency", "INR");
     plan.put("primaryText", primary);
@@ -145,6 +153,59 @@ public class MetaLaunchService {
     return plan;
   }
 
+  static final java.time.ZoneOffset IST = java.time.ZoneOffset.ofHoursMinutes(5, 30);
+
+  /** Ad set budget kind and ISO-8601 start/end (null = start on activation / run until paused). */
+  record AdSetSchedule(boolean lifetime, String startTime, String endTime) {}
+
+  /**
+   * Builds the ad set schedule from the wizard's IST date + "HH:MM" fields. A start in the past is
+   * omitted (Meta starts on activation). Throws IllegalStateException (→ 409 with message) for
+   * schedules Meta would reject, before anything is created.
+   */
+  static AdSetSchedule adSetSchedule(Map<String, Object> plan, java.time.Instant now) {
+    boolean lifetime = "lifetime".equals(str(plan.get("budgetType"), "daily"));
+    java.time.OffsetDateTime start =
+        istDateTime(str(plan.get("startDate"), null), str(plan.get("startTime"), "09:00"), "start");
+    java.time.OffsetDateTime end =
+        istDateTime(str(plan.get("endDate"), null), str(plan.get("endTime"), "21:00"), "end");
+    if (end == null && lifetime) {
+      throw new IllegalStateException("A lifetime budget needs an end date");
+    }
+    java.time.Instant effectiveStart =
+        start == null || !start.toInstant().isAfter(now) ? now : start.toInstant();
+    if (end != null) {
+      if (!end.toInstant().isAfter(now)) {
+        throw new IllegalStateException("The campaign end time has already passed. Pick a later end date.");
+      }
+      long minutes = java.time.Duration.between(effectiveStart, end.toInstant()).toMinutes();
+      // Meta: daily_budget is "allowed only for ad sets with a duration ... longer than 24 hours".
+      if (!lifetime && minutes <= 24 * 60) {
+        throw new IllegalStateException(
+            "With a daily budget the campaign must run for more than 24 hours. Move the end later, clear the end date, or use a lifetime budget.");
+      }
+      if (minutes < 60) {
+        throw new IllegalStateException("The campaign must run for at least 1 hour. Move the end time later.");
+      }
+    }
+    java.time.format.DateTimeFormatter iso = java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME;
+    String startIso = start != null && start.toInstant().isAfter(now) ? start.format(iso) : null;
+    return new AdSetSchedule(lifetime, startIso, end == null ? null : end.format(iso));
+  }
+
+  private static java.time.OffsetDateTime istDateTime(String date, String time, String which) {
+    if (date == null) {
+      return null;
+    }
+    try {
+      return java.time.LocalDateTime.of(
+              java.time.LocalDate.parse(date), java.time.LocalTime.parse(time))
+          .atOffset(IST);
+    } catch (java.time.format.DateTimeParseException e) {
+      throw new IllegalStateException("Invalid campaign " + which + " date or time");
+    }
+  }
+
   public Map<String, Object> approve(String orgId, Map<String, Object> plan) throws Exception {
     var pub = connections.toPublic(orgId);
     if (pub.tokenUnreadable()) {
@@ -172,6 +233,8 @@ public class MetaLaunchService {
     if (conn.pixelId() == null || conn.pixelId().isBlank()) {
       throw new IllegalStateException("Save a Pixel in Connect Meta for website lead ads");
     }
+    // Validate the schedule before anything is created in the ad account.
+    AdSetSchedule schedule = adSetSchedule(plan, java.time.Instant.now());
 
     if (MetaDemoSupport.isDemoToken(conn.accessToken())) {
       // Isolated local/demo only — production validator forbids demo mode + tokens.
@@ -230,7 +293,7 @@ public class MetaLaunchService {
     String imageName = str(plan.get("imageName"), "ad-creative.jpg");
 
     String country = guessCountry(geo);
-    long dailyBudgetMinor = Math.max(100L, Math.round(budget * 100));
+    long budgetMinor = Math.max(100L, Math.round(budget * 100));
 
     // Upload customer media FIRST: if Meta rejects or can't process it, nothing has been created
     // in the ad account yet (no orphan PAUSED campaigns).
@@ -292,7 +355,14 @@ public class MetaLaunchService {
     adsetBody.put("billing_event", "IMPRESSIONS");
     adsetBody.put("optimization_goal", "OFFSITE_CONVERSIONS");
     adsetBody.put("bid_strategy", "LOWEST_COST_WITHOUT_CAP");
-    adsetBody.put("daily_budget", String.valueOf(dailyBudgetMinor));
+    // Meta: lifetime budgets need end_time; the amount is spread across the schedule.
+    adsetBody.put(schedule.lifetime() ? "lifetime_budget" : "daily_budget", String.valueOf(budgetMinor));
+    if (schedule.startTime() != null) {
+      adsetBody.put("start_time", schedule.startTime());
+    }
+    if (schedule.endTime() != null) {
+      adsetBody.put("end_time", schedule.endTime());
+    }
     adsetBody.put("status", "PAUSED");
     adsetBody.put("destination_type", "WEBSITE");
     adsetBody.put("targeting", targetingJson);

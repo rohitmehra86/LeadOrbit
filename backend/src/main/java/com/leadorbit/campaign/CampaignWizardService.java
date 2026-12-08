@@ -102,6 +102,8 @@ public class CampaignWizardService {
     String hours = str(brief.get("hours"), "10am–7pm");
     String startDate = str(brief.get("startDate"), "");
     String endDate = str(brief.get("endDate"), "");
+    String startTime = str(brief.get("startTime"), "09:00");
+    String endTime = str(brief.get("endTime"), "21:00");
 
     Desc d = describe(brief, ptype);
     String emiTxt = emiFromLakh(String.valueOf(d.fromLakh()));
@@ -240,6 +242,9 @@ public class CampaignWizardService {
     draft.put("callingHours", hours);
     draft.put("startDate", startDate);
     draft.put("endDate", endDate);
+    draft.put("startTime", startTime);
+    draft.put("endTime", endTime);
+    draft.put("budgetType", lifetime ? "lifetime" : "daily");
 
     String waReply =
         "Plot".equals(ptype)

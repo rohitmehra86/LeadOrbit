@@ -24,11 +24,11 @@ import { AudienceMapEditor } from "@/components/audience/AudienceMapEditor";
 import {
   AudienceFeatureCollection,
   AudienceRegion,
+  createRadiusRegion,
   defaultCityRegions,
   displayRadius,
   fcFromRegions,
   regionsFromFc,
-  seedPuneDemoRegions,
 } from "@/lib/audienceRegions";
 import type { Property } from "@/lib/types";
 import {
@@ -54,6 +54,7 @@ import {
   buildPack,
   defaultBrief,
   formatDisplayRange,
+  scheduleCheck,
   storageKey,
   suggestObjective,
 } from "@/lib/campaignWizard";
@@ -671,6 +672,8 @@ function WizardEditor({
     }));
   }
 
+  const schedule = scheduleCheck(brief);
+
   const canContinue =
     step === 1
       ? isBriefReady(brief)
@@ -679,15 +682,44 @@ function WizardEditor({
         : step === 3
           ? regions.length > 0
           : step === 4
-            ? brief.budget >= 500
+            ? brief.budget >= 500 && !schedule.error
             : true;
 
-  /** Entering step 3 with no regions starts with one default location (the main city). */
+  /** Entering step 3 with no regions starts at the selected property's location, if any. */
   function goToStep(n: number) {
-    if (n === 3 && regions.length === 0) {
-      setRegions(defaultCityRegions(brief.city, brief.radius));
-    }
+    if (n === 3 && regions.length === 0) void seedRegionsFromProperty();
     setStep(n);
+  }
+
+  /**
+   * Starts the audience map at the selected property's location (never a hard-coded city).
+   * Without a property, or if the place can't be found, the map starts empty for the user to search.
+   */
+  async function seedRegionsFromProperty() {
+    const prop = properties.find((p) => p.id === brief.propertyId);
+    const place = (prop?.location || "").trim();
+    if (!place) return;
+    const known = defaultCityRegions(place, brief.radius);
+    if (known.length) {
+      setRegions((r) => (r.length ? r : known));
+      return;
+    }
+    const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
+    if (!mapsKey) return;
+    try {
+      const { geocodeWithGoogle } = await import("@/components/audience/GoogleAudienceMap");
+      const hit = await geocodeWithGoogle(mapsKey, place);
+      if (!hit) return;
+      const region = createRadiusRegion({
+        name: hit.name,
+        lat: hit.lat,
+        lng: hit.lng,
+        radiusKm: brief.radius || 5,
+      });
+      setRegions((r) => (r.length ? r : [region]));
+    } catch {
+      /* user searches on the map instead */
+    }
   }
 
   async function persistDraft(silent = false) {
@@ -776,7 +808,7 @@ function WizardEditor({
           brief: {
             ...brief,
             audienceJson,
-            city: brief.city || primary?.name || "Pune",
+            city: brief.city || primary?.name || "",
             radius: primary?.radiusKm || brief.radius,
           },
           variantId: selectedVariant,
@@ -955,7 +987,7 @@ function WizardEditor({
             ["OBJECTIVE", brief.goal],
             ["AUDIENCE", `${regions.length} region(s)`],
             ["BUDGET", `₹${brief.budget.toLocaleString("en-IN")} ${brief.budgetType}`],
-            ["SCHEDULE", formatDisplayRange(brief.startDate, brief.endDate)],
+            ["SCHEDULE", formatDisplayRange(brief.startDate, brief.endDate, brief.startTime, brief.endTime)],
             ["ESTIMATE (NOT A PROMISE)", `${pack.leadsLow}–${pack.leadsHigh} leads`],
           ].map(([k, v]) => (
             <div key={k} className="panel p-4">
@@ -1478,24 +1510,17 @@ function WizardEditor({
                 <div>
                   <h2 className="font-display text-xl font-semibold">Audience & location</h2>
                   <p className="text-sm text-ink-mute">
-                    Your main city is added as one location. Add more areas only if you want them. Overlaps allowed.
+                    {regions.length
+                      ? "Ads show to people in these areas. The first location is the city named in your ad. Add more areas only if you want them."
+                      : "Search for the city or locality where you want buyers, then add it. The first location is the city named in your ad."}
                   </p>
                 </div>
-                {regions.length === 0 ? (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => setRegions(seedPuneDemoRegions())}
-                  >
-                    Load Pune sample regions
-                  </button>
-                ) : null}
               </div>
               <AudienceMapEditor
                 regions={regions}
                 onChange={setRegions}
                 defaultRadiusKm={brief.radius || 5}
-                cityHint={brief.city || "Pune"}
+                cityHint={brief.city || "your area"}
                 saveStatus={audienceSaveStatus}
               />
             </>
@@ -1554,31 +1579,61 @@ function WizardEditor({
                 </p>
               </div>
               <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <label className="label" htmlFor="start">
-                    Start date
-                  </label>
-                  <input
-                    id="start"
-                    type="date"
-                    className="field"
-                    value={brief.startDate}
-                    onChange={(e) => set("startDate", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="label" htmlFor="end">
-                    End date
-                  </label>
-                  <input
-                    id="end"
-                    type="date"
-                    className="field"
-                    value={brief.endDate}
-                    onChange={(e) => set("endDate", e.target.value)}
-                  />
-                </div>
+                <fieldset>
+                  <legend className="label">Start</legend>
+                  <div className="grid grid-cols-[3fr_2fr] gap-2">
+                    <input
+                      id="start"
+                      type="date"
+                      aria-label="Start date"
+                      className="field"
+                      value={brief.startDate}
+                      onChange={(e) => set("startDate", e.target.value)}
+                    />
+                    <input
+                      id="startTime"
+                      type="time"
+                      aria-label="Start time"
+                      className="field"
+                      value={brief.startTime}
+                      onChange={(e) => set("startTime", e.target.value)}
+                    />
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend className="label">End {brief.budgetType === "daily" ? "(optional)" : ""}</legend>
+                  <div className="grid grid-cols-[3fr_2fr] gap-2">
+                    <input
+                      id="end"
+                      type="date"
+                      aria-label="End date"
+                      className="field"
+                      value={brief.endDate}
+                      onChange={(e) => set("endDate", e.target.value)}
+                    />
+                    <input
+                      id="endTime"
+                      type="time"
+                      aria-label="End time"
+                      className="field"
+                      disabled={!brief.endDate}
+                      value={brief.endTime}
+                      onChange={(e) => set("endTime", e.target.value)}
+                    />
+                  </div>
+                </fieldset>
               </div>
+              <p className="-mt-3 text-xs text-ink-mute">
+                Times are India time (IST). The campaign is created paused; it runs in this window once you
+                activate it.
+              </p>
+              {schedule.error ? (
+                <p role="alert" className="rounded-xl bg-danger/10 px-3 py-2 text-sm font-semibold text-danger">
+                  {schedule.error}
+                </p>
+              ) : schedule.note ? (
+                <p className="text-sm text-ink-mute">{schedule.note}</p>
+              ) : null}
               <div>
                 <label className="label" htmlFor="cname">
                   Campaign name
