@@ -50,6 +50,39 @@ public class MetaComplianceController {
     this.mapper = mapper;
   }
 
+  /**
+   * Browser/Meta UI probe for the deauthorize callback URL. Meta servers still POST
+   * {@code signed_request} to {@link #deauthorize(String)}.
+   */
+  @GetMapping(
+      value = "/api/v1/meta/facebook/deauthorize",
+      produces = MediaType.TEXT_HTML_VALUE)
+  public ResponseEntity<String> deauthorizeInstructions() {
+    String html =
+        """
+        <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1"/>
+        <title>LeadOrbit — Meta deauthorize callback</title>
+        <style>
+          body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#0f172a}
+          code{color:#0e7490}
+        </style>
+        </head><body>
+        <h1>Meta deauthorize callback</h1>
+        <p>This URL is LeadOrbit’s <strong>Facebook Login deauthorize callback</strong>.</p>
+        <p>When a person removes LeadOrbit from Facebook → Apps and websites, Meta
+        <strong>POSTs</strong> a <code>signed_request</code> here. We disconnect Meta tokens
+        for that Facebook user across LeadOrbit organizations.</p>
+        <p>Opening this page in a browser (GET) only shows these instructions — that is expected.</p>
+        <p>Callback: <code>%s/api/v1/meta/facebook/deauthorize</code></p>
+        <p><a href="%s/data-deletion">Data deletion instructions</a> ·
+           <a href="%s/privacy">Privacy Policy</a></p>
+        </body></html>
+        """
+            .formatted(trimSlash(app.appUrl()), trimSlash(app.appUrl()), trimSlash(app.appUrl()));
+    return ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(html);
+  }
+
   @PostMapping(
       value = "/api/v1/meta/facebook/deauthorize",
       consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)

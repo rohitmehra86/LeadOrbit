@@ -138,6 +138,16 @@ class MetaComplianceControllerTest {
   }
 
   @Test
+  void deauthorizeGetServesInstructionsHtml() throws Exception {
+    mvc.perform(get("/api/v1/meta/facebook/deauthorize").accept(MediaType.TEXT_HTML))
+        .andExpect(status().isOk())
+        .andExpect(
+            result ->
+                org.junit.jupiter.api.Assertions.assertTrue(
+                    result.getResponse().getContentAsString().contains("deauthorize callback")));
+  }
+
+  @Test
   void invalidSignedRequestRejected() throws Exception {
     mvc.perform(
             post("/api/v1/meta/facebook/deauthorize")
