@@ -443,7 +443,8 @@ export function seededCpl(ptype: string, fromLakh: number): { low: number; high:
 /** Lenient check used to enable Continue on step 1. */
 export function isBriefReady(b: WizardBrief): boolean {
   const d = describeProperty(b);
-  return Boolean(b.project.trim() && b.city.trim() && d.fromLakh > 0 && !d.rangeError);
+  // City is not asked on step 1: it comes from the selected property or the audience map.
+  return Boolean(b.project.trim() && d.fromLakh > 0 && !d.rangeError);
 }
 
 function offerText(b: WizardBrief): string {

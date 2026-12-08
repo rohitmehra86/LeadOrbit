@@ -142,12 +142,18 @@ public class AiUsageStore {
   }
 
   public Map<String, Object> ensureLimits(String orgId) {
-    jdbc.update(
-        """
-        INSERT INTO lo_ai_usage_limits (org_id) VALUES (?)
-        ON CONFLICT (org_id) DO NOTHING
-        """,
-        orgId);
+    // Portable "insert if missing" (H2 in local dev rejects ON CONFLICT ... DO NOTHING).
+    try {
+      jdbc.update(
+          """
+          INSERT INTO lo_ai_usage_limits (org_id)
+          SELECT ? WHERE NOT EXISTS (SELECT 1 FROM lo_ai_usage_limits WHERE org_id = ?)
+          """,
+          orgId,
+          orgId);
+    } catch (org.springframework.dao.DuplicateKeyException race) {
+      // Another request created the row first: fine.
+    }
     List<Map<String, Object>> rows =
         jdbc.query(
             """

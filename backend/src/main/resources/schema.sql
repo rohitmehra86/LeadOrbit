@@ -462,3 +462,85 @@ CREATE TABLE IF NOT EXISTS lo_campaign_drafts (
 
 CREATE INDEX IF NOT EXISTS lo_campaign_drafts_org_user_idx
   ON lo_campaign_drafts (org_id, user_id, updated_at);
+
+-- Creative Studio + AI usage (mirrors Supabase migrations 20261206180000 / 20261206210000;
+-- without these the Studio page fails locally with "bad SQL grammar").
+CREATE TABLE IF NOT EXISTS lo_creative_assets (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  campaign_id VARCHAR(64),
+  property_id VARCHAR(64),
+  name VARCHAR(255) NOT NULL,
+  placement VARCHAR(64) DEFAULT 'facebook_feed' NOT NULL,
+  primary_text CLOB,
+  headline VARCHAR(512),
+  description CLOB,
+  call_to_action VARCHAR(64),
+  image_url VARCHAR(2048),
+  image_storage_path VARCHAR(1024),
+  source VARCHAR(64),
+  status VARCHAR(32) DEFAULT 'draft' NOT NULL,
+  approved_at TIMESTAMP,
+  created_by VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS lo_creative_assets_org_idx
+  ON lo_creative_assets (org_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS lo_creative_versions (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  asset_id VARCHAR(64) NOT NULL,
+  version_num INT NOT NULL,
+  primary_text CLOB,
+  headline VARCHAR(512),
+  description CLOB,
+  call_to_action VARCHAR(64),
+  image_url VARCHAR(2048),
+  image_storage_path VARCHAR(1024),
+  placement VARCHAR(64),
+  meta_json CLOB DEFAULT '{}' NOT NULL,
+  created_by VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  UNIQUE (asset_id, version_num)
+);
+
+CREATE TABLE IF NOT EXISTS lo_ai_usage_limits (
+  org_id VARCHAR(64) PRIMARY KEY,
+  monthly_request_limit INT DEFAULT 500 NOT NULL,
+  monthly_image_limit INT DEFAULT 50 NOT NULL,
+  monthly_budget_usd DECIMAL(12,2),
+  alert_at_percent INT DEFAULT 80 NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS provider VARCHAR(64);
+ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS feature VARCHAR(64);
+ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS campaign_id VARCHAR(64);
+ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS estimated_cost_usd DECIMAL(12,6);
+ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS image_ops INT DEFAULT 0 NOT NULL;
+
+CREATE TABLE IF NOT EXISTS lo_ai_model_capabilities (
+  id VARCHAR(64) PRIMARY KEY,
+  provider VARCHAR(64) NOT NULL,
+  model_id VARCHAR(128) NOT NULL,
+  display_name VARCHAR(255) NOT NULL,
+  text_generation BOOLEAN DEFAULT TRUE NOT NULL,
+  vision BOOLEAN DEFAULT FALSE NOT NULL,
+  image_generation BOOLEAN DEFAULT FALSE NOT NULL,
+  image_editing BOOLEAN DEFAULT FALSE NOT NULL,
+  structured_outputs BOOLEAN DEFAULT FALSE NOT NULL,
+  verified_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  UNIQUE (provider, model_id)
+);
+
+MERGE INTO lo_ai_model_capabilities
+  (id, provider, model_id, display_name, text_generation, vision, image_generation, image_editing, structured_outputs)
+  KEY (id)
+VALUES
+  ('cap_openai_gpt4omini', 'openai', 'gpt-4o-mini', 'GPT-4o mini', TRUE, TRUE, FALSE, FALSE, TRUE),
+  ('cap_openai_gpt4o', 'openai', 'gpt-4o', 'GPT-4o', TRUE, TRUE, FALSE, FALSE, TRUE),
+  ('cap_openai_gptimage1', 'openai', 'gpt-image-1', 'GPT Image 1', FALSE, FALSE, TRUE, TRUE, FALSE),
+  ('cap_openrouter_gpt4omini', 'openrouter', 'openai/gpt-4o-mini', 'OpenRouter - GPT-4o mini', TRUE, TRUE, FALSE, FALSE, TRUE);

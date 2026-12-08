@@ -182,9 +182,16 @@ public class LeadIntelligenceService {
   }
 
   public Map<String, Object> scoreConfig(String orgId) {
-    jdbc.update(
-        "INSERT INTO lo_lead_score_config (org_id) VALUES (?) ON CONFLICT (org_id) DO NOTHING",
-        orgId);
+    // Portable "insert if missing" (H2 in local dev rejects ON CONFLICT ... DO NOTHING).
+    try {
+      jdbc.update(
+          "INSERT INTO lo_lead_score_config (org_id) SELECT ?"
+              + " WHERE NOT EXISTS (SELECT 1 FROM lo_lead_score_config WHERE org_id = ?)",
+          orgId,
+          orgId);
+    } catch (org.springframework.dao.DuplicateKeyException race) {
+      // Created concurrently: fine.
+    }
     return jdbc.query(
             """
             SELECT hot_threshold, warm_threshold, enable_ai FROM lo_lead_score_config WHERE org_id = ?

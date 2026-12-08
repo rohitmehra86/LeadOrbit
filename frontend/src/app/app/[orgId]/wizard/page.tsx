@@ -47,7 +47,6 @@ import {
   isBriefReady,
   GOALS,
   HOURS,
-  LANGS,
   PROPERTY_TYPES,
   STATUSES,
   WIZARD_STEPS,
@@ -252,8 +251,6 @@ function WizardEditor({
   const [properties, setProperties] = useState<Property[]>([]);
   const [regions, setRegions] = useState<AudienceRegion[]>([]);
   const [draftId, setDraftId] = useState("");
-  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
-  const [creativeNote, setCreativeNote] = useState("");
   const [creative, setCreative] = useState<CreativeChoice>(defaultCreativeChoice);
   /** Signed preview links for the current creative (never persisted — they expire). */
   const [mediaUrls, setMediaUrls] = useState<{ id: string; url: string; posterUrl?: string } | null>(null);
@@ -444,6 +441,14 @@ function WizardEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId, token]);
 
+  // The ad's city ("Plots in Rajpura") is the first location picked on the audience map.
+  // A selected property's location only seeds where the map starts.
+  const mapCity = (regions.find((r) => r.regionType === "radius")?.name || "").split(",")[0].trim();
+  useEffect(() => {
+    if (!hydrated || !mapCity) return;
+    setBrief((b) => (b.city === mapCity ? b : { ...b, city: mapCity }));
+  }, [hydrated, mapCity]);
+
   // Any edit after a save makes the "✓ Saved" badge stale.
   useEffect(() => {
     if (hydrated) setDraftStatus((s) => (s === "saved" ? "idle" : s));
@@ -568,9 +573,6 @@ function WizardEditor({
     api<{ items: Property[] }>(`/api/v1/orgs/${orgId}/properties`, { token })
       .then((r) => setProperties(r.items || []))
       .catch(() => setProperties([]));
-    api<{ configured: boolean }>(`/api/v1/orgs/${orgId}/ai/status`, { token })
-      .then((s) => setAiConfigured(s.configured))
-      .catch(() => setAiConfigured(false));
   }, [orgId, token]);
 
   const pack = useMemo(() => buildPack(brief), [brief]);
@@ -774,35 +776,6 @@ function WizardEditor({
     }
   }
 
-  async function generateCreatives() {
-    if (!token) return;
-    setBusy(true);
-    setError("");
-    setCreativeNote("");
-    try {
-      const res = await api<{ items: unknown[]; note: string; aiConfigured?: boolean }>(
-        `/api/v1/orgs/${orgId}/creatives/generate`,
-        {
-          method: "POST",
-          token,
-          body: {
-            propertyName: brief.project,
-            location: brief.city,
-            tone: brief.creativeTone,
-            placement: "facebook_feed",
-            variations: 3,
-            requireAi: false,
-          },
-        },
-      );
-      setCreativeNote(res.note || "Creatives ready");
-      set("autoCreative", true);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Creative generation failed");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   if (phase === "done" && result) {
     const launch = (result.launch as Record<string, unknown>) || {};
@@ -1367,17 +1340,6 @@ function WizardEditor({
                 />
               </div>
               <div>
-                <label className="label" htmlFor="city1">
-                  City / locality
-                </label>
-                <input
-                  id="city1"
-                  className="field max-w-md"
-                  value={brief.city}
-                  onChange={(e) => set("city", e.target.value)}
-                />
-              </div>
-              <div>
                 <p className="label">Verified amenities & selling points (up to 3)</p>
                 <div className="flex flex-wrap gap-2">
                   {FEATURES_BY_TYPE[brief.ptype].map((t) => (
@@ -1423,14 +1385,6 @@ function WizardEditor({
                 <div className="flex flex-wrap gap-2">
                   {BUYERS.map((t) => (
                     <Chip key={t} label={t} on={buyersOf(brief).includes(t)} onClick={() => toggleBuyer(t)} />
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="label">Ad language</p>
-                <div className="flex flex-wrap gap-2">
-                  {LANGS.map((t) => (
-                    <Chip key={t} label={t} on={brief.lang === t} onClick={() => set("lang", t)} />
                   ))}
                 </div>
               </div>
@@ -1673,17 +1627,11 @@ function WizardEditor({
                   </div>
 
                   <div className="space-y-4 rounded-2xl border border-ink/10 p-4 md:p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
                       <p className="label mb-0">Ad copy</p>
-                      <button
-                        type="button"
-                        className="btn-ghost px-3 py-1.5 text-sm"
-                        disabled={busy}
-                        onClick={generateCreatives}
-                        title={aiConfigured === false ? "Uses templates until an AI provider is configured" : undefined}
-                      >
-                        {busy ? "Generating…" : "Generate fresh copy"}
-                      </button>
+                      <p className="mt-1 text-sm text-ink-mute">
+                        Written from your project details. Pick the version you like; it shows in the preview.
+                      </p>
                     </div>
                     <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Copy variant">
                       {pack.variants.map((v) => (
@@ -1705,16 +1653,6 @@ function WizardEditor({
                         {preview.primaryText}
                       </p>
                     </div>
-                    {creativeNote ? <p className="text-sm text-ink-mute">{creativeNote}</p> : null}
-                    {aiConfigured === false ? (
-                      <p className="text-xs text-ink-mute">
-                        Copy is written from your project details.{" "}
-                        <Link className="font-semibold text-signal-dim" href={`/app/${orgId}/settings/ai`}>
-                          Add an AI provider
-                        </Link>{" "}
-                        for AI rewrites.
-                      </p>
-                    ) : null}
                   </div>
                 </div>
               </div>

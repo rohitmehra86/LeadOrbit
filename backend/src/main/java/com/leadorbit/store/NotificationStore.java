@@ -118,13 +118,21 @@ public class NotificationStore {
   }
 
   public Map<String, Object> prefs(String orgId, String userId) {
-    jdbc.update(
-        """
-        INSERT INTO lo_notification_prefs (org_id, user_id)
-        VALUES (?, ?) ON CONFLICT (org_id, user_id) DO NOTHING
-        """,
-        orgId,
-        userId);
+    // Portable "insert if missing" (H2 in local dev rejects ON CONFLICT ... DO NOTHING).
+    try {
+      jdbc.update(
+          """
+          INSERT INTO lo_notification_prefs (org_id, user_id)
+          SELECT ?, ? WHERE NOT EXISTS
+            (SELECT 1 FROM lo_notification_prefs WHERE org_id = ? AND user_id = ?)
+          """,
+          orgId,
+          userId,
+          orgId,
+          userId);
+    } catch (org.springframework.dao.DuplicateKeyException race) {
+      // Created concurrently: fine.
+    }
     return jdbc
         .query(
             """
