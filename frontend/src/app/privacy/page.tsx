@@ -40,7 +40,11 @@ export default function PrivacyPage() {
         <p className="mt-2 text-sm">
           When you connect Meta, LeadOrbit uses Facebook Login for Business and the Marketing API
           with permissions you approve. Advertising spend is billed by Meta to your own Ad Account.
-          You can disconnect Meta in LeadOrbit settings.
+          You can disconnect Meta in LeadOrbit settings. See{" "}
+          <Link href="/data-deletion" className="font-semibold text-signal-dim">
+            data deletion instructions
+          </Link>{" "}
+          for how Meta-linked tokens and asset IDs are removed.
         </p>
 
         <h2 className="mt-8 font-display text-xl font-semibold">Contact</h2>

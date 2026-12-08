@@ -78,6 +78,49 @@ public class MetaComplianceController {
             removed));
   }
 
+  /**
+   * Human-readable instructions for Meta App settings → Basic → "Data deletion instructions URL".
+   * Meta's automated callback remains {@link #dataDeletion(String)} (POST with signed_request).
+   */
+  @GetMapping(
+      value = "/api/v1/meta/facebook/data-deletion",
+      produces = MediaType.TEXT_HTML_VALUE)
+  public ResponseEntity<String> dataDeletionInstructions() {
+    String html =
+        """
+        <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1"/>
+        <title>LeadOrbit — Meta data deletion</title>
+        <style>
+          body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#0f172a}
+          h1{font-size:1.75rem;margin-bottom:.5rem} h2{font-size:1.15rem;margin-top:1.75rem}
+          code,a{color:#0e7490} .box{border:1px solid #cbd5e1;border-radius:12px;padding:1rem 1.25rem;background:#f8fafc;margin-top:1rem}
+        </style>
+        </head><body>
+        <h1>Meta / Facebook data deletion</h1>
+        <p>LeadOrbit stores Meta connection tokens and asset IDs only after you connect Meta inside the product.</p>
+        <div class="box">
+          <p><strong>How to delete Meta-linked data</strong></p>
+          <ol>
+            <li>Sign in to LeadOrbit → <em>Integrations → Meta</em>.</li>
+            <li>Click <strong>Disconnect</strong> (or Disconnect &amp; reconnect).</li>
+            <li>That removes encrypted Meta tokens and linked Ad Account / Page / Pixel IDs for your organization.</li>
+          </ol>
+          <p>You can also remove LeadOrbit from Facebook → Settings → Apps and websites. Facebook then calls our
+          automated deletion callback; we disconnect Meta data for that Facebook user and return a confirmation status URL.</p>
+        </div>
+        <h2>Automated callback (for Meta)</h2>
+        <p>Meta servers POST <code>signed_request</code> to this same path. Browsers use GET (this page). Status links look like:</p>
+        <p><code>%s/api/v1/meta/facebook/data-deletion/status/{confirmation_code}</code></p>
+        <h2>Contact</h2>
+        <p>Privacy: <a href="mailto:mehr.rohit86@gmail.com">mehr.rohit86@gmail.com</a> ·
+           <a href="%s/privacy">Privacy Policy</a> · <a href="%s/data-deletion">Instructions (site)</a></p>
+        </body></html>
+        """
+            .formatted(trimSlash(app.appUrl()), trimSlash(app.appUrl()), trimSlash(app.appUrl()));
+    return ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(html);
+  }
+
   @PostMapping(
       value = "/api/v1/meta/facebook/data-deletion",
       consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)

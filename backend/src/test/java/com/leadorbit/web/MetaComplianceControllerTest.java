@@ -128,6 +128,16 @@ class MetaComplianceControllerTest {
   }
 
   @Test
+  void dataDeletionGetServesInstructionsHtml() throws Exception {
+    mvc.perform(get("/api/v1/meta/facebook/data-deletion").accept(MediaType.TEXT_HTML))
+        .andExpect(status().isOk())
+        .andExpect(
+            result ->
+                org.junit.jupiter.api.Assertions.assertTrue(
+                    result.getResponse().getContentAsString().contains("Meta / Facebook data deletion")));
+  }
+
+  @Test
   void invalidSignedRequestRejected() throws Exception {
     mvc.perform(
             post("/api/v1/meta/facebook/deauthorize")
