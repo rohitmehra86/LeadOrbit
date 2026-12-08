@@ -85,14 +85,16 @@ Leadgen Page subscription also requires runtime-granted `pages_manage_metadata`,
 
 Do not assume listing permissions in code grants them.
 
-## Customer journey
+## Customer journey (any signed-in org member)
 
-1. Register / sign in to LeadOrbit (Meta is **optional**).
-2. Open **Meta Connect**.
-3. Click **Connect Meta Account** → official Meta OAuth.
-4. Authorize LeadOrbit’s platform app.
+1. Register / sign in to LeadOrbit (creates your organization; Meta is optional until publish).
+2. Open **Integrations → Meta**.
+3. Click **Connect Meta Account** → log in with **your** Facebook / Meta Business credentials.
+4. Authorize LeadOrbit’s platform app (one Meta Developer App for the product; customers never paste App ID/Secret).
 5. Select Business (optional filter), Ad Account, Page, Instagram, Pixel, Instant Form.
 6. Save (server validates asset ownership). Switching accounts requires explicit replace confirmation.
+7. Campaign Wizard → **Approve and create (paused)** publishes to **your** Ad Account. Meta bills you directly.
+8. Activation (ACTIVE / spend) stays limited to owner / admin / manager.
 
 ## Security notes
 

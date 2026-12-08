@@ -1,30 +1,15 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { ErrorBanner, LoadingBlock } from "@/components/ui";
-import { DraftsHome } from "@/components/CampaignDrafts";
-import { adopt, initialNav, onUrl, wizardView } from "@/lib/wizardNav";
-import { AdPreview, type PreviewMedia } from "@/components/creative/AdPreview";
-import { CreativeUploader } from "@/components/creative/CreativeUploader";
-import {
-  type CreativeChoice,
-  type CreativeMode,
-  defaultCreativeChoice,
-  formatBytes,
-  formatDuration,
-  parseCreativeChoice,
-  resolveMediaUrl,
-  suggestPlacement,
-} from "@/lib/creativeMedia";
+import { ErrorBanner } from "@/components/ui";
 import { AudienceMapEditor } from "@/components/audience/AudienceMapEditor";
 import {
   AudienceFeatureCollection,
   AudienceRegion,
-  defaultCityRegions,
   displayRadius,
   fcFromRegions,
   regionsFromFc,
@@ -32,21 +17,12 @@ import {
 } from "@/lib/audienceRegions";
 import type { Property } from "@/lib/types";
 import {
-  AREA_UNITS,
-  AreaUnit,
+  BHKS,
   BUYERS,
-  buyersOf,
-  FEATURES_BY_TYPE,
-  SIZE_OPTIONS,
-  STATUSES_PLOT,
-  VILLA_BHKS,
-  convertArea,
-  defaultSizes,
-  defaultStatus,
-  describeProperty,
-  isBriefReady,
+  FEATURES,
   GOALS,
   HOURS,
+  LANGS,
   PROPERTY_TYPES,
   STATUSES,
   WIZARD_STEPS,
@@ -57,27 +33,6 @@ import {
   storageKey,
   suggestObjective,
 } from "@/lib/campaignWizard";
-
-function NumField({
-  id,
-  label,
-  value,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div>
-      <label className="label" htmlFor={id}>
-        {label}
-      </label>
-      <input id={id} type="number" min={0} className="field" value={value} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
-}
 import clsx from "clsx";
 
 type Phase = "questions" | "review" | "done";
@@ -139,29 +94,6 @@ function StepPill({
   );
 }
 
-const CREATIVE_OPTIONS: { mode: CreativeMode; title: string; body: string; available: boolean }[] = [
-  {
-    mode: "upload",
-    title: "Upload my photo or video",
-    body: "Best results. Real site photos build the most trust.",
-    available: true,
-  },
-  {
-    mode: "ai",
-    title: "Create with AI",
-    body: "Image concepts from your project details, in one click.",
-    available: false,
-  },
-  {
-    mode: "template",
-    title: "Use a ready template",
-    body: "A proven ad layout filled with your details.",
-    available: false,
-  },
-];
-
-const COPY_TONES = ["professional", "premium", "modern", "family-oriented", "investment-focused"];
-
 const OBJECTIVE_GOALS = GOALS.filter(
   (g) =>
     ![
@@ -172,73 +104,9 @@ const OBJECTIVE_GOALS = GOALS.filter(
     ].includes(g),
 );
 
-type SessionState = {
-  brief?: WizardBrief;
-  step?: number;
-  draftId?: string;
-  creative?: unknown;
-  variant?: string;
-  /** Identifies the `?new=` link an unsaved campaign belongs to (refresh-safe, tab-local). */
-  newToken?: string;
-};
-
-/**
- * /wizard            → drafts page (or straight to a new campaign when there are none)
- * /wizard?new=1      → blank wizard
- * /wizard?draft=<id> → resume that draft
- *
- * The editor may rewrite its own URL (new=1 → new=<token> → draft=<id> after the first save)
- * without remounting; any other navigation starts a fresh editor.
- */
 export default function CampaignWizardPage() {
-  return (
-    <Suspense fallback={<LoadingBlock />}>
-      <WizardRouter />
-    </Suspense>
-  );
-}
-
-function WizardRouter() {
   const { orgId } = useParams<{ orgId: string }>();
-  const { token } = useAuth();
   const router = useRouter();
-  const pathname = usePathname();
-  const params = useSearchParams();
-  const search = params.toString();
-  const [nav, setNav] = useState(() => initialNav(search));
-  const synced = onUrl(nav, search);
-  if (synced !== nav) setNav(synced); // derived-state update during render (React-sanctioned)
-  const adoptUrl = useCallback(
-    (next: string) => {
-      setNav((v) => adopt(v, next));
-      router.replace(`${pathname}?${next}`, { scroll: false });
-    },
-    [router, pathname],
-  );
-
-  if (wizardView(synced, params) === "drafts") {
-    return <DraftsHome orgId={orgId} token={token} />;
-  }
-  return (
-    <WizardEditor
-      key={synced.n}
-      initialDraftId={params.get("draft") || ""}
-      newToken={params.get("new") || ""}
-      onAdoptUrl={adoptUrl}
-    />
-  );
-}
-
-function WizardEditor({
-  initialDraftId,
-  newToken,
-  onAdoptUrl,
-}: {
-  initialDraftId: string;
-  newToken: string;
-  onAdoptUrl: (search: string) => void;
-}) {
-  const { orgId } = useParams<{ orgId: string }>();
   const { token } = useAuth();
   const [brief, setBrief] = useState<WizardBrief>(defaultBrief);
   const [step, setStep] = useState(1);
@@ -251,328 +119,122 @@ function WizardEditor({
   const [properties, setProperties] = useState<Property[]>([]);
   const [regions, setRegions] = useState<AudienceRegion[]>([]);
   const [draftId, setDraftId] = useState("");
-  const [creative, setCreative] = useState<CreativeChoice>(defaultCreativeChoice);
-  /** Signed preview links for the current creative (never persisted — they expire). */
-  const [mediaUrls, setMediaUrls] = useState<{ id: string; url: string; posterUrl?: string } | null>(null);
-  const [mediaBusy, setMediaBusy] = useState<string | null>(null);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [creativeNote, setCreativeNote] = useState("");
   const [audienceSaveStatus, setAudienceSaveStatus] = useState<
     "idle" | "saving" | "saved" | "error"
   >("idle");
-  const [draftStatus, setDraftStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  /** Set when a `?draft=` link can't be opened (deleted, launched, or another user's). */
-  const [openError, setOpenError] = useState("");
+  const [metaReady, setMetaReady] = useState<
+    "unknown" | "ready" | "missing" | "unreadable"
+  >("unknown");
   const draftSaveSeq = useRef(0);
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
-  const initDone = useRef(false);
-  const newTokenRef = useRef(newToken);
-  /** Draft id the URL currently points at (so saves only rewrite the URL when it changes). */
-  const urlDraftRef = useRef(initialDraftId);
-  const aliveRef = useRef(true);
-  const router = useRouter();
-  const pathname = usePathname();
 
   useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-    };
-  }, []);
-
-  /** Points the address bar at the saved draft, so refresh / share / back all resume it. */
-  function claimDraftUrl(id: string) {
-    if (!id || id === urlDraftRef.current || !aliveRef.current) return;
-    urlDraftRef.current = id;
-    onAdoptUrl(`draft=${encodeURIComponent(id)}`);
-  }
-
-  /** Reuses the current draft id, or mints one up front so racing saves never create duplicates. */
-  function ensureDraftId(): string {
-    if (!draftIdRef.current) {
-      const id = crypto.randomUUID();
-      draftIdRef.current = id;
-      setDraftId(id);
-    }
-    return draftIdRef.current;
-  }
-
-  function resetWizard() {
-    draftSaveSeq.current++; // cancel any in-flight autosave
-    draftIdRef.current = "";
-    setDraftId("");
-    setBrief(defaultBrief());
-    setRegions([]);
-    setStep(1);
-    setPhase("questions");
-    setResult(null);
-    setSelectedVariant("A");
-    setCreative(defaultCreativeChoice());
-    setMediaUrls(null);
-    setDraftStatus("idle");
-    setError("");
-    sessionStorage.removeItem(storageKey(orgId));
-  }
-
-  /** Restores creative + chosen copy variant saved in a draft's creativeJson. */
-  function applyCreativeJson(raw: unknown) {
-    let parsed: Record<string, unknown> = {};
     try {
-      parsed = typeof raw === "string" ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      const raw = sessionStorage.getItem(storageKey(orgId));
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          brief?: WizardBrief;
+          step?: number;
+          draftId?: string;
+        };
+        if (parsed.brief) setBrief({ ...defaultBrief(), ...parsed.brief });
+        if (parsed.step) setStep(Math.min(6, Math.max(1, parsed.step)));
+        if (parsed.draftId) setDraftId(parsed.draftId);
+        if (parsed.brief?.audienceJson) {
+          try {
+            const fc = JSON.parse(parsed.brief.audienceJson) as AudienceFeatureCollection;
+            setRegions(regionsFromFc(fc));
+          } catch {
+            /* ignore */
+          }
+        }
+      }
     } catch {
       /* ignore */
     }
-    setCreative(parseCreativeChoice(parsed.creative));
-    setMediaUrls(null);
-    setSelectedVariant(typeof parsed.variant === "string" && parsed.variant ? parsed.variant : "A");
-  }
-
-  function applyDraftRecord(d: Record<string, unknown>) {
-    draftSaveSeq.current++;
-    const id = d.id ? String(d.id) : "";
-    draftIdRef.current = id;
-    setDraftId(id);
-    let next = defaultBrief();
-    if (typeof d.briefJson === "string" && d.briefJson !== "{}") {
-      try {
-        next = { ...next, ...(JSON.parse(d.briefJson) as WizardBrief) };
-      } catch {
-        /* ignore */
-      }
-    }
-    setBrief(next);
-    let nextRegions: AudienceRegion[] = [];
-    if (typeof d.audienceJson === "string") {
-      try {
-        nextRegions = regionsFromFc(JSON.parse(d.audienceJson) as AudienceFeatureCollection);
-      } catch {
-        /* ignore */
-      }
-    }
-    setRegions(nextRegions);
-    applyCreativeJson(d.creativeJson);
-    // Drafts never reopen on the review screen; review is rebuilt from step 5.
-    setStep(typeof d.step === "number" ? Math.min(5, Math.max(1, d.step)) : 1);
-    setPhase("questions");
-    setResult(null);
-    setDraftStatus("idle");
-    setError("");
-  }
-
-  function readSession(): SessionState | null {
-    try {
-      const raw = sessionStorage.getItem(storageKey(orgId));
-      return raw ? (JSON.parse(raw) as SessionState) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Restores this tab's latest state (can be newer than the server copy between autosaves). */
-  function applySession(s: SessionState) {
-    if (s.brief) setBrief({ ...defaultBrief(), ...s.brief });
-    applyCreativeJson(JSON.stringify({ creative: s.creative, variant: s.variant }));
-    if (s.step) setStep(Math.min(5, Math.max(1, s.step)));
-    if (s.draftId) {
-      draftIdRef.current = s.draftId;
-      setDraftId(s.draftId);
-    }
-    if (s.brief?.audienceJson) {
-      try {
-        setRegions(regionsFromFc(JSON.parse(s.brief.audienceJson) as AudienceFeatureCollection));
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-
-  /**
-   * Initial load from the URL:
-   *   ?draft=<id> → this tab's copy of that draft if it has one, else the server copy
-   *   ?new=<tok>  → this tab's unsaved work for the same link (refresh), else a blank wizard
-   */
-  useEffect(() => {
-    if (!token || initDone.current) return;
-    initDone.current = true;
-    void (async () => {
-      try {
-        const saved = readSession();
-        if (initialDraftId) {
-          if (saved?.draftId === initialDraftId) {
-            applySession(saved);
-            return;
-          }
-          try {
-            const d = await api<Record<string, unknown>>(
-              `/api/v1/orgs/${orgId}/campaign-drafts/${encodeURIComponent(initialDraftId)}`,
-              { token },
-            );
-            if (d.status && d.status !== "draft") {
-              setOpenError(
-                d.status === "launched"
-                  ? "This draft was already launched. Find it under Campaigns."
-                  : "This draft was deleted.",
-              );
-              return;
-            }
-            applyDraftRecord(d);
-          } catch (err) {
-            setOpenError(
-              err instanceof ApiError && err.status === 404
-                ? "This draft no longer exists."
-                : err instanceof ApiError
-                  ? err.message
-                  : "Could not open this draft.",
-            );
-          }
-          return;
-        }
-        if (saved && !saved.draftId && newToken && saved.newToken === newToken) {
-          applySession(saved);
-          return;
-        }
-        resetWizard();
-        // Unique per new campaign, so a refresh restores it but another "New" link starts clean.
-        newTokenRef.current = crypto.randomUUID().slice(0, 8);
-        onAdoptUrl(`new=${newTokenRef.current}`);
-      } finally {
-        setHydrated(true);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, token]);
-
-  // The ad's city ("Plots in Rajpura") is the first location picked on the audience map.
-  // A selected property's location only seeds where the map starts.
-  const mapCity = (regions.find((r) => r.regionType === "radius")?.name || "").split(",")[0].trim();
-  useEffect(() => {
-    if (!hydrated || !mapCity) return;
-    setBrief((b) => (b.city === mapCity ? b : { ...b, city: mapCity }));
-  }, [hydrated, mapCity]);
-
-  // Any edit after a save makes the "✓ Saved" badge stale.
-  useEffect(() => {
-    if (hydrated) setDraftStatus((s) => (s === "saved" ? "idle" : s));
-  }, [brief, regions, creative, selectedVariant, hydrated]);
-
-  // Restored drafts carry media ids only — fetch fresh signed preview links.
-  const activeMediaId = creative.media?.mediaId || "";
-  const activeThumbId = creative.media?.thumbnailId || "";
-  useEffect(() => {
-    if (!token || !activeMediaId || mediaUrls?.id === activeMediaId) return;
-    let cancelled = false;
-    const base = `/api/v1/orgs/${orgId}/creative-media`;
-    void (async () => {
-      try {
-        const main = await api<{ url: string }>(`${base}/${activeMediaId}/url`, { token });
-        const poster = activeThumbId
-          ? await api<{ url: string }>(`${base}/${activeThumbId}/url`, { token }).catch(() => null)
-          : null;
-        if (!cancelled) {
-          setMediaUrls({
-            id: activeMediaId,
-            url: resolveMediaUrl(main.url),
-            posterUrl: poster ? resolveMediaUrl(poster.url) : undefined,
-          });
-        }
-      } catch {
-        if (!cancelled) setMediaUrls({ id: activeMediaId, url: "" });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, orgId, activeMediaId, activeThumbId, mediaUrls?.id]);
+    setHydrated(true);
+  }, [orgId]);
 
   useEffect(() => {
-    if (!hydrated || openError || phase === "done") return;
+    if (!hydrated) return;
     const audienceJson = JSON.stringify(fcFromRegions(regions));
     const next = { ...brief, audienceJson };
-    const state: SessionState = {
-      brief: next,
-      step,
-      draftId,
-      creative,
-      variant: selectedVariant,
-      newToken: draftId ? "" : newTokenRef.current,
-    };
-    sessionStorage.setItem(storageKey(orgId), JSON.stringify(state));
-  }, [brief, step, orgId, hydrated, regions, draftId, creative, selectedVariant, openError, phase]);
-
-  /**
-   * Worth keeping as a draft: already saved, past step 1, a property picked, or media attached.
-   * (The blank brief has sample values, so typing on step 1 alone doesn't create a draft;
-   * the tab session still survives a refresh.)
-   */
-  const hasProgress = Boolean(draftId || step > 1 || brief.propertyId || creative.media);
+    sessionStorage.setItem(storageKey(orgId), JSON.stringify({ brief: next, step, draftId }));
+  }, [brief, step, orgId, hydrated, regions, draftId]);
 
   // Debounced remote draft autosave (prevents stale overwrites via seq token).
   useEffect(() => {
-    if (!hydrated || !token || openError || phase !== "questions" || !hasProgress) return;
+    if (!hydrated || !token || step !== 3) return;
     const seq = ++draftSaveSeq.current;
-    // Map drawing and media are expensive to redo: save those steps quickly.
-    const delay = step === 3 || step === 5 ? 900 : 2000;
     setAudienceSaveStatus("saving");
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          await putDraft();
+          const audienceJson = JSON.stringify(fcFromRegions(regions));
+          const briefPayload = { ...brief, audienceJson };
+          const saved = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts`, {
+            method: "PUT",
+            token,
+            body: {
+              id: draftIdRef.current || undefined,
+              propertyId: brief.propertyId,
+              title: brief.campaignName || brief.project,
+              step,
+              briefJson: JSON.stringify(briefPayload),
+              audienceJson,
+              creativeJson: JSON.stringify({
+                tone: brief.creativeTone,
+                autoCreative: brief.autoCreative,
+              }),
+            },
+          });
           if (seq !== draftSaveSeq.current) return;
+          if (saved.id) setDraftId(String(saved.id));
           setAudienceSaveStatus("saved");
-          setDraftStatus("saved");
         } catch {
           if (seq !== draftSaveSeq.current) return;
           setAudienceSaveStatus("error");
         }
       })();
-    }, delay);
+    }, 900);
     return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [regions, hydrated, token, orgId, step, brief, creative, selectedVariant, phase, hasProgress, openError]);
-
-  /**
-   * Upserts the current wizard state into the active draft. If that draft was launched or
-   * deleted elsewhere (409), the edits are kept by saving them as a fresh draft.
-   */
-  async function putDraft(): Promise<Record<string, unknown>> {
-    const audienceJson = JSON.stringify(fcFromRegions(regions));
-    const payload = (id: string) => ({
-      id,
-      propertyId: brief.propertyId,
-      title: brief.campaignName || brief.project,
-      step: Math.min(5, step),
-      briefJson: JSON.stringify({ ...brief, audienceJson }),
-      audienceJson,
-      creativeJson: JSON.stringify({
-        tone: brief.creativeTone,
-        autoCreative: brief.autoCreative,
-        creative,
-        variant: selectedVariant,
-      }),
-    });
-    const url = `/api/v1/orgs/${orgId}/campaign-drafts`;
-    let saved: Record<string, unknown>;
-    try {
-      saved = await api<Record<string, unknown>>(url, { method: "PUT", token, body: payload(ensureDraftId()) });
-    } catch (err) {
-      if (!(err instanceof ApiError) || err.status !== 409) throw err;
-      draftIdRef.current = "";
-      setDraftId("");
-      saved = await api<Record<string, unknown>>(url, {
-        method: "PUT",
-        token,
-        body: payload(ensureDraftId()),
-      });
-      setError("That draft was already launched or deleted, so your changes were saved as a new draft.");
-    }
-    claimDraftUrl(String(saved.id || ""));
-    return saved;
-  }
+  }, [regions, hydrated, token, orgId, step, brief]);
 
   useEffect(() => {
     if (!token) return;
     api<{ items: Property[] }>(`/api/v1/orgs/${orgId}/properties`, { token })
       .then((r) => setProperties(r.items || []))
       .catch(() => setProperties([]));
+    api<{ configured: boolean }>(`/api/v1/orgs/${orgId}/ai/status`, { token })
+      .then((s) => setAiConfigured(s.configured))
+      .catch(() => setAiConfigured(false));
+    api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts/latest`, { token })
+      .then((d) => {
+        if (d.empty) return;
+        if (d.id) setDraftId(String(d.id));
+        if (typeof d.briefJson === "string" && d.briefJson !== "{}") {
+          try {
+            const remote = JSON.parse(String(d.briefJson)) as WizardBrief;
+            setBrief((b) => ({ ...b, ...remote }));
+          } catch {
+            /* ignore */
+          }
+        }
+        if (typeof d.audienceJson === "string") {
+          try {
+            setRegions(regionsFromFc(JSON.parse(String(d.audienceJson)) as AudienceFeatureCollection));
+          } catch {
+            /* ignore */
+          }
+        }
+        if (typeof d.step === "number") setStep(Math.min(6, Math.max(1, d.step)));
+      })
+      .catch(() => {
+        /* drafts optional */
+      });
   }, [orgId, token]);
 
   const pack = useMemo(() => buildPack(brief), [brief]);
@@ -580,64 +242,6 @@ function WizardEditor({
 
   function set<K extends keyof WizardBrief>(key: K, value: WizardBrief[K]) {
     setBrief((b) => ({ ...b, [key]: value }));
-  }
-
-  const [convVal, setConvVal] = useState("200");
-  const [convUnit, setConvUnit] = useState<AreaUnit>("Gaj");
-  const converted = useMemo(() => convertArea(Number(convVal) || 0, convUnit), [convVal, convUnit]);
-  const desc = useMemo(() => describeProperty(brief), [brief]);
-
-  const previewMedia: PreviewMedia =
-    creative.media && mediaUrls?.id === creative.media.mediaId && mediaUrls.url
-      ? { kind: creative.media.kind, url: mediaUrls.url, posterUrl: mediaUrls.posterUrl }
-      : null;
-  const adPreviewProps = {
-    pageName: brief.developer || brief.project || "Your Page",
-    primaryText: preview.primaryText,
-    headline: preview.headline,
-    callToAction: preview.callToAction,
-    media: previewMedia,
-    subtitle: [desc.unit, brief.city].filter(Boolean).join(" · "),
-    emptyTitle: !creative.media
-      ? "Upload your photo or video"
-      : mediaUrls?.id === creative.media.mediaId && !mediaUrls.url
-        ? "Preview unavailable"
-        : "Loading preview…",
-  };
-  const sizeTitle =
-    brief.ptype === "Flat"
-      ? "BHK (pick one or more)"
-      : brief.ptype === "Plot"
-        ? "Plot size in gaj (pick one or more)"
-        : brief.ptype === "Villa"
-          ? "Plot size in marla / kanal (pick one or more)"
-          : "Space type (pick one or more)";
-
-  function fmtConv(n: number): string {
-    return n >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100);
-  }
-
-  /** Switching property type resets type-specific picks so stale sizes never leak into the ad. */
-  function changeType(t: string) {
-    setBrief((b) => ({ ...b, ptype: t, sizes: defaultSizes(t), status: defaultStatus(t), feats: [] }));
-  }
-
-  /** Buyer types are multi-select (at least one). The first pick drives the ad copy line. */
-  function toggleBuyer(t: string) {
-    setBrief((b) => {
-      const cur = buyersOf(b);
-      const next = cur.includes(t) ? (cur.length > 1 ? cur.filter((x) => x !== t) : cur) : [...cur, t];
-      return { ...b, buyers: next, buyer: next[0] };
-    });
-  }
-
-  /** Multi-select that always keeps at least one choice. */
-  function toggleList(key: "sizes" | "vBhk", label: string) {
-    setBrief((b) => {
-      const cur = b[key];
-      if (cur.includes(label)) return cur.length > 1 ? { ...b, [key]: cur.filter((x) => x !== label) } : b;
-      return { ...b, [key]: [...cur, label] };
-    });
   }
 
   function toggleFeat(label: string) {
@@ -670,7 +274,7 @@ function WizardEditor({
 
   const canContinue =
     step === 1
-      ? isBriefReady(brief)
+      ? Boolean(brief.project.trim() && brief.city.trim() && brief.price.trim())
       : step === 2
         ? Boolean(brief.goal)
         : step === 3
@@ -679,43 +283,115 @@ function WizardEditor({
             ? brief.budget >= 500
             : true;
 
-  /** Entering step 3 with no regions starts with one default location (the main city). */
-  function goToStep(n: number) {
-    if (n === 3 && regions.length === 0) {
-      setRegions(defaultCityRegions(brief.city, brief.radius));
-    }
-    setStep(n);
-  }
-
   async function persistDraft(silent = false) {
     if (!token) return;
-    if (!silent) setBusy(true);
-    setDraftStatus("saving");
+    setBusy(true);
+    setError("");
     try {
-      await putDraft();
-      setDraftStatus("saved");
+      const audienceJson = JSON.stringify(fcFromRegions(regions));
+      const briefPayload = { ...brief, audienceJson };
+      await api(`/api/v1/orgs/${orgId}/campaign-wizard/draft`, {
+        method: "POST",
+        token,
+        body: { brief: briefPayload },
+      });
+      const saved = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-drafts`, {
+        method: "PUT",
+        token,
+        body: {
+          id: draftId || undefined,
+          propertyId: brief.propertyId,
+          title: brief.campaignName || brief.project,
+          step,
+          briefJson: JSON.stringify(briefPayload),
+          audienceJson,
+          creativeJson: JSON.stringify({ tone: brief.creativeTone, autoCreative: brief.autoCreative }),
+        },
+      });
+      if (saved.id) setDraftId(String(saved.id));
+      if (!silent) alert("Draft saved. Audience GeoJSON and answers will restore after reload.");
     } catch (err) {
-      setDraftStatus("error");
-      if (!silent) setError(err instanceof ApiError ? err.message : "Could not save draft");
+      setError(err instanceof ApiError ? err.message : "Could not save draft");
     } finally {
-      if (!silent) setBusy(false);
+      setBusy(false);
     }
   }
 
-  /** Saves pending edits (autosave is debounced) so the drafts list shows them, then leaves. */
-  async function goToDrafts() {
-    if (hasProgress && draftStatus !== "saved") {
-      draftSaveSeq.current++; // supersede a queued autosave
-      await persistDraft(true);
+  async function refreshMetaReady() {
+    if (!token) {
+      setMetaReady("missing");
+      return;
     }
-    router.push(pathname);
+    try {
+      const res = await api<{
+        item: {
+          connected?: boolean;
+          tokenUnreadable?: boolean;
+          connection?: { connected?: boolean; tokenUnreadable?: boolean; adAccountId?: string | null; pageId?: string | null; pixelId?: string | null };
+        };
+      }>(`/api/v1/orgs/${orgId}/meta/status`, { token, timeoutMs: 60000 });
+      const conn = res.item.connection;
+      const unreadable = Boolean(res.item.tokenUnreadable || conn?.tokenUnreadable);
+      const connected = Boolean(res.item.connected || conn?.connected);
+      if (unreadable) setMetaReady("unreadable");
+      else if (connected && conn?.adAccountId && conn?.pageId && conn?.pixelId) setMetaReady("ready");
+      else if (connected) setMetaReady("missing");
+      else setMetaReady("missing");
+    } catch {
+      setMetaReady("missing");
+    }
   }
+
+  useEffect(() => {
+    if (phase === "review" || step === 6) {
+      void refreshMetaReady();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, step, orgId, token]);
 
   async function approveLaunch() {
     if (!token) return;
     setBusy(true);
     setError("");
     try {
+      await refreshMetaReady();
+      const statusRes = await api<{
+        item: {
+          connected?: boolean;
+          tokenUnreadable?: boolean;
+          connection?: {
+            connected?: boolean;
+            tokenUnreadable?: boolean;
+            adAccountId?: string | null;
+            pageId?: string | null;
+            pixelId?: string | null;
+          };
+        };
+      }>(`/api/v1/orgs/${orgId}/meta/status`, { token, timeoutMs: 60000 });
+      const conn = statusRes.item.connection;
+      const unreadable = Boolean(
+        statusRes.item.tokenUnreadable || conn?.tokenUnreadable,
+      );
+      const ready =
+        !unreadable &&
+        Boolean(statusRes.item.connected || conn?.connected) &&
+        Boolean(conn?.adAccountId && conn?.pageId && conn?.pixelId);
+      if (unreadable) {
+        setMetaReady("unreadable");
+        setError(
+          "Meta tokens cannot be read. Open Integrations → Meta → Disconnect & reconnect Meta, then publish again.",
+        );
+        return;
+      }
+      if (!ready) {
+        setMetaReady("missing");
+        setError(
+          "Connect your Meta Ad Account first (Integrations → Meta → Connect Meta Account), pick Ad Account / Page / Pixel, then publish.",
+        );
+        return;
+      }
+      setMetaReady("ready");
+
       const audienceJson = JSON.stringify(fcFromRegions(regions));
       const primary = regions.find((r) => r.regionType === "radius");
       const res = await api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/campaign-wizard/launch`, {
@@ -731,43 +407,26 @@ function WizardEditor({
           variantId: selectedVariant,
           approve: true,
           approvePolygonConversion: brief.approvePolygonConversion,
-          // Server closes this draft (status → launched) once Meta creation succeeds.
-          draftId: draftIdRef.current || undefined,
-          creative: creative.media
-            ? {
-                mode: "upload",
-                mediaType: creative.media.kind,
-                mediaId: creative.media.mediaId,
-                thumbnailId: creative.media.thumbnailId,
-              }
-            : undefined,
         },
-        // Video launches wait for Meta to finish processing the upload (server waits ≤150 s).
-        timeoutMs: creative.media?.kind === "video" ? 240000 : 60000,
+        timeoutMs: 60000,
       });
-      draftSaveSeq.current++;
-      const launchedId = draftIdRef.current;
-      draftIdRef.current = "";
-      setDraftId("");
       setResult(res);
       setPhase("done");
       sessionStorage.removeItem(storageKey(orgId));
-      // The draft is closed now; refreshing this URL lands on the drafts page, not a stale editor.
-      urlDraftRef.current = "";
-      onAdoptUrl(`launched=${encodeURIComponent(launchedId || "1")}`);
       window.scrollTo({ top: 0, behavior: "smooth" });
-      // Soft land in campaigns after a beat so the success screen is readable
-      // (skipped if the user already moved on, e.g. clicked "New campaign").
+      // Soft land in campaigns after a beat so the success screen is readable.
       window.setTimeout(() => {
-        if (aliveRef.current) router.push(`/app/${orgId}/campaigns?published=1`);
+        router.push(`/app/${orgId}/campaigns?published=1`);
       }, 2500);
     } catch (err) {
       const msg =
         err instanceof ApiError
           ? err.message
-          : "Launch failed. Connect Meta (or demo mode) in Meta Connect, then retry.";
-      if (/token|decrypt|unreadable|Meta not connected/i.test(msg)) {
-        setError(`${msg} Open Integrations → Meta, use Disconnect & reconnect Meta, then publish again.`);
+          : "Launch failed. Connect Meta in Integrations, then retry.";
+      if (/token|decrypt|unreadable|Connect Meta|Meta connection/i.test(msg)) {
+        setError(
+          `${msg} Open Integrations → Meta, connect or reconnect with your Meta login, then publish again.`,
+        );
       } else {
         setError(msg);
       }
@@ -776,6 +435,35 @@ function WizardEditor({
     }
   }
 
+  async function generateCreatives() {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    setCreativeNote("");
+    try {
+      const res = await api<{ items: unknown[]; note: string; aiConfigured?: boolean }>(
+        `/api/v1/orgs/${orgId}/creatives/generate`,
+        {
+          method: "POST",
+          token,
+          body: {
+            propertyName: brief.project,
+            location: brief.city,
+            tone: brief.creativeTone,
+            placement: "facebook_feed",
+            variations: 3,
+            requireAi: false,
+          },
+        },
+      );
+      setCreativeNote(res.note || "Creatives ready");
+      set("autoCreative", true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Creative generation failed");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (phase === "done" && result) {
     const launch = (result.launch as Record<string, unknown>) || {};
@@ -819,35 +507,25 @@ function WizardEditor({
           <Link className="btn-ghost" href={`/app/${orgId}/campaigns`}>
             View campaigns
           </Link>
-          <Link className="btn-ghost" href={pathname}>
-            Back to drafts
-          </Link>
-          <Link className="btn-ghost" href={`${pathname}?new=1`}>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => {
+              setBrief(defaultBrief());
+              setRegions([]);
+              setStep(1);
+              setPhase("questions");
+              setResult(null);
+              setSelectedVariant("A");
+              setDraftId("");
+            }}
+          >
             + New campaign
-          </Link>
+          </button>
         </div>
       </div>
     );
   }
-
-  if (openError) {
-    return (
-      <div className="animate-rise mx-auto max-w-xl space-y-4 py-10 text-center">
-        <h1 className="font-display text-2xl font-extrabold">Can&apos;t open this draft</h1>
-        <p className="text-ink-mute">{openError}</p>
-        <div className="flex flex-wrap justify-center gap-3">
-          <Link className="btn-signal" href={pathname}>
-            All drafts
-          </Link>
-          <Link className="btn-ghost" href={`${pathname}?new=1`}>
-            + New campaign
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  if (!hydrated) return <LoadingBlock />;
 
   if (phase === "review" || step === 6) {
     const polyCount = regions.filter((r) => r.regionType === "polygon").length;
@@ -869,11 +547,36 @@ function WizardEditor({
               Review & publish
             </h1>
             <p className="mt-2 max-w-2xl text-ink-mute">
-              Nothing is live yet. Approving creates everything as PAUSED in Ads Manager.
+              Nothing is live yet. Approving creates everything as PAUSED in Ads Manager on{" "}
+              <strong>your</strong> Meta Ad Account after you connect it once.
             </p>
           </div>
         </div>
         {error ? <ErrorBanner message={error} /> : null}
+        {metaReady === "missing" || metaReady === "unreadable" ? (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <p className="font-semibold">
+              {metaReady === "unreadable"
+                ? "Meta connection needs a reconnect before publish"
+                : "Connect your Meta Ad Account to publish"}
+            </p>
+            <p className="mt-1">
+              Sign in to LeadOrbit → Integrations → Meta →{" "}
+              {metaReady === "unreadable"
+                ? "Disconnect & reconnect Meta"
+                : "Connect Meta Account"}
+              , pick Ad Account / Page / Pixel, then return here. Any org member can do this.
+            </p>
+            <Link className="btn-signal mt-3 inline-flex" href={`/app/${orgId}/meta`}>
+              Open Meta Integrations
+            </Link>
+          </div>
+        ) : metaReady === "ready" ? (
+          <p className="rounded-xl border border-signal/30 bg-white px-4 py-3 text-sm text-ink">
+            Meta is connected for this organization. Publish creates a <strong>PAUSED</strong> campaign
+            on your Ad Account (Meta bills you directly).
+          </p>
+        ) : null}
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[
@@ -926,59 +629,6 @@ function WizardEditor({
           ) : null}
         </div>
 
-        <div className="panel grid items-start gap-6 p-4 sm:p-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
-          <AdPreview
-            {...adPreviewProps}
-            placement={creative.placement}
-            onPlacementChange={(p) => setCreative((c) => ({ ...c, placement: p }))}
-          />
-          <div className="space-y-3 text-sm">
-            <p className="label mb-0">Creative</p>
-            {creative.media ? (
-              <>
-                <p className="font-semibold">
-                  {creative.media.kind === "video" ? "Your video" : "Your photo"}: {creative.media.fileName}
-                </p>
-                <p className="text-ink-mute">
-                  {[
-                    formatBytes(creative.media.sizeBytes),
-                    creative.media.width && creative.media.height
-                      ? `${creative.media.width}×${creative.media.height}`
-                      : "",
-                    creative.media.durationSec ? formatDuration(creative.media.durationSec) : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-                {creative.media.kind === "video" ? (
-                  <p className="rounded-xl bg-mist/70 p-3 text-ink-mute">
-                    Publishing a video takes up to 2–3 minutes while Meta processes it. Keep this page
-                    open. If Meta is still processing, nothing is created and you can publish again.
-                  </p>
-                ) : null}
-              </>
-            ) : (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">
-                <p className="font-semibold">No photo or video attached</p>
-                <p className="mt-1 text-amber-900/80">
-                  Meta will fall back to your landing page&apos;s preview image. Ads with a real site photo
-                  usually get more enquiries.
-                </p>
-                <button
-                  type="button"
-                  className="mt-2 font-semibold text-signal-dim underline"
-                  onClick={() => {
-                    setPhase("questions");
-                    setStep(5);
-                  }}
-                >
-                  Add a photo or video
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
         <div>
           <p className="label mb-3">Ad variants</p>
           <div className="grid gap-4 lg:grid-cols-3">
@@ -1015,12 +665,17 @@ function WizardEditor({
         </div>
 
         <div className="flex flex-wrap gap-3">
-          <button type="button" className="btn-signal" disabled={busy} onClick={approveLaunch}>
+          <button
+            type="button"
+            className="btn-signal"
+            disabled={busy || metaReady === "missing" || metaReady === "unreadable"}
+            onClick={approveLaunch}
+          >
             {busy
-              ? creative.media?.kind === "video"
-                ? "Uploading video to Meta…"
-                : "Creating…"
-              : "Approve and create (paused)"}
+              ? "Creating…"
+              : metaReady === "missing" || metaReady === "unreadable"
+                ? "Connect Meta to publish"
+                : "Approve and create (paused)"}
           </button>
           <button
             type="button"
@@ -1042,29 +697,14 @@ function WizardEditor({
 
   return (
     <div className="animate-rise">
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <button
-            type="button"
-            className="mb-2 text-sm font-semibold text-signal-dim disabled:opacity-60"
-            disabled={busy}
-            onClick={() => void goToDrafts()}
-          >
-            ← All drafts
-          </button>
-          <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-[40px] md:leading-tight">
-            Campaign Wizard
-          </h1>
-          <p className="mt-2 max-w-2xl text-base text-ink-mute">
-            Six guided steps from property to a PAUSED Meta campaign. Advanced map targeting and AI
-            creatives stay optional until you need them.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Link className="btn-ghost" href={`${pathname}?new=1`}>
-            + New campaign
-          </Link>
-        </div>
+      <div className="mb-6">
+        <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-[40px] md:leading-tight">
+          Campaign Wizard
+        </h1>
+        <p className="mt-2 max-w-2xl text-base text-ink-mute">
+          Six guided steps from property to a PAUSED Meta campaign. Advanced map targeting and AI
+          creatives stay optional until you need them.
+        </p>
       </div>
 
       {error ? <ErrorBanner message={error} /> : null}
@@ -1075,7 +715,7 @@ function WizardEditor({
             key={s.n}
             type="button"
             onClick={() => {
-              if (s.n < step || canContinue || s.n === step) goToStep(s.n);
+              if (s.n < step || canContinue || s.n === step) setStep(s.n);
             }}
           >
             <StepPill n={s.n} label={s.label} active={step === s.n} done={step > s.n} />
@@ -1091,8 +731,8 @@ function WizardEditor({
       >
         <div
           className={clsx(
-            "panel min-w-0 space-y-6 p-4 sm:p-6 md:p-7",
-            step === 3 || step === 5 ? "w-full flex-[1_1_100%]" : "flex-[999_1_560px]",
+            "panel min-w-0 space-y-6 p-6 md:p-7",
+            step === 3 ? "w-full flex-[1_1_100%]" : "flex-[999_1_560px]",
           )}
         >
           {step === 1 ? (
@@ -1101,7 +741,11 @@ function WizardEditor({
                 <p className="label">Select existing property</p>
                 {properties.length === 0 ? (
                   <p className="text-sm text-ink-mute">
-                    No saved properties yet — fill in the project details below.
+                    No saved properties yet — fill in the details below, or{" "}
+                    <Link className="font-semibold text-signal-dim" href={`/app/${orgId}/properties`}>
+                      add a property
+                    </Link>
+                    .
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -1120,7 +764,7 @@ function WizardEditor({
                 <p className="label">Property type</p>
                 <div className="flex flex-wrap gap-2">
                   {PROPERTY_TYPES.map((t) => (
-                    <Chip key={t} label={t} on={brief.ptype === t} onClick={() => changeType(t)} />
+                    <Chip key={t} label={t} on={brief.ptype === t} onClick={() => set("ptype", t)} />
                   ))}
                 </div>
               </div>
@@ -1150,130 +794,18 @@ function WizardEditor({
                   />
                 </div>
               </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                <div>
-                  <label className="label" htmlFor="developer">
-                    Developer / builder name
-                  </label>
-                  <input
-                    id="developer"
-                    className="field"
-                    placeholder="e.g. VRS Group"
-                    value={brief.developer}
-                    onChange={(e) => set("developer", e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="label" htmlFor="agentRera">
-                    Your agent RERA number (recommended)
-                  </label>
-                  <input
-                    id="agentRera"
-                    className="field"
-                    placeholder="For dealers and channel partners"
-                    value={brief.agentRera}
-                    onChange={(e) => set("agentRera", e.target.value)}
-                  />
-                </div>
-              </div>
-
               <div>
-                <p className="label">{sizeTitle}</p>
+                <p className="label">Size / configuration</p>
                 <div className="flex flex-wrap gap-2">
-                  {SIZE_OPTIONS[brief.ptype].map((t) => (
-                    <Chip key={t} label={t} on={brief.sizes.includes(t)} onClick={() => toggleList("sizes", t)} />
+                  {BHKS.map((t) => (
+                    <Chip key={t} label={t} on={brief.bhk === t} onClick={() => set("bhk", t)} />
                   ))}
                 </div>
               </div>
-              {brief.ptype === "Villa" ? (
-                <div>
-                  <p className="label">Bedrooms (pick one or more)</p>
-                  <div className="flex flex-wrap gap-2">
-                    {VILLA_BHKS.map((t) => (
-                      <Chip key={t} label={t} on={brief.vBhk.includes(t)} onClick={() => toggleList("vBhk", t)} />
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="grid gap-4 md:grid-cols-4">
-                {brief.ptype === "Flat" || brief.ptype === "Commercial" ? (
-                  <>
-                    <NumField id="areaFrom" label={brief.ptype === "Flat" ? "Carpet area from (sq ft)" : "Area from (sq ft)"} value={brief.areaFrom} onChange={(v) => set("areaFrom", v)} />
-                    <NumField id="areaTo" label={brief.ptype === "Flat" ? "Carpet area up to (sq ft)" : "Area up to (sq ft)"} value={brief.areaTo} onChange={(v) => set("areaTo", v)} />
-                  </>
-                ) : null}
-                {brief.ptype === "Flat" || brief.ptype === "Villa" ? (
-                  <>
-                    <NumField id="price" label="Price from (₹ lakh)" value={brief.price} onChange={(v) => set("price", v)} />
-                    <NumField id="priceHigh" label="Price up to (₹ lakh)" value={brief.priceHigh} onChange={(v) => set("priceHigh", v)} />
-                  </>
-                ) : null}
-                {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
-                  <>
-                    <NumField id="rateFrom" label={brief.ptype === "Plot" ? "Rate from (₹ per gaj)" : "Rate from (₹ per sq ft)"} value={brief.rateFrom} onChange={(v) => set("rateFrom", v)} />
-                    <NumField id="rateTo" label={brief.ptype === "Plot" ? "Rate up to (₹ per gaj)" : "Rate up to (₹ per sq ft)"} value={brief.rateTo} onChange={(v) => set("rateTo", v)} />
-                  </>
-                ) : null}
-              </div>
-              {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
-                <p className="rounded-xl bg-mist/70 p-3 text-sm">Total price works out to {desc.priceRange}.</p>
-              ) : null}
-              {desc.rangeError ? (
-                <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">
-                  <strong>Check the range.</strong> {desc.rangeError}
-                </p>
-              ) : null}
-
-              <div className="space-y-3 rounded-xl border border-ink/10 bg-mist/40 p-4">
-                <p className="label mb-0">Area converter (gaj, sq ft, sq m, marla, kanal)</p>
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="w-36">
-                    <label className="label" htmlFor="convVal">
-                      Area
-                    </label>
-                    <input
-                      id="convVal"
-                      type="number"
-                      min={0}
-                      className="field"
-                      value={convVal}
-                      onChange={(e) => setConvVal(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
-                      <Chip key={u} label={u} on={convUnit === u} onClick={() => setConvUnit(u)} />
-                    ))}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-                  {(Object.keys(AREA_UNITS) as AreaUnit[]).map((u) => (
-                    <div key={u} className="rounded-lg border border-ink/10 bg-white px-3 py-2">
-                      <p className="text-xs text-ink-mute">{u === "Gaj" ? "Gaj (sq yd)" : u}</p>
-                      <p className="text-base font-extrabold">{fmtConv(converted[u])}</p>
-                    </div>
-                  ))}
-                </div>
-                {brief.ptype !== "Flat" ? (
-                  <div>
-                    <p className="label">Show area in the ad as</p>
-                    <div className="flex flex-wrap gap-2">
-                      {(["Gaj", "Sq ft", "Both"] as const).map((u) => (
-                        <Chip key={u} label={u} on={brief.areaShow === u} onClick={() => set("areaShow", u)} />
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-                <p className="text-xs text-ink-mute">
-                  1 gaj = 1 sq yard = 9 sq ft. 1 marla = 272.25 sq ft. 1 kanal = 20 marla. Marla size can differ by area, so check local records.
-                </p>
-              </div>
-
               <div>
-                <p className="label">{brief.ptype === "Plot" ? "Project status" : "Possession status"}</p>
+                <p className="label">Possession status</p>
                 <div className="flex flex-wrap gap-2">
-                  {(brief.ptype === "Plot" ? STATUSES_PLOT : STATUSES).map((t) => (
+                  {STATUSES.map((t) => (
                     <Chip
                       key={t}
                       label={t}
@@ -1287,21 +819,41 @@ function WizardEditor({
                   ))}
                 </div>
               </div>
-              {brief.status === "Pre-launch" && !brief.rera.trim() ? (
-                <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-                  <strong>Tip:</strong> For pre-launch projects, add the RERA number if you have one. Collecting leads before registration can break RERA rules, so check with your builder.
-                </p>
-              ) : null}
-
               <div className="grid gap-4 md:grid-cols-3">
-                <div className="md:col-span-2">
+                <div>
+                  <label className="label" htmlFor="price">
+                    Starting price (₹ lakh)
+                  </label>
+                  <input
+                    id="price"
+                    type="number"
+                    min={1}
+                    className="field"
+                    value={brief.price}
+                    onChange={(e) => set("price", e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label" htmlFor="priceHigh">
+                    Price range high (optional)
+                  </label>
+                  <input
+                    id="priceHigh"
+                    type="number"
+                    min={1}
+                    className="field"
+                    value={brief.priceHigh}
+                    onChange={(e) => set("priceHigh", e.target.value)}
+                  />
+                </div>
+                <div>
                   <label className="label" htmlFor="offer">
-                    Special offer (optional)
+                    Special offer
                   </label>
                   <input
                     id="offer"
                     className="field"
-                    placeholder="e.g. Free registry"
+                    placeholder="e.g. Booking ₹51k this weekend"
                     value={brief.offer}
                     onChange={(e) => {
                       set("offer", e.target.value);
@@ -1314,35 +866,22 @@ function WizardEditor({
                     }}
                   />
                 </div>
-                <div>
-                  <label className="label" htmlFor="offerEnd">
-                    Offer valid till
-                  </label>
-                  <input
-                    id="offerEnd"
-                    type="date"
-                    className="field"
-                    value={brief.offerEnd}
-                    onChange={(e) => set("offerEnd", e.target.value)}
-                  />
-                </div>
               </div>
               <div>
-                <label className="label" htmlFor="landmarks">
-                  Nearby landmarks (up to 3)
+                <label className="label" htmlFor="city1">
+                  City / locality
                 </label>
                 <input
-                  id="landmarks"
-                  className="field"
-                  placeholder="e.g. Highway, Govt. school, Bus stand"
-                  value={brief.landmarks}
-                  onChange={(e) => set("landmarks", e.target.value)}
+                  id="city1"
+                  className="field max-w-md"
+                  value={brief.city}
+                  onChange={(e) => set("city", e.target.value)}
                 />
               </div>
               <div>
                 <p className="label">Verified amenities & selling points (up to 3)</p>
                 <div className="flex flex-wrap gap-2">
-                  {FEATURES_BY_TYPE[brief.ptype].map((t) => (
+                  {FEATURES.map((t) => (
                     <Chip
                       key={t}
                       label={t}
@@ -1381,10 +920,18 @@ function WizardEditor({
                 <p className="mt-2 text-sm text-ink-mute">{pack.goalHint}</p>
               </div>
               <div>
-                <p className="label">Who is the buyer (pick one or more)</p>
+                <p className="label">Who is the buyer</p>
                 <div className="flex flex-wrap gap-2">
                   {BUYERS.map((t) => (
-                    <Chip key={t} label={t} on={buyersOf(brief).includes(t)} onClick={() => toggleBuyer(t)} />
+                    <Chip key={t} label={t} on={brief.buyer === t} onClick={() => set("buyer", t)} />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="label">Ad language</p>
+                <div className="flex flex-wrap gap-2">
+                  {LANGS.map((t) => (
+                    <Chip key={t} label={t} on={brief.lang === t} onClick={() => set("lang", t)} />
                   ))}
                 </div>
               </div>
@@ -1397,7 +944,7 @@ function WizardEditor({
                 <div>
                   <h2 className="font-display text-xl font-semibold">Audience & location</h2>
                   <p className="text-sm text-ink-mute">
-                    Your main city is added as one location. Add more areas only if you want them. Overlaps allowed.
+                    Multiple independent radius regions and custom polygons. Overlaps allowed.
                   </p>
                 </div>
                 {regions.length === 0 ? (
@@ -1539,121 +1086,70 @@ function WizardEditor({
 
           {step === 5 ? (
             <>
-              <div>
-                <h2 className="font-display text-2xl font-bold">Creative studio</h2>
-                <p className="mt-1 text-sm text-ink-mute">
-                  One creative per campaign. Pick how you want to make it, then check the preview.
-                </p>
-              </div>
-
-              <div className="grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="How to make the creative">
-                {CREATIVE_OPTIONS.map((o, i) => {
-                  const on = creative.mode === o.mode;
-                  return (
-                    <button
-                      key={o.mode}
-                      type="button"
-                      role="radio"
-                      aria-checked={on}
-                      disabled={!o.available}
-                      onClick={() => setCreative((c) => ({ ...c, mode: o.mode }))}
-                      className={clsx(
-                        "rounded-2xl border-2 p-4 text-left transition md:p-5",
-                        on ? "border-signal-dim bg-signal/10" : "border-ink/10 bg-white",
-                        o.available ? "hover:border-signal/50" : "cursor-not-allowed opacity-60",
-                      )}
-                    >
-                      <p className="text-xs font-bold uppercase tracking-wide text-signal-dim">
-                        Option {i + 1}
-                        {o.available ? null : (
-                          <span className="ml-2 rounded-full bg-ink/10 px-2 py-0.5 text-[10px] text-ink-mute">
-                            Coming next
-                          </span>
-                        )}
-                      </p>
-                      <p className="mt-1 text-lg font-bold">{o.title}</p>
-                      <p className="mt-1 text-sm text-ink-mute">{o.body}</p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(300px,420px)]">
-                {/* Preview first on phones: it is what the customer is designing. */}
-                <div className="order-first lg:order-last lg:sticky lg:top-6">
-                  <AdPreview
-                    {...adPreviewProps}
-                    placement={creative.placement}
-                    onPlacementChange={(p) => setCreative((c) => ({ ...c, placement: p }))}
-                    busyLabel={mediaBusy || undefined}
-                  />
+              <h2 className="font-display text-xl font-semibold">AI Creative Studio</h2>
+              {aiConfigured === false ? (
+                <div className="rounded-xl border border-ink/15 bg-mist/60 p-5">
+                  <p className="font-semibold">AI configuration required for provider generation</p>
+                  <p className="mt-1 text-sm text-ink-mute">
+                    Template creatives still work. For OpenRouter / OpenAI / Anthropic / Gemini, add a
+                    key in Settings → AI Providers. Organization defaults are shared; personal keys
+                    override only when you add them.
+                  </p>
+                  <Link className="btn-signal mt-3 inline-flex" href={`/app/${orgId}/settings/ai`}>
+                    Configure AI
+                  </Link>
                 </div>
-
-                <div className="min-w-0 space-y-6">
-                  <CreativeUploader
-                    orgId={orgId}
-                    token={token}
-                    propertyId={brief.propertyId || undefined}
-                    kind={creative.mediaKind}
-                    media={creative.media}
-                    mediaUrl={mediaUrls?.id === creative.media?.mediaId ? mediaUrls?.url : undefined}
-                    posterUrl={mediaUrls?.id === creative.media?.mediaId ? mediaUrls?.posterUrl : undefined}
-                    placement={creative.placement}
-                    onKindChange={(k) => setCreative((c) => ({ ...c, mediaKind: k }))}
-                    onUploaded={(m, url, posterUrl) => {
-                      setMediaUrls({ id: m.mediaId, url, posterUrl });
-                      setCreative((c) => ({
-                        ...c,
-                        mediaKind: m.kind,
-                        media: m,
-                        // Preview in the frame that fits the file (landscape → 1.91:1, tall → Story).
-                        placement: m.width && m.height ? suggestPlacement(m.width, m.height) : c.placement,
-                      }));
-                    }}
-                    onRemove={() => {
-                      setCreative((c) => ({ ...c, media: null }));
-                      setMediaUrls(null);
-                    }}
-                    onBusyChange={setMediaBusy}
-                  />
-
-                  <div>
-                    <p className="label">Tone of the copy</p>
-                    <div className="flex flex-wrap gap-2">
-                      {COPY_TONES.map((t) => (
-                        <Chip key={t} label={t} on={brief.creativeTone === t} onClick={() => set("creativeTone", t)} />
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-4 rounded-2xl border border-ink/10 p-4 md:p-5">
-                    <div>
-                      <p className="label mb-0">Ad copy</p>
-                      <p className="mt-1 text-sm text-ink-mute">
-                        Written from your project details. Pick the version you like; it shows in the preview.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Copy variant">
-                      {pack.variants.map((v) => (
-                        <Chip
-                          key={v.id}
-                          label={`Copy ${v.id}`}
-                          on={selectedVariant === v.id}
-                          onClick={() => setSelectedVariant(v.id)}
-                        />
-                      ))}
-                    </div>
-                    <div>
-                      <p className="label">Headline</p>
-                      <p className="rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm">{preview.headline}</p>
-                    </div>
-                    <div>
-                      <p className="label">Primary text</p>
-                      <p className="whitespace-pre-line rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm leading-relaxed">
-                        {preview.primaryText}
-                      </p>
-                    </div>
-                  </div>
+              ) : (
+                <p className="text-sm text-signal-dim font-semibold">AI providers ready</p>
+              )}
+              <div>
+                <p className="label">Tone</p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    "professional",
+                    "premium",
+                    "modern",
+                    "family-oriented",
+                    "investment-focused",
+                  ].map((t) => (
+                    <Chip
+                      key={t}
+                      label={t}
+                      on={brief.creativeTone === t}
+                      onClick={() => set("creativeTone", t)}
+                    />
+                  ))}
+                </div>
+              </div>
+              <Chip
+                label="Auto-create creative from project details"
+                on={brief.autoCreative}
+                onClick={() => set("autoCreative", !brief.autoCreative)}
+              />
+              <div className="flex flex-wrap gap-3">
+                <button type="button" className="btn-signal" disabled={busy} onClick={generateCreatives}>
+                  {busy ? "Generating…" : "Generate ad copy variations"}
+                </button>
+                <Link className="btn-ghost" href={`/app/${orgId}/studio`}>
+                  Open full AI Studio
+                </Link>
+              </div>
+              {creativeNote ? <p className="text-sm text-ink-mute">{creativeNote}</p> : null}
+              <div className="panel overflow-hidden">
+                <div
+                  className="px-4 py-6 text-white"
+                  style={{
+                    background: `linear-gradient(135deg, ${preview.accent}, #12303a)`,
+                    minHeight: 100,
+                  }}
+                >
+                  <p className="font-display text-xl font-bold">{preview.headline}</p>
+                </div>
+                <div className="space-y-2 p-4 text-sm">
+                  <p>{preview.primaryText}</p>
+                  <span className="inline-block rounded-full bg-signal-dim px-3 py-1 text-xs font-bold text-white">
+                    {preview.callToAction}
+                  </span>
                 </div>
               </div>
             </>
@@ -1668,27 +1164,9 @@ function WizardEditor({
             >
               Back
             </button>
-            <div className="flex items-center gap-2">
-              <button type="button" className="btn-ghost" disabled={busy} onClick={() => persistDraft()}>
-                Save draft
-              </button>
-              <span
-                role="status"
-                aria-live="polite"
-                className={clsx(
-                  "text-xs font-semibold",
-                  draftStatus === "error" ? "text-danger" : "text-ink-mute",
-                )}
-              >
-                {draftStatus === "saving"
-                  ? "Saving…"
-                  : draftStatus === "saved"
-                    ? "✓ Saved"
-                    : draftStatus === "error"
-                      ? "Not saved — retry"
-                      : ""}
-              </span>
-            </div>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => persistDraft()}>
+              Save draft
+            </button>
             {step < 5 ? (
               <button
                 type="button"
@@ -1696,7 +1174,7 @@ function WizardEditor({
                 disabled={!canContinue}
                 onClick={() => {
                   void persistDraft(true);
-                  goToStep(Math.min(6, step + 1));
+                  setStep((s) => Math.min(6, s + 1));
                 }}
               >
                 Continue
@@ -1705,9 +1183,8 @@ function WizardEditor({
               <button
                 type="button"
                 className="btn-signal"
-                disabled={!!mediaBusy}
                 onClick={() => {
-                  void persistDraft(true);
+                  setSelectedVariant("A");
                   setPhase("review");
                   setStep(6);
                   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1719,20 +1196,33 @@ function WizardEditor({
           </div>
         </div>
 
-        {step === 3 || step === 5 ? null : (
+        {step === 3 ? null : (
         <aside className="w-full flex-[1_1_320px] space-y-4 lg:sticky lg:top-6 lg:max-w-md">
-          <div className="panel space-y-3 p-4">
-            <p className="label mb-0">Live ad preview</p>
-            <AdPreview
-              {...adPreviewProps}
-              placement="feed_1_1"
-              emptyTitle={creative.media ? adPreviewProps.emptyTitle : "Add a photo in step 5"}
-            />
-            <p className="text-xs text-ink-mute">
-              {brief.rera
-                ? `RERA: ${brief.rera}${brief.agentRera ? ` · Agent RERA: ${brief.agentRera}` : ""}`
-                : "Add your RERA number to build buyer trust"}
-            </p>
+          <div className="panel overflow-hidden">
+            <div className="border-b border-ink/10 px-4 py-3">
+              <p className="label mb-0">Live ad preview</p>
+            </div>
+            <div
+              className="px-4 py-6 text-white"
+              style={{
+                background: `linear-gradient(135deg, ${preview.accent}, #12303a)`,
+                minHeight: 120,
+              }}
+            >
+              <p className="text-[11px] font-bold tracking-wide opacity-90">
+                {brief.status.toUpperCase()} · {brief.bhk} · From ₹{brief.price} lakh
+              </p>
+              <p className="mt-2 font-display text-xl font-bold leading-snug">{preview.headline}</p>
+            </div>
+            <div className="space-y-3 p-4">
+              <p className="text-sm leading-relaxed">{preview.primaryText}</p>
+              <p className="text-xs text-ink-mute">
+                {brief.rera ? `RERA: ${brief.rera}` : "Add your RERA number to show it on the ad"}
+              </p>
+              <span className="inline-block rounded-full bg-signal-dim px-3 py-1.5 text-xs font-bold text-white">
+                {preview.callToAction}
+              </span>
+            </div>
           </div>
 
           <div className="panel space-y-3 p-4">
@@ -1756,7 +1246,6 @@ function WizardEditor({
               <p className="mt-1 text-lg font-bold">
                 {pack.leadsLow}–{pack.leadsHigh} leads / month
               </p>
-              <p className="mt-1 text-xs text-ink-mute">{pack.cplText}</p>
             </div>
           </div>
         </aside>
