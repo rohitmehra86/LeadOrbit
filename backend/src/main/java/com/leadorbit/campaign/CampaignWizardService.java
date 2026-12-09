@@ -558,7 +558,13 @@ public class CampaignWizardService {
       Desc d) {
 
     String caption(String tone) {
-      String near = landmarks.isBlank() ? "" : "📍 Near " + landmarks;
+      List<String> places = new ArrayList<>();
+      for (String l : landmarks.split(",")) {
+        if (!l.isBlank() && places.size() < 3) {
+          places.add(l.trim());
+        }
+      }
+      String near = places.isEmpty() ? "" : "📍 Near " + String.join(", ", places);
       String featTxt = String.join(", ", feats.subList(0, Math.min(3, feats.size())));
       String amenities = featTxt.isEmpty() ? "" : "✨ " + featTxt;
       String spots = near.isEmpty() || amenities.isEmpty() ? near + amenities : near + " | " + amenities;

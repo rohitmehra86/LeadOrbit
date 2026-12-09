@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
@@ -61,23 +61,67 @@ import {
   suggestObjective,
 } from "@/lib/campaignWizard";
 
+/** Field name in caps, then a required star and an optional note in normal case. */
+function FieldLabel({
+  htmlFor,
+  text,
+  note,
+  required,
+}: {
+  htmlFor?: string;
+  text: string;
+  note?: string;
+  required?: boolean;
+}) {
+  const body = (
+    <>
+      {text}
+      {required ? (
+        <span className="text-danger" aria-hidden="true">
+          {" "}
+          *
+        </span>
+      ) : null}
+      {note ? <span className="ml-1.5 font-normal normal-case tracking-normal">{note}</span> : null}
+    </>
+  );
+  return htmlFor ? (
+    <label className="label" htmlFor={htmlFor}>
+      {body}
+    </label>
+  ) : (
+    <p className="label">{body}</p>
+  );
+}
+
 function NumField({
   id,
   label,
   value,
   onChange,
+  required,
+  placeholder,
 }: {
   id: string;
   label: string;
   value: string;
   onChange: (v: string) => void;
+  required?: boolean;
+  placeholder?: string;
 }) {
   return (
     <div>
-      <label className="label" htmlFor={id}>
-        {label}
-      </label>
-      <input id={id} type="number" min={0} className="field" value={value} onChange={(e) => onChange(e.target.value)} />
+      <FieldLabel htmlFor={id} text={label} required={required} />
+      <input
+        id={id}
+        type="number"
+        min={0}
+        className="field"
+        value={value}
+        placeholder={placeholder}
+        aria-required={required || undefined}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </div>
   );
 }
@@ -89,18 +133,21 @@ function Chip({
   label,
   on,
   onClick,
+  disabled,
 }: {
   label: string;
   on: boolean;
   onClick: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       aria-pressed={on}
       onClick={onClick}
+      disabled={disabled}
       className={clsx(
-        "h-[42px] rounded-full border px-4 text-sm font-semibold transition",
+        "h-[42px] rounded-full border px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40",
         on
           ? "border-signal-dim bg-signal-dim text-white"
           : "border-ink/20 bg-white text-ink hover:border-signal/50",
@@ -126,7 +173,11 @@ function StepPill({
     <div
       className={clsx(
         "flex items-center gap-2 rounded-full border px-3 py-2",
-        active ? "border-signal-dim bg-white shadow-sm" : "border-ink/15 bg-mist/80",
+        active
+          ? "border-signal-dim bg-white shadow-sm ring-2 ring-signal-dim/20"
+          : done
+            ? "border-signal-dim/40 bg-white"
+            : "border-ink/15 bg-mist/80",
       )}
     >
       <span
@@ -137,7 +188,9 @@ function StepPill({
       >
         {done ? "✓" : n}
       </span>
-      <span className="hidden text-[13px] font-bold sm:inline">{label}</span>
+      <span className={clsx("hidden text-[13px] font-bold sm:inline", !active && !done && "text-ink-mute")}>
+        {label}
+      </span>
     </div>
   );
 }
@@ -188,11 +241,18 @@ function FormBlock({
   children: ReactNode;
 }) {
   return (
-    <section className="space-y-4 rounded-2xl border border-ink/10 p-4 md:p-5" aria-label={title}>
-      <header>
-        <p className="text-xs font-bold uppercase tracking-wide text-signal-dim">{letter}</p>
-        <h2 className="font-display text-lg font-bold">{title}</h2>
-        {hint ? <p className="text-sm text-ink-mute">{hint}</p> : null}
+    <section className="space-y-4 rounded-2xl border border-ink/15 bg-mist/40 p-4 shadow-sm md:p-5" aria-label={title}>
+      <header className="flex items-start gap-3 border-b border-ink/10 pb-3">
+        <span
+          aria-hidden="true"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-signal-dim text-sm font-extrabold text-white"
+        >
+          {letter}
+        </span>
+        <div>
+          <h2 className="font-display text-lg font-bold leading-tight">{title}</h2>
+          {hint ? <p className="mt-0.5 text-sm text-ink-mute">{hint}</p> : null}
+        </div>
       </header>
       {children}
     </section>
@@ -344,6 +404,7 @@ function WizardEditor({
     "idle" | "saving" | "saved" | "error"
   >("idle");
   const [draftStatus, setDraftStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [savedAt, setSavedAt] = useState("");
   const [metaReady, setMetaReady] = useState<MetaReady>("unknown");
   /** Set when a `?draft=` link can't be opened (deleted, launched, or another user's). */
   const [openError, setOpenError] = useState("");
@@ -692,12 +753,13 @@ function WizardEditor({
   };
   const sizeTitle =
     brief.ptype === "Flat"
-      ? "BHK (pick one or more)"
+      ? "BHK"
       : brief.ptype === "Plot"
-        ? "Plot size in gaj (pick one or more)"
+        ? "Plot size in gaj"
         : brief.ptype === "Villa"
-          ? "Plot size in marla / kanal (pick one or more)"
-          : "Space type (pick one or more)";
+          ? "Plot size in marla / kanal"
+          : "Space type";
+  const landmarkCount = brief.landmarks.split(",").filter((x) => x.trim()).length;
 
   function fmtConv(n: number): string {
     return n >= 100 ? Math.round(n).toLocaleString("en-IN") : String(Math.round(n * 100) / 100);
@@ -756,6 +818,17 @@ function WizardEditor({
 
   const schedule = scheduleCheck(brief);
 
+  const step1Missing = [
+    !brief.project.trim() && "project name",
+    desc.fromLakh <= 0 &&
+      (brief.ptype === "Plot"
+        ? "plot size and rate"
+        : brief.ptype === "Commercial"
+          ? "area and rate"
+          : "starting price"),
+    Boolean(desc.rangeError) && "a valid range",
+  ].filter((x): x is string => Boolean(x));
+
   const canContinue =
     step === 1
       ? isBriefReady(brief)
@@ -811,6 +884,7 @@ function WizardEditor({
     try {
       await putDraft();
       setDraftStatus("saved");
+      setSavedAt(new Date().toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }));
     } catch (err) {
       setDraftStatus("error");
       if (!silent) setError(err instanceof ApiError ? err.message : "Could not save draft");
@@ -1283,34 +1357,48 @@ function WizardEditor({
 
       {error ? <ErrorBanner message={error} /> : null}
 
-      <div className="mb-6 flex flex-wrap gap-2">
-        {WIZARD_STEPS.map((s) => (
-          <button
-            key={s.n}
-            type="button"
-            onClick={() => {
-              if (s.n < step || canContinue || s.n === step) goToStep(s.n);
-            }}
-          >
-            <StepPill n={s.n} label={s.label} active={step === s.n} done={step > s.n} />
-          </button>
+      <ol className="mb-6 flex flex-wrap items-center gap-2" aria-label="Wizard steps">
+        {WIZARD_STEPS.map((s, i) => (
+          <Fragment key={s.n}>
+            {i > 0 ? (
+              <li
+                aria-hidden="true"
+                className={clsx("hidden h-0.5 w-5 rounded sm:block", step > i ? "bg-signal-dim" : "bg-ink/15")}
+              />
+            ) : null}
+            <li>
+              <button
+                type="button"
+                aria-current={step === s.n ? "step" : undefined}
+                onClick={() => {
+                  if (s.n < step || canContinue || s.n === step) goToStep(s.n);
+                }}
+              >
+                <StepPill n={s.n} label={s.label} active={step === s.n} done={step > s.n} />
+              </button>
+            </li>
+          </Fragment>
         ))}
-      </div>
+      </ol>
 
       <div
         className={clsx(
-          "flex flex-wrap items-start gap-6",
+          "grid items-start gap-6",
+          step === 3 || step === 5 ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]",
           step === 3 && "audience-workspace-full",
         )}
       >
         <div
           className={clsx(
             "panel min-w-0 space-y-6 p-4 sm:p-6 md:p-7",
-            step === 3 || step === 5 ? "w-full flex-[1_1_100%]" : "flex-[999_1_560px]",
           )}
         >
           {step === 1 ? (
             <>
+              <p className="text-sm text-ink-mute">
+                Fields marked <span className="font-semibold text-danger">*</span> are needed to continue. Everything
+                else is optional and makes the ad stronger.
+              </p>
               <FormBlock letter="A" title="Property identity" hint="What you are selling and who builds it.">
                 <div>
                   <p className="label">Select existing property</p>
@@ -1332,7 +1420,7 @@ function WizardEditor({
                   )}
                 </div>
                 <div>
-                  <p className="label">Property type</p>
+                  <FieldLabel text="Property type" required />
                   <div className="flex flex-wrap gap-2">
                     {PROPERTY_TYPES.map((t) => (
                       <Chip key={t} label={t} on={brief.ptype === t} onClick={() => changeType(t)} />
@@ -1341,25 +1429,23 @@ function WizardEditor({
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
-                    <label className="label" htmlFor="project">
-                      Project name
-                    </label>
+                    <FieldLabel htmlFor="project" text="Project name" required />
                     <input
                       id="project"
                       className="field"
+                      placeholder="e.g. Green Valley Heights"
+                      aria-required="true"
                       value={brief.project}
                       onChange={(e) => set("project", e.target.value)}
                       required
                     />
                   </div>
                   <div>
-                    <label className="label" htmlFor="rera">
-                      RERA number (recommended)
-                    </label>
+                    <FieldLabel htmlFor="rera" text="Project RERA number" note="optional · shown on the ad" />
                     <input
                       id="rera"
                       className="field"
-                      placeholder="Shown on the ad to build trust"
+                      placeholder="e.g. PBRERA-SAS80-PR0123"
                       value={brief.rera}
                       onChange={(e) => set("rera", e.target.value)}
                     />
@@ -1367,9 +1453,7 @@ function WizardEditor({
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
-                    <label className="label" htmlFor="developer">
-                      Developer / builder name
-                    </label>
+                    <FieldLabel htmlFor="developer" text="Developer / builder" note="optional" />
                     <input
                       id="developer"
                       className="field"
@@ -1379,13 +1463,11 @@ function WizardEditor({
                     />
                   </div>
                   <div>
-                    <label className="label" htmlFor="agentRera">
-                      Your agent RERA number (recommended)
-                    </label>
+                    <FieldLabel htmlFor="agentRera" text="Your agent RERA number" note="optional · for dealers" />
                     <input
                       id="agentRera"
                       className="field"
-                      placeholder="For dealers and channel partners"
+                      placeholder="If you are a dealer or channel partner"
                       value={brief.agentRera}
                       onChange={(e) => set("agentRera", e.target.value)}
                     />
@@ -1395,7 +1477,7 @@ function WizardEditor({
 
               <FormBlock letter="B" title="Size & price" hint="Buyers filter by these first.">
                 <div>
-                  <p className="label">{sizeTitle}</p>
+                  <FieldLabel text={sizeTitle} note="pick one or more" required={brief.ptype === "Plot"} />
                   <div className="flex flex-wrap gap-2">
                     {SIZE_OPTIONS[brief.ptype].map((t) => (
                       <Chip key={t} label={t} on={brief.sizes.includes(t)} onClick={() => toggleList("sizes", t)} />
@@ -1404,7 +1486,7 @@ function WizardEditor({
                 </div>
                 {brief.ptype === "Villa" ? (
                   <div>
-                    <p className="label">Bedrooms (pick one or more)</p>
+                    <FieldLabel text="Bedrooms" note="pick one or more" />
                     <div className="flex flex-wrap gap-2">
                       {VILLA_BHKS.map((t) => (
                         <Chip key={t} label={t} on={brief.vBhk.includes(t)} onClick={() => toggleList("vBhk", t)} />
@@ -1419,12 +1501,15 @@ function WizardEditor({
                       <NumField
                         id="areaFrom"
                         label={brief.ptype === "Flat" ? "Carpet area from (sq ft)" : "Area from (sq ft)"}
+                        required={brief.ptype === "Commercial"}
+                        placeholder="e.g. 650"
                         value={brief.areaFrom}
                         onChange={(v) => set("areaFrom", v)}
                       />
                       <NumField
                         id="areaTo"
                         label={brief.ptype === "Flat" ? "Carpet area up to (sq ft)" : "Area up to (sq ft)"}
+                        placeholder="e.g. 1100"
                         value={brief.areaTo}
                         onChange={(v) => set("areaTo", v)}
                       />
@@ -1435,12 +1520,15 @@ function WizardEditor({
                       <NumField
                         id="price"
                         label="Price from (₹ lakh)"
+                        required
+                        placeholder="e.g. 35"
                         value={brief.price}
                         onChange={(v) => set("price", v)}
                       />
                       <NumField
                         id="priceHigh"
                         label="Price up to (₹ lakh)"
+                        placeholder="e.g. 48"
                         value={brief.priceHigh}
                         onChange={(v) => set("priceHigh", v)}
                       />
@@ -1451,23 +1539,29 @@ function WizardEditor({
                       <NumField
                         id="rateFrom"
                         label={brief.ptype === "Plot" ? "Rate from (₹ per gaj)" : "Rate from (₹ per sq ft)"}
+                        required
+                        placeholder={brief.ptype === "Plot" ? "e.g. 30000" : "e.g. 8000"}
                         value={brief.rateFrom}
                         onChange={(v) => set("rateFrom", v)}
                       />
                       <NumField
                         id="rateTo"
                         label={brief.ptype === "Plot" ? "Rate up to (₹ per gaj)" : "Rate up to (₹ per sq ft)"}
+                        placeholder={brief.ptype === "Plot" ? "e.g. 40000" : "e.g. 12000"}
                         value={brief.rateTo}
                         onChange={(v) => set("rateTo", v)}
                       />
                     </>
                   ) : null}
                 </div>
-                {brief.ptype === "Plot" || brief.ptype === "Commercial" ? (
-                  <p className="rounded-xl bg-mist/70 p-3 text-sm">Total price works out to {desc.priceRange}.</p>
+                <p className="-mt-2 text-xs text-ink-mute">
+                  Leave “up to” empty if there is only one size or price. “Up to” must not be lower than “from”.
+                </p>
+                {(brief.ptype === "Plot" || brief.ptype === "Commercial") && desc.fromLakh > 0 ? (
+                  <p className="rounded-xl bg-white p-3 text-sm">Total price works out to {desc.priceRange}.</p>
                 ) : null}
                 {desc.rangeError ? (
-                  <p className="rounded-xl bg-red-50 p-3 text-sm text-red-800">
+                  <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">
                     <strong>Check the range.</strong> {desc.rangeError}
                   </p>
                 ) : null}
@@ -1483,11 +1577,14 @@ function WizardEditor({
                   </div>
                 ) : null}
 
-                <details className="rounded-xl border border-ink/10 bg-mist/40 p-4">
+                <details className="rounded-xl border border-ink/15 bg-white p-3">
                   <summary className="cursor-pointer select-none text-sm font-semibold text-signal-dim">
-                    Area converter (gaj, sq ft, sq m, marla, kanal)
+                    ⇄ Convert gaj, marla, kanal, sq ft and sq m
                   </summary>
                   <div className="mt-3 space-y-3">
+                    <p className="text-xs text-ink-mute">
+                      A calculator for reference. Type the result into the fields above.
+                    </p>
                     <div className="flex flex-wrap items-end gap-3">
                       <div className="w-36">
                         <label className="label" htmlFor="convVal">
@@ -1559,9 +1656,7 @@ function WizardEditor({
 
                 <div className="grid gap-4 md:grid-cols-3">
                   <div className="md:col-span-2">
-                    <label className="label" htmlFor="offer">
-                      Special offer (optional)
-                    </label>
+                    <FieldLabel htmlFor="offer" text="Special offer" note="optional" />
                     <input
                       id="offer"
                       className="field"
@@ -1579,9 +1674,7 @@ function WizardEditor({
                     />
                   </div>
                   <div>
-                    <label className="label" htmlFor="offerEnd">
-                      Offer valid till
-                    </label>
+                    <FieldLabel htmlFor="offerEnd" text="Offer valid till" note="optional" />
                     <input
                       id="offerEnd"
                       type="date"
@@ -1593,11 +1686,17 @@ function WizardEditor({
                 </div>
               </FormBlock>
 
-              <FormBlock letter="D" title="Location & amenities" hint="These appear in the ad as 📍 and ✨ lines.">
+              <FormBlock
+                letter="D"
+                title="Nearby places & amenities"
+                hint="Shown in the ad as 📍 and ✨ lines. The ad's target area is picked on the map in step 3."
+              >
                 <div>
-                  <label className="label" htmlFor="landmarks">
-                    Nearby landmarks (up to 3)
-                  </label>
+                  <FieldLabel
+                    htmlFor="landmarks"
+                    text="Nearby landmarks"
+                    note={`optional · up to 3, separated by commas · ${Math.min(landmarkCount, 3)}/3`}
+                  />
                   <input
                     id="landmarks"
                     className="field"
@@ -1605,14 +1704,29 @@ function WizardEditor({
                     value={brief.landmarks}
                     onChange={(e) => set("landmarks", e.target.value)}
                   />
+                  {landmarkCount > 3 ? (
+                    <p className="mt-1 text-xs text-warn">Only the first 3 landmarks go into the ad.</p>
+                  ) : null}
                 </div>
                 <div>
-                  <p className="label">Verified amenities & selling points (up to 3)</p>
+                  <FieldLabel
+                    text="Verified amenities & selling points"
+                    note={`optional · up to 3 · ${brief.feats.length}/3 selected`}
+                  />
                   <div className="flex flex-wrap gap-2">
                     {FEATURES_BY_TYPE[brief.ptype].map((t) => (
-                      <Chip key={t} label={t} on={brief.feats.includes(t)} onClick={() => toggleFeat(t)} />
+                      <Chip
+                        key={t}
+                        label={t}
+                        on={brief.feats.includes(t)}
+                        disabled={!brief.feats.includes(t) && brief.feats.length >= 3}
+                        onClick={() => toggleFeat(t)}
+                      />
                     ))}
                   </div>
+                  {brief.feats.length >= 3 ? (
+                    <p className="mt-1 text-xs text-ink-mute">3 selected. Remove one to pick another.</p>
+                  ) : null}
                 </div>
               </FormBlock>
             </>
@@ -1933,81 +2047,87 @@ function WizardEditor({
             >
               Back
             </button>
-            <div className="flex items-center gap-2">
-              <button type="button" className="btn-ghost" disabled={busy} onClick={() => persistDraft()}>
-                Save draft
-              </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <span
                 role="status"
                 aria-live="polite"
                 className={clsx(
                   "text-xs font-semibold",
-                  draftStatus === "error" ? "text-danger" : "text-ink-mute",
+                  draftStatus === "error" ? "text-danger" : draftStatus === "saved" ? "text-signal-dim" : "text-ink-mute",
                 )}
               >
                 {draftStatus === "saving"
                   ? "Saving…"
                   : draftStatus === "saved"
-                    ? "✓ Saved"
+                    ? `✓ Draft saved${savedAt ? ` at ${savedAt}` : ""}`
                     : draftStatus === "error"
                       ? "Not saved — retry"
                       : ""}
               </span>
+              <button type="button" className="btn-ghost" disabled={busy} onClick={() => persistDraft()}>
+                Save draft
+              </button>
+              {step < 5 ? (
+                <button
+                  type="button"
+                  className="btn-signal"
+                  disabled={!canContinue}
+                  onClick={() => {
+                    void persistDraft(true);
+                    goToStep(Math.min(6, step + 1));
+                  }}
+                >
+                  Continue
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-signal"
+                  disabled={!!mediaBusy}
+                  onClick={() => {
+                    void persistDraft(true);
+                    setPhase("review");
+                    setStep(6);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                >
+                  Continue to review →
+                </button>
+              )}
             </div>
-            {step < 5 ? (
-              <button
-                type="button"
-                className="btn-signal"
-                disabled={!canContinue}
-                onClick={() => {
-                  void persistDraft(true);
-                  goToStep(Math.min(6, step + 1));
-                }}
-              >
-                Continue
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn-signal"
-                disabled={!!mediaBusy}
-                onClick={() => {
-                  void persistDraft(true);
-                  setPhase("review");
-                  setStep(6);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-              >
-                Continue to review →
-              </button>
-            )}
+            {step === 1 && step1Missing.length ? (
+              <p className="w-full text-right text-xs text-ink-mute">To continue, add: {step1Missing.join(", ")}.</p>
+            ) : null}
           </div>
         </div>
 
         {step === 3 || step === 5 ? null : (
-        <aside className="w-full flex-[1_1_320px] space-y-4 lg:sticky lg:top-6 lg:max-w-md">
+        <aside className="w-full min-w-0 space-y-4 lg:sticky lg:top-6">
           <div className="panel space-y-3 p-4">
-            <p className="label mb-0">Live ad preview</p>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="label mb-0">Live ad preview</p>
+              <p className="text-xs text-ink-mute">Updates as you type</p>
+            </div>
             <AdPreview
               {...adPreviewProps}
               placement="feed_1_1"
               emptyTitle={creative.media ? adPreviewProps.emptyTitle : "Add a photo in step 5"}
             />
-            <p className="text-xs text-ink-mute">
-              {brief.rera
-                ? `RERA: ${brief.rera}${brief.agentRera ? ` · Agent RERA: ${brief.agentRera}` : ""}`
-                : "Add your RERA number to build buyer trust"}
-            </p>
+            {!brief.rera.trim() ? (
+              <p className="rounded-lg bg-mist/70 px-3 py-2 text-xs text-ink-mute">
+                Tip: add the project RERA number. It appears in the ad and builds buyer trust.
+              </p>
+            ) : null}
           </div>
 
           <div className="panel space-y-3 p-4">
             <p className="label">Generated for you</p>
             <div>
-              <p className="text-xs text-ink-mute">Campaign name</p>
+              <p className="text-xs text-ink-mute">Campaign name · you can edit it in step 4</p>
               <p className="text-sm font-semibold">{brief.campaignName || pack.campaignName}</p>
             </div>
             <div>
-              <p className="text-xs text-ink-mute">Audience</p>
+              <p className="text-xs text-ink-mute">Audience · picked on the map in step 3</p>
               <p className="text-sm font-semibold">
                 {regions.length
                   ? `${regions.length} mapped region(s)`

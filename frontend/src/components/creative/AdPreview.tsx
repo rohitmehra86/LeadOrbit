@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import { useState } from "react";
 import { PLACEMENTS, type MediaKind, type Placement } from "@/lib/creativeMedia";
 
 export type PreviewMedia = { kind: MediaKind; url: string; posterUrl?: string } | null;
@@ -41,6 +42,9 @@ export function AdPreview({
   const story = placement === "story_9_16";
   const ratio = PLACEMENTS.find((p) => p.id === placement)?.ratio ?? 1;
   const initial = (pageName.trim()[0] || "L").toUpperCase();
+  const [expanded, setExpanded] = useState(false);
+  // Facebook cuts captions after a few lines; we do the same but let you read the rest.
+  const longText = primaryText.split("\n").length > 4 || primaryText.length > 180;
 
   return (
     <div className={clsx("space-y-3", className)}>
@@ -109,9 +113,21 @@ export function AdPreview({
                 <p className="text-[11px] text-ink-mute">Sponsored</p>
               </div>
             </div>
-            <p className="line-clamp-4 whitespace-pre-line px-3 py-2.5 text-sm leading-snug">
-              {primaryText}
-            </p>
+            <div className="px-3 py-2.5">
+              <p className={clsx("whitespace-pre-line text-sm leading-snug", !expanded && "line-clamp-4")}>
+                {primaryText}
+              </p>
+              {longText ? (
+                <button
+                  type="button"
+                  className="mt-1 text-sm font-semibold text-ink-mute hover:text-ink"
+                  onClick={() => setExpanded((v) => !v)}
+                  aria-expanded={expanded}
+                >
+                  {expanded ? "See less" : "See more"}
+                </button>
+              ) : null}
+            </div>
             <div className="relative border-y border-ink/10 bg-mist/60" style={{ aspectRatio: String(ratio) }}>
               <MediaBox
                 media={media}

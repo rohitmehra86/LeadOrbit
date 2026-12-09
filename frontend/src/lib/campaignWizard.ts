@@ -212,23 +212,23 @@ export function defaultBrief(): WizardBrief {
     ptype: "Flat",
     bhk: "2 BHK",
     status: "Under construction",
-    project: "Flat by VRS",
+    project: "",
     rera: "",
     developer: "",
     agentRera: "",
-    price: "35",
-    priceHigh: "48",
+    price: "",
+    priceHigh: "",
     sizes: defaultSizes("Flat"),
     vBhk: ["4 BHK"],
-    areaFrom: "650",
-    areaTo: "1100",
-    rateFrom: "30000",
-    rateTo: "40000",
+    areaFrom: "",
+    areaTo: "",
+    rateFrom: "",
+    rateTo: "",
     areaShow: "Both",
     offer: "",
     offerEnd: "",
     landmarks: "",
-    feats: ["Gated society", "Bank loan approved"],
+    feats: [],
     goal: "Book site visits",
     goalAiSuggested: "Book site visits",
     buyer: "Self-use",
@@ -595,13 +595,14 @@ function closingFor(tone: CopyTone, b: WizardBrief): string {
  * 🎁 offer · RERA and call to action.
  */
 export function captionFor(tone: CopyTone, b: WizardBrief, d: PropertyDescription): string {
-  const near = b.landmarks.trim() ? `📍 Near ${b.landmarks.trim()}` : "";
+  const places = b.landmarks.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3).join(", ");
+  const near = places ? `📍 Near ${places}` : "";
   const feats = b.feats.slice(0, 3).join(", ");
   const amenities = feats ? `✨ ${feats}` : "";
   const lines = [
     hookFor(tone, b, d),
     `${d.unit} in ${b.city} · ${d.area}`,
-    `${d.priceHeadline} · ${b.status}`,
+    d.fromLakh > 0 ? `${d.priceHeadline} · ${b.status}` : b.status,
     [near, amenities].filter(Boolean).join(" | "),
     b.offer.trim() ? `🎁 ${offerText(b).trim()}` : "",
     [reraLine(b), closingFor(tone, b)].filter(Boolean).join(" · "),
@@ -616,7 +617,7 @@ export function headlineFor(tone: CopyTone, b: WizardBrief, d: PropertyDescripti
   if (tone === "urgent") {
     return fitText([`Last few ${unit} in ${city}`, `Last few ${unit} left`, `Last few ${d.noun} left`], HEADLINE_MAX);
   }
-  if (tone === "investment") {
+  if (tone === "investment" && d.fromLakh > 0) {
     const from = money(d.fromLakh);
     return fitText([`${unit} from ${from}`, `${noun} from ${from}`, `${noun} in ${city}`], HEADLINE_MAX);
   }
@@ -649,7 +650,12 @@ function reraLine(b: WizardBrief): string {
 
 export function buildPack(input: WizardBrief): CampaignPack {
   // The city is picked on the audience map (step 3); until then the copy reads naturally.
-  const brief: WizardBrief = { ...input, city: input.city.trim() || "your area" };
+  // Until step 1 is filled in, the preview reads naturally instead of showing blanks.
+  const brief: WizardBrief = {
+    ...input,
+    city: input.city.trim() || "your area",
+    project: input.project.trim() || "Your project",
+  };
   const d = describeProperty(brief);
   const emiTxt = emiFromLakh(d.fromLakh);
   const cta = ctaLabel(brief.goal);
