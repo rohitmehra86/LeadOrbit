@@ -226,7 +226,11 @@ const OBJECTIVE_GOALS = GOALS.filter(
     ].includes(g),
 );
 
-type MetaReady = "unknown" | "ready" | "missing" | "unreadable";
+/**
+ * missing: not connected · incomplete: connected but Ad Account / Page / Pixel not picked ·
+ * unreadable: stored token can't be decrypted · error: the status check itself failed.
+ */
+type MetaReady = "unknown" | "ready" | "missing" | "incomplete" | "unreadable" | "error";
 
 /** One titled group of related fields on step 1. */
 function FormBlock({
@@ -406,6 +410,8 @@ function WizardEditor({
   const [draftStatus, setDraftStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [savedAt, setSavedAt] = useState("");
   const [metaReady, setMetaReady] = useState<MetaReady>("unknown");
+  /** What the Meta connection still lacks for publishing, e.g. ["Pixel"]. */
+  const [metaMissing, setMetaMissing] = useState<string[]>([]);
   /** Set when a `?draft=` link can't be opened (deleted, launched, or another user's). */
   const [openError, setOpenError] = useState("");
   const draftSaveSeq = useRef(0);
@@ -905,6 +911,7 @@ function WizardEditor({
   /** Publishing needs this org's Meta connection with Ad Account, Page and Pixel picked. */
   async function refreshMetaReady(): Promise<MetaReady> {
     let next: MetaReady = "missing";
+    let lacking: string[] = [];
     if (token) {
       try {
         const res = await api<{
@@ -922,12 +929,20 @@ function WizardEditor({
         }>(`/api/v1/orgs/${orgId}/meta/status`, { token, timeoutMs: 60000 });
         const conn = res.item.connection;
         const connected = Boolean(res.item.connected || conn?.connected);
+        lacking = [
+          !conn?.adAccountId && "Ad Account",
+          !conn?.pageId && "Page",
+          !conn?.pixelId && "Pixel",
+        ].filter((x): x is string => Boolean(x));
         if (res.item.tokenUnreadable || conn?.tokenUnreadable) next = "unreadable";
-        else if (connected && conn?.adAccountId && conn?.pageId && conn?.pixelId) next = "ready";
+        else if (!connected) next = "missing";
+        else next = lacking.length ? "incomplete" : "ready";
       } catch {
-        next = "missing";
+        // A failed check (e.g. the server waking up) is not the same as "not connected".
+        next = "error";
       }
     }
+    setMetaMissing(lacking);
     setMetaReady(next);
     return next;
   }
@@ -950,10 +965,13 @@ function WizardEditor({
         );
         return;
       }
-      if (ready !== "ready") {
-        setError(
-          "Connect your Meta Ad Account first (Integrations → Meta → Connect Meta Account), pick Ad Account / Page / Pixel, then publish.",
-        );
+      if (ready === "missing" || ready === "incomplete") {
+        // The banner above explains exactly what is missing.
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      if (ready === "error") {
+        setError("Couldn't check your Meta connection. Wait a few seconds and press publish again.");
         return;
       }
       const audienceJson = JSON.stringify(fcFromRegions(regions));
@@ -1097,7 +1115,8 @@ function WizardEditor({
 
   if (phase === "review" || step === 6) {
     const polyCount = regions.filter((r) => r.regionType === "polygon").length;
-    const metaBlocked = metaReady === "missing" || metaReady === "unreadable";
+    const metaBlocked = metaReady === "missing" || metaReady === "incomplete" || metaReady === "unreadable";
+    const briefBlocked = step1Missing.length > 0;
     const editStep = (n: number) => {
       setLaunchProblem(null);
       setPhase("questions");
@@ -1156,21 +1175,55 @@ function WizardEditor({
         ) : error ? (
           <ErrorBanner message={error} />
         ) : null}
+        {briefBlocked ? (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <p className="font-semibold">Property details are incomplete</p>
+            <p className="mt-1">
+              Add {step1Missing.join(", ")} in step 1. Without it the ad would show empty values such as
+              &ldquo;₹0&rdquo;.
+            </p>
+            <button type="button" className="btn-signal mt-3" onClick={() => editStep(1)}>
+              Fix property details
+            </button>
+          </div>
+        ) : null}
         {metaBlocked ? (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             <p className="font-semibold">
               {metaReady === "unreadable"
                 ? "Meta connection needs a reconnect before publish"
-                : "Connect your Meta Ad Account to publish"}
+                : metaReady === "incomplete"
+                  ? `Meta is connected, but no ${metaMissing.join(", ")} is selected`
+                  : "Connect your Meta Ad Account to publish"}
             </p>
             <p className="mt-1">
-              Integrations → Meta →{" "}
-              {metaReady === "unreadable" ? "Disconnect & reconnect Meta" : "Connect Meta Account"}, pick Ad
-              Account / Page / Pixel, then return here. Any org member can do this.
+              {metaReady === "unreadable"
+                ? "Integrations → Meta → Disconnect & reconnect Meta, then return here."
+                : metaReady === "incomplete"
+                  ? `Publishing needs an Ad Account, a Page and a Pixel. Open Integrations → Meta, click reconnect, and pick the ${metaMissing.join(", ")} on the next screen. ${
+                      metaMissing.includes("Pixel")
+                        ? "No Pixel listed? Create one in Meta Events Manager and link it to your ad account first."
+                        : ""
+                    }`
+                  : "Integrations → Meta → Connect Meta Account, pick Ad Account / Page / Pixel, then return here."}{" "}
+              Any org member can do this.
             </p>
-            <Link className="btn-signal mt-3 inline-flex" href={`/app/${orgId}/meta`}>
-              Open Meta Integrations
-            </Link>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Link className="btn-signal inline-flex" href={`/app/${orgId}/meta`}>
+                Open Meta Integrations
+              </Link>
+              <button type="button" className="btn-ghost" onClick={() => void refreshMetaReady()}>
+                Check again
+              </button>
+            </div>
+          </div>
+        ) : metaReady === "error" ? (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <p className="font-semibold">Couldn&apos;t check your Meta connection</p>
+            <p className="mt-1">The server may still be waking up. You can still try to publish.</p>
+            <button type="button" className="btn-ghost mt-3" onClick={() => void refreshMetaReady()}>
+              Check again
+            </button>
           </div>
         ) : null}
 
@@ -1191,16 +1244,20 @@ function WizardEditor({
               <button
                 type="button"
                 className="btn-signal w-full justify-center"
-                disabled={busy || metaBlocked}
+                disabled={busy || metaBlocked || briefBlocked}
                 onClick={approveLaunch}
               >
                 {busy
                   ? creative.media?.kind === "video"
                     ? "Uploading video to Meta…"
                     : "Creating…"
-                  : metaBlocked
-                    ? "Connect Meta to publish"
-                    : "Approve and create (paused)"}
+                  : briefBlocked
+                    ? "Complete property details"
+                    : metaReady === "incomplete"
+                      ? `Select ${metaMissing.join(", ")} to publish`
+                      : metaBlocked
+                        ? "Connect Meta to publish"
+                        : "Approve and create (paused)"}
               </button>
               {metaReady === "ready" ? (
                 <p className="text-xs text-ink-mute">

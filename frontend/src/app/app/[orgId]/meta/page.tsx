@@ -435,6 +435,13 @@ function MetaPageInner() {
     meta?.connected &&
     (subStatus === "failed" || subStatus === "reauth_required" || subStatus === "none");
 
+  // Same rule as the wizard and the launch service: all four are needed to create a campaign.
+  const publishMissing = [
+    !meta?.adAccountId && "Ad Account",
+    !meta?.pageId && "Page",
+    !meta?.pixelId && "Pixel",
+  ].filter((x): x is string => Boolean(x));
+
   return (
     <div>
       <PageHeader
@@ -542,10 +549,13 @@ function MetaPageInner() {
             ) : null}
           </div>
           <div>
-            <label className="label">Pixel</label>
+            <label className="label">
+              Pixel <span className="text-danger">*</span>
+              <span className="ml-1.5 font-normal normal-case tracking-normal">required to publish ads</span>
+            </label>
             {pixels.length > 0 ? (
-              <select className="field" name="pixelId" disabled={dependentLoading}>
-                <option value="">Optional — select Pixel</option>
+              <select className="field" name="pixelId" disabled={dependentLoading} defaultValue={pixels.length === 1 ? pixels[0].id : ""}>
+                <option value="">Select a Pixel</option>
                 {pixels.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.id})
@@ -561,13 +571,20 @@ function MetaPageInner() {
                     ? "Select an ad account first"
                     : dependentLoading
                       ? "Loading Pixels…"
-                      : "Optional"
+                      : "Paste your Pixel ID"
                 }
                 disabled={!adAccountId || dependentLoading}
               />
             )}
             {pixelError && adAccountId && !dependentLoading ? (
               <p className="mt-1 text-xs text-ink-mute">{pixelError}</p>
+            ) : null}
+            {adAccountId && !dependentLoading && pixels.length === 0 ? (
+              <p className="mt-1 text-xs text-ink-mute">
+                No Pixel found for this ad account. Create one in Meta Events Manager (Connect data sources → Web)
+                and link it to this ad account, or paste its ID here. You can save without one, but you can&apos;t
+                publish ads until a Pixel is set.
+              </p>
             ) : null}
           </div>
           <div>
@@ -687,6 +704,20 @@ function MetaPageInner() {
                 </strong>
               </p>
               <p className="mt-1 text-sm">
+                Ready to publish ads:{" "}
+                <strong className={publishMissing.length === 0 ? "text-signal-dim" : "text-danger"}>
+                  {publishMissing.length === 0 ? "Yes" : "No"}
+                </strong>
+                {publishMissing.length ? (
+                  <span className="text-ink-mute">
+                    {" "}
+                    — missing: {publishMissing.join(", ")}. Click &ldquo;
+                    {subStatus === "reauth_required" ? "Reconnect Meta (reauthorize)" : "Switch / reconnect Meta"}
+                    &rdquo; and pick {publishMissing.length === 1 ? "it" : "them"} on the next screen.
+                  </span>
+                ) : null}
+              </p>
+              <p className="mt-1 text-sm">
                 Lead integration ready:{" "}
                 <strong className={leadIntegrationReady ? "text-signal-dim" : "text-danger"}>
                   {leadIntegrationReady ? "Yes" : "No"}
@@ -740,7 +771,9 @@ function MetaPageInner() {
               </div>
               <div>
                 <dt className="label">Pixel</dt>
-                <dd>{meta.pixelId || "—"}</dd>
+                <dd className={meta.pixelId ? undefined : "font-semibold text-danger"}>
+                  {meta.pixelId || "Not selected — needed to publish ads"}
+                </dd>
               </div>
               <div>
                 <dt className="label">Lead form</dt>
