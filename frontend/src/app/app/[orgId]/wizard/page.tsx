@@ -1227,9 +1227,9 @@ function WizardEditor({
           </div>
         ) : null}
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)] lg:items-start">
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,400px)] xl:items-start">
           {/* Preview + publish: first on phones, sticky right column on desktop. */}
-          <aside className="space-y-4 lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1">
+          <aside className="space-y-4 xl:sticky xl:top-24 xl:col-start-2 xl:row-start-1">
             <AdPreview
               {...adPreviewProps}
               placement={creative.placement}
@@ -1276,7 +1276,7 @@ function WizardEditor({
             </div>
           </aside>
 
-          <div className="space-y-4 lg:col-start-1 lg:row-start-1">
+          <div className="space-y-4 xl:col-start-1 xl:row-start-1">
             <div className="panel divide-y divide-ink/10">
               {rows.map((r) => (
                 <div key={r.label} className="flex items-start justify-between gap-4 px-4 py-3">
@@ -1441,7 +1441,7 @@ function WizardEditor({
       <div
         className={clsx(
           "grid items-start gap-6",
-          step === 3 || step === 5 ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]",
+          step === 3 || step === 5 ? "grid-cols-1" : "xl:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]",
           step === 3 && "audience-workspace-full",
         )}
       >
@@ -2035,9 +2035,9 @@ function WizardEditor({
                 })}
               </div>
 
-              <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(300px,420px)]">
+              <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(300px,420px)]">
                 {/* Preview first on phones: it is what the customer is designing. */}
-                <div className="order-first lg:order-last lg:sticky lg:top-6">
+                <div className="order-first xl:order-last xl:sticky xl:top-6">
                   <AdPreview
                     {...adPreviewProps}
                     placement={creative.placement}
@@ -2159,7 +2159,7 @@ function WizardEditor({
         </div>
 
         {step === 3 || step === 5 ? null : (
-        <aside className="w-full min-w-0 space-y-4 lg:sticky lg:top-6">
+        <aside className="w-full min-w-0 space-y-4 xl:sticky xl:top-6">
           <div className="panel space-y-3 p-4">
             <div className="flex items-baseline justify-between gap-2">
               <p className="label mb-0">Live ad preview</p>

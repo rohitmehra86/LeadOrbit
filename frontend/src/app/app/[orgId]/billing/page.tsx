@@ -110,7 +110,7 @@ export default function BillingPage() {
           Status: <strong>{String(data?.subscription?.status || "—")}</strong>
         </p>
         <p className="mt-3 text-sm text-ink-mute">{data?.note}</p>
-        <dl className="mt-4 grid gap-2 text-sm sm:grid-cols-4">
+        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
           <div>
             <dt className="label">Users</dt>
             <dd>

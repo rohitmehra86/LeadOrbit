@@ -25,7 +25,13 @@ body {
   min-height: 100%;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
+  -webkit-tap-highlight-color: transparent;
   color: var(--foreground);
   background: var(--background);
   font-family: var(--font-sans), Inter, system-ui, sans-serif;
@@ -91,11 +97,11 @@ body {
   }
 
   .table-dense th {
-    @apply border-b border-slate-line px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-mute;
+    @apply whitespace-nowrap border-b border-slate-line px-3 py-3 sm:px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-mute;
   }
 
   .table-dense td {
-    @apply border-b border-slate-line/70 px-4 py-3 align-middle;
+    @apply border-b border-slate-line/70 px-3 py-3 align-middle sm:px-4;
   }
 }
 
@@ -112,6 +118,18 @@ body {
 
 .animate-rise {
   animation: rise 0.35s ease-out both;
+}
+
+/*
+ * Phones: iOS Safari zooms the whole page when a focused field's text is under 16px.
+ * Unlayered so it wins over text-xs/text-sm utilities; tablets and desktops keep the compact size.
+ */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 .skeleton {

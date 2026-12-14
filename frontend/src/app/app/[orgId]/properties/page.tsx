@@ -126,8 +126,8 @@ export default function PropertiesPage() {
       />
       {error ? <ErrorBanner message={error} /> : null}
 
-      <form onSubmit={onCreate} className="panel mb-5 grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-3">
-        <div>
+      <form onSubmit={onCreate} className="panel mb-5 grid grid-cols-2 gap-3 p-4 sm:p-5 xl:grid-cols-3">
+        <div className="col-span-2 md:col-span-1">
           <label className="label">Name</label>
           <input className="field" name="name" required />
         </div>
@@ -138,11 +138,11 @@ export default function PropertiesPage() {
             <option value="commercial">Commercial</option>
           </select>
         </div>
-        <div>
+        <div className="col-span-2 md:col-span-1">
           <label className="label">Location / locality</label>
           <input className="field" name="location" />
         </div>
-        <div className="md:col-span-2 xl:col-span-2">
+        <div className="col-span-2">
           <label className="label">Address</label>
           <input className="field" name="addressLine" />
         </div>
@@ -162,11 +162,11 @@ export default function PropertiesPage() {
           <label className="label">Area</label>
           <input className="field" name="areaLabel" />
         </div>
-        <div>
+        <div className="col-span-2 md:col-span-1">
           <label className="label">Developer</label>
           <input className="field" name="developerName" />
         </div>
-        <div>
+        <div className="col-span-2 md:col-span-1">
           <label className="label">RERA (if supplied)</label>
           <input className="field" name="reraNumber" />
         </div>
@@ -178,26 +178,26 @@ export default function PropertiesPage() {
             <option value="ready">Ready to move</option>
           </select>
         </div>
-        <div>
+        <div className="col-span-2 md:col-span-1">
           <label className="label">Hero image URL</label>
           <input className="field" name="imageUrl" />
         </div>
-        <div className="md:col-span-2 xl:col-span-3">
+        <div className="col-span-2 xl:col-span-3">
           <label className="label">Amenities (comma-separated, verified only)</label>
           <input className="field" name="amenities" />
         </div>
-        <div className="md:col-span-2 xl:col-span-3">
+        <div className="col-span-2 xl:col-span-3">
           <label className="label">Description</label>
           <textarea className="field min-h-24" name="description" />
         </div>
-        <button className="btn-signal md:w-fit" disabled={busy}>
+        <button className="btn-signal col-span-2 md:w-fit" disabled={busy}>
           {busy ? "Saving…" : "Add property"}
         </button>
       </form>
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-4 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
         <input
-          className="field max-w-xs"
+          className="field col-span-3 sm:max-w-xs"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search name or location"
@@ -205,13 +205,13 @@ export default function PropertiesPage() {
         <button type="button" className="btn-ghost" onClick={() => void load()}>
           Search
         </button>
-        <select className="field w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select className="field sm:w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="active">Active</option>
           <option value="archived">Archived</option>
           <option value="">All statuses</option>
         </select>
         <select
-          className="field w-auto"
+          className="field sm:w-auto"
           value={propertyType}
           onChange={(e) => setPropertyType(e.target.value)}
         >

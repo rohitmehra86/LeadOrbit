@@ -470,9 +470,9 @@ export default function StudioPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-[280px_1fr_300px]">
+      <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_300px]">
         {/* Left: brief */}
-        <aside className="panel space-y-4 p-4">
+        <aside className="panel min-w-0 space-y-4 p-4">
           <p className="label">Property & campaign</p>
           <div>
             <label className="label" htmlFor="prop">
@@ -565,7 +565,7 @@ export default function StudioPage() {
         </aside>
 
         {/* Center: preview */}
-        <section className="space-y-4">
+        <section className="min-w-0 space-y-4">
           <div className="panel overflow-hidden">
             <div className="border-b border-ink/10 px-4 py-3 flex flex-wrap gap-2">
               {PLACEMENTS.map((p) => (
@@ -583,11 +583,12 @@ export default function StudioPage() {
               ))}
               <span className="ml-auto text-[11px] text-ink-mute">Simulated placement preview</span>
             </div>
-            <div className="flex justify-center bg-[#0f172a]/5 p-6">
+            <div className="flex justify-center bg-[#0f172a]/5 p-3 sm:p-6">
               <div
                 className="overflow-hidden rounded-xl border border-ink/10 bg-white shadow-sm"
                 style={{
                   width: PLACEMENTS.find((p) => p.id === placement)?.w || 320,
+                  maxWidth: "100%",
                   minHeight: PLACEMENTS.find((p) => p.id === placement)?.h || 400,
                 }}
               >
@@ -632,7 +633,7 @@ export default function StudioPage() {
         </section>
 
         {/* Right: edit + image jobs */}
-        <aside className="panel space-y-4 p-4">
+        <aside className="panel min-w-0 space-y-4 p-4 md:col-span-2 xl:col-span-1">
           <p className="label">Copy editor</p>
           {selected ? (
             <>

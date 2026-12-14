@@ -75,7 +75,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5 [&>*:last-child]:col-span-2 md:[&>*:last-child]:col-span-1">
         <Kpi icon={<Users size={16} />} label="Total leads" value={data.leadCount} />
         <Kpi icon={<Target size={16} />} label="Qualified" value={derived.qualified} hint="CRM stage" />
         <Kpi
@@ -284,13 +284,13 @@ function Kpi({
 }) {
   return (
     <div className="kpi-card">
-      <div className="mb-3 flex items-center justify-between">
-        <p className="text-xs font-semibold uppercase tracking-[0.06em] text-slate-mute">{label}</p>
-        <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-electric-soft text-electric">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <p className="min-w-0 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-mute sm:text-xs">{label}</p>
+        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-electric-soft text-electric">
           {icon}
         </span>
       </div>
-      <p className="text-[28px] font-semibold tracking-tight text-ink">{value}</p>
+      <p className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">{value}</p>
       {hint ? <p className="mt-1.5 text-xs text-slate-mute">{hint}</p> : null}
     </div>
   );

@@ -6,6 +6,7 @@ import {
   Suspense,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -53,6 +54,15 @@ function CrmPageInner() {
     () => items?.find((l) => l.id === selectedId) || null,
     [items, selectedId],
   );
+  const detailRef = useRef<HTMLDivElement>(null);
+
+  // On phones/tablets the lead detail sits below the board; bring it into view on tap.
+  function selectLead(id: string) {
+    setSelectedId(id);
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1279px)").matches) {
+      window.setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    }
+  }
 
   const byStage = useMemo(() => {
     const map: Record<string, Lead[]> = {};
@@ -252,7 +262,7 @@ function CrmPageInner() {
               <p className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-mute">
                 {group.title}
               </p>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+              <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-3 xl:grid-cols-5">
                 {group.stages.map((s) => {
                   const isDropTarget = dropStage === s.id;
                   return (
@@ -261,7 +271,7 @@ function CrmPageInner() {
                       onDragOver={(e) => onColumnDragOver(e, s.id)}
                       onDragLeave={(e) => onColumnDragLeave(e, s.id)}
                       onDrop={(e) => onColumnDrop(e, s.id)}
-                      className={`panel flex min-h-[180px] flex-col transition ${
+                      className={`panel flex min-h-[180px] w-[80%] shrink-0 snap-start flex-col transition sm:w-auto ${
                         isDropTarget
                           ? "border-electric bg-electric/10 ring-2 ring-electric/30"
                           : "bg-electric-mist/40"
@@ -283,7 +293,7 @@ function CrmPageInner() {
                             draggable
                             onDragStart={(e) => onCardDragStart(e, l.id)}
                             onDragEnd={onCardDragEnd}
-                            onClick={() => setSelectedId(l.id)}
+                            onClick={() => selectLead(l.id)}
                             className={`w-full cursor-grab rounded-lg border bg-white p-3 text-left shadow-soft transition active:cursor-grabbing ${
                               selectedId === l.id
                                 ? "border-electric ring-2 ring-electric/20"
@@ -313,7 +323,7 @@ function CrmPageInner() {
           ))}
 
           {selected ? (
-            <div className="panel grid gap-6 p-5 lg:grid-cols-2">
+            <div ref={detailRef} className="panel grid scroll-mt-20 gap-6 p-4 sm:p-5 lg:grid-cols-2">
               <form onSubmit={save} className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-lg font-semibold">{selected.fullName || "Unnamed"}</h2>

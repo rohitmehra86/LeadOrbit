@@ -127,24 +127,47 @@ export function AppShell({
     else router.push(`/app/${orgId}/leads`);
   }
 
-  const sidebarWidth = collapsed ? "w-[72px]" : "w-[260px]";
+  // The collapsed rail is a desktop-only preference; the mobile drawer is always full width.
+  const isCollapsed = collapsed && !mobileOpen;
+  const sidebarWidth = isCollapsed ? "w-[72px]" : "w-[260px]";
+
+  // Mobile drawer: lock page scroll behind it and close it with Escape.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [mobileOpen]);
+
+  // Close the drawer and notification panel whenever the route changes.
+  useEffect(() => {
+    setMobileOpen(false);
+    setNotifOpen(false);
+  }, [pathname]);
 
   return (
     <div className="min-h-screen bg-orbit text-ink">
       <div className="flex min-h-screen">
         <aside
           className={clsx(
-            "fixed inset-y-0 left-0 z-40 flex flex-col bg-graphite text-white transition-all duration-200 lg:static",
+            "fixed inset-y-0 left-0 z-40 flex max-w-[85vw] flex-col bg-graphite text-white transition-all duration-200 lg:sticky lg:top-0 lg:h-screen lg:max-w-none lg:shrink-0",
             sidebarWidth,
             mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
           )}
         >
-          <div className={clsx("flex h-14 items-center border-b border-white/10", collapsed ? "justify-center px-2" : "justify-between px-4")}>
+          <div className={clsx("flex h-14 items-center border-b border-white/10", isCollapsed ? "justify-center px-2" : "justify-between px-4")}>
             <Link href={`/app/${orgId}/dashboard`} className="flex items-center gap-2.5">
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-electric text-sm font-bold">
                 LO
               </span>
-              {!collapsed ? (
+              {!isCollapsed ? (
                 <span className="text-[15px] font-semibold tracking-tight">
                   Lead<span className="text-electric">Orbit</span>
                 </span>
@@ -160,7 +183,7 @@ export function AppShell({
             </button>
           </div>
 
-          {!collapsed ? (
+          {!isCollapsed ? (
             <div className="border-b border-white/10 px-3 py-3">
               <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.08em] text-white/40">
                 Organization
@@ -185,7 +208,7 @@ export function AppShell({
           <nav className="flex-1 space-y-5 overflow-y-auto px-2 py-4">
             {NAV.map((group) => (
               <div key={group.title}>
-                {!collapsed ? (
+                {!isCollapsed ? (
                   <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
                     {group.title}
                   </p>
@@ -204,11 +227,11 @@ export function AppShell({
                         className={clsx(
                           "nav-link",
                           active && "nav-link-active",
-                          collapsed && "justify-center px-0",
+                          isCollapsed && "justify-center px-0",
                         )}
                       >
                         <Icon size={16} className="shrink-0" />
-                        {!collapsed ? <span>{link.label}</span> : null}
+                        {!isCollapsed ? <span>{link.label}</span> : null}
                       </Link>
                     );
                   })}
@@ -226,7 +249,7 @@ export function AppShell({
               {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
               {!collapsed ? "Collapse" : null}
             </button>
-            {!collapsed ? (
+            {!isCollapsed ? (
               <div className="rounded-lg bg-white/5 px-3 py-2.5">
                 <p className="truncate text-sm font-medium">{user?.fullName}</p>
                 <p className="truncate text-xs text-white/50">{user?.email}</p>
@@ -269,8 +292,20 @@ export function AppShell({
             >
               <Menu size={16} />
             </button>
+            <Link
+              href={`/app/${orgId}/dashboard`}
+              className="flex shrink-0 items-center gap-2 md:hidden"
+              aria-label="LeadOrbit dashboard"
+            >
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-electric text-xs font-bold text-white">
+                LO
+              </span>
+              <span className="hidden text-[15px] font-semibold tracking-tight min-[400px]:inline">
+                Lead<span className="text-electric">Orbit</span>
+              </span>
+            </Link>
 
-            <form onSubmit={onSearchSubmit} className="relative mx-auto hidden w-full max-w-xl md:block">
+            <form onSubmit={onSearchSubmit} className="relative mx-auto hidden w-full min-w-0 max-w-xl md:block">
               <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-mute" />
               <input
                 className="field h-9 pl-9 pr-16"
@@ -278,13 +313,17 @@ export function AppShell({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
-              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-slate-line px-1.5 py-0.5 text-[10px] font-medium text-slate-mute">
+              <span className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border lg:inline border-slate-line px-1.5 py-0.5 text-[10px] font-medium text-slate-mute">
                 ⌘ K
               </span>
             </form>
 
-            <div className="ml-auto flex items-center gap-2">
-              <Link href={`/app/${orgId}/wizard?new=1`} className="btn-signal h-9 px-3">
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Link
+                href={`/app/${orgId}/wizard?new=1`}
+                className="btn-signal h-9 whitespace-nowrap px-3"
+                aria-label="New campaign"
+              >
                 <Plus size={14} />
                 <span className="hidden sm:inline">New campaign</span>
               </Link>
@@ -303,7 +342,7 @@ export function AppShell({
                   ) : null}
                 </button>
                 {notifOpen ? (
-                  <div className="absolute right-0 top-11 z-50 w-80 rounded-xl border border-slate-line bg-white p-2 shadow-lg">
+                  <div className="fixed inset-x-3 top-16 z-50 rounded-xl border border-slate-line bg-white p-2 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-80">
                     <div className="mb-2 flex items-center justify-between px-2 py-1">
                       <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">
                         Notifications
@@ -353,7 +392,7 @@ export function AppShell({
                   </div>
                 ) : null}
               </div>
-              <div className="hidden items-center gap-2 rounded-lg border border-slate-line px-2 py-1 sm:flex">
+              <div className="hidden max-w-[200px] items-center gap-2 rounded-lg border border-slate-line px-2 py-1 lg:flex">
                 <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-electric-soft text-xs font-semibold text-electric-dim">
                   {(user?.fullName || "U").slice(0, 1).toUpperCase()}
                 </span>
@@ -365,7 +404,7 @@ export function AppShell({
             </div>
           </header>
 
-          <main className="flex-1 px-4 py-5 lg:px-6 lg:py-6">{children}</main>
+          <main className="min-w-0 flex-1 px-4 py-5 lg:px-6 lg:py-6">{children}</main>
         </div>
       </div>
 
