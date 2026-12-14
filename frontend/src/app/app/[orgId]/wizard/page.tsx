@@ -412,6 +412,8 @@ function WizardEditor({
   const [metaReady, setMetaReady] = useState<MetaReady>("unknown");
   /** What the Meta connection still lacks for publishing, e.g. ["Pixel"]. */
   const [metaMissing, setMetaMissing] = useState<string[]>([]);
+  /** Linked Instagram account (username or id) from Connect Meta; null = none linked. */
+  const [metaInstagram, setMetaInstagram] = useState<string | null>(null);
   /** Set when a `?draft=` link can't be opened (deleted, launched, or another user's). */
   const [openError, setOpenError] = useState("");
   const draftSaveSeq = useRef(0);
@@ -912,6 +914,7 @@ function WizardEditor({
   async function refreshMetaReady(): Promise<MetaReady> {
     let next: MetaReady = "missing";
     let lacking: string[] = [];
+    let instagram: string | null = null;
     if (token) {
       try {
         const res = await api<{
@@ -924,11 +927,14 @@ function WizardEditor({
               adAccountId?: string | null;
               pageId?: string | null;
               pixelId?: string | null;
+              igUserId?: string | null;
+              igUsername?: string | null;
             };
           };
         }>(`/api/v1/orgs/${orgId}/meta/status`, { token, timeoutMs: 60000 });
         const conn = res.item.connection;
         const connected = Boolean(res.item.connected || conn?.connected);
+        instagram = conn?.igUserId ? conn.igUsername || conn.igUserId : null;
         lacking = [
           !conn?.adAccountId && "Ad Account",
           !conn?.pageId && "Page",
@@ -943,6 +949,7 @@ function WizardEditor({
       }
     }
     setMetaMissing(lacking);
+    setMetaInstagram(instagram);
     setMetaReady(next);
     return next;
   }
@@ -1217,6 +1224,33 @@ function WizardEditor({
               </button>
             </div>
           </div>
+        ) : metaReady === "ready" ? (
+          metaInstagram ? (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
+              <p className="font-semibold">Your ad will run on Facebook and Instagram</p>
+              <p className="mt-1">
+                Feeds, Stories and Reels on both. On Instagram it appears from{" "}
+                <span className="font-semibold">@{metaInstagram.replace(/^@/, "")}</span>.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-line bg-electric-mist px-4 py-3 text-sm text-ink">
+              <p className="font-semibold">No Instagram account linked</p>
+              <p className="mt-1 text-slate-mute">
+                Meta places the ad automatically. If it reaches Instagram, it shows your Facebook Page name, not
+                your Instagram account. To run on Instagram as your account, open Integrations → Meta, reconnect,
+                and pick your Instagram account.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Link className="btn-ghost inline-flex" href={`/app/${orgId}/meta`}>
+                  Link Instagram
+                </Link>
+                <button type="button" className="btn-ghost" onClick={() => void refreshMetaReady()}>
+                  Check again
+                </button>
+              </div>
+            </div>
+          )
         ) : metaReady === "error" ? (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             <p className="font-semibold">Couldn&apos;t check your Meta connection</p>

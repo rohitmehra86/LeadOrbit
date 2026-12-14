@@ -347,7 +347,8 @@ public class MetaLaunchService {
     campaignBody.put("is_adset_budget_sharing_enabled", "false");
     String campaignId = graph.createObject(act + "/campaigns", conn.accessToken(), campaignBody);
 
-    String targetingJson = buildTargetingJson(plan, country, housingCategory);
+    String targetingJson =
+        withPlacements(buildTargetingJson(plan, country, housingCategory), conn.igUserId());
 
     Map<String, Object> adsetBody = new LinkedHashMap<>();
     adsetBody.put("name", name + " - " + geo);
@@ -391,13 +392,13 @@ public class MetaLaunchService {
               landing, primary, headline, description, cta, videoId, videoThumbHash, videoThumbUrl);
       creativeBody.put(
           "object_story_spec",
-          "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\",\"video_data\":" + videoData + "}");
+          objectStorySpec(conn.pageId(), conn.igUserId(), "video_data", videoData));
     } else {
       String linkData =
           buildLinkData(landing, primary, headline, description, cta, imageHash, imageUrl);
       creativeBody.put(
           "object_story_spec",
-          "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\",\"link_data\":" + linkData + "}");
+          objectStorySpec(conn.pageId(), conn.igUserId(), "link_data", linkData));
     }
     // Supported Advantage+ Creative enhancements only — not a prompt-to-image API.
     if (Boolean.TRUE.equals(plan.get("advantagePlusCreative"))
@@ -643,6 +644,33 @@ public class MetaLaunchService {
         .append("\"}}");
     ld.append('}');
     return ld.toString();
+  }
+
+  /**
+   * Facebook + Instagram placements. With an Instagram account linked in Connect Meta, the ad set
+   * names both platforms explicitly (all their feeds, Stories and Reels). Without one, targeting is
+   * left as-is so Meta's automatic placements decide — the previous behaviour.
+   */
+  public static String withPlacements(String targetingJson, String igUserId) {
+    if (igUserId == null || igUserId.isBlank() || !targetingJson.endsWith("}")) {
+      return targetingJson;
+    }
+    return targetingJson.substring(0, targetingJson.length() - 1)
+        + ",\"publisher_platforms\":[\"facebook\",\"instagram\"]}";
+  }
+
+  /**
+   * object_story_spec for the ad creative. instagram_user_id (Graph v22+, replaces
+   * instagram_actor_id) makes Instagram placements run as the customer's Instagram account
+   * instead of only the Facebook Page identity.
+   */
+  public static String objectStorySpec(
+      String pageId, String igUserId, String dataKey, String dataJson) {
+    StringBuilder spec = new StringBuilder("{\"page_id\":\"").append(escapeJson(pageId)).append('"');
+    if (igUserId != null && !igUserId.isBlank()) {
+      spec.append(",\"instagram_user_id\":\"").append(escapeJson(igUserId.trim())).append('"');
+    }
+    return spec.append(",\"").append(dataKey).append("\":").append(dataJson).append('}').toString();
   }
 
   /**

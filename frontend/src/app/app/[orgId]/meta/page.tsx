@@ -533,9 +533,18 @@ function MetaPageInner() {
             </select>
           </div>
           <div>
-            <label className="label">Instagram (linked to Page)</label>
-            <select className="field" name="igUserId" disabled={dependentLoading || !pageId}>
-              <option value="">Optional</option>
+            <label className="label">
+              Instagram (linked to Page)
+              <span className="ml-1.5 font-normal normal-case tracking-normal">to publish on Instagram too</span>
+            </label>
+            <select
+              key={instagram.map((i) => i.id).join(",")}
+              className="field"
+              name="igUserId"
+              disabled={dependentLoading || !pageId}
+              defaultValue={instagram.length === 1 ? instagram[0].id : ""}
+            >
+              <option value="">None — Facebook Page identity only</option>
               {instagram.map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.name} ({i.id})
@@ -545,6 +554,11 @@ function MetaPageInner() {
             {instagramError && pageId && !dependentLoading ? (
               <p className="mt-1 text-xs text-ink/70">
                 Instagram lookup skipped — you can still save without it. {instagramError}
+              </p>
+            ) : pageId && !dependentLoading && instagram.length === 0 ? (
+              <p className="mt-1 text-xs text-ink/70">
+                No Instagram account is linked to this Page. Switch Instagram to a Professional account and
+                link it in Meta Business Settings → Accounts → Instagram accounts, then reconnect.
               </p>
             ) : null}
           </div>
