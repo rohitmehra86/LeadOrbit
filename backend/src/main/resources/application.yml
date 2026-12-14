@@ -2,6 +2,11 @@ server:
   port: ${PORT:43127}
 
 spring:
+  # Local secrets (Meta app, TOKEN_ENCRYPTION_KEY, ...) from backend/.env as KEY=value lines.
+  # Optional: skipped when absent (Render). Real environment variables still win.
+  # See backend/.env.example. The second path covers starting from the repo root.
+  config:
+    import: optional:file:.env[.properties],optional:file:./backend/.env[.properties]
   application:
     name: leadorbit
   profiles:
