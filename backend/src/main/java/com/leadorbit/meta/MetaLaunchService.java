@@ -5,6 +5,7 @@ import com.leadorbit.media.CreativeMediaService;
 import com.leadorbit.media.CreativeMediaService.MediaAsset;
 import com.leadorbit.store.LeadStore;
 import com.leadorbit.store.MetaConnectionStore;
+import com.leadorbit.store.NotificationStore;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -52,6 +53,7 @@ public class MetaLaunchService {
   private final MetaOAuthService oauth;
   private final AppProperties app;
   private final CreativeMediaService media;
+  private final NotificationStore notifications;
 
   /** How long launch waits for Meta to finish processing an uploaded ad video. */
   static final long VIDEO_READY_TIMEOUT_MS = 150_000L;
@@ -64,13 +66,29 @@ public class MetaLaunchService {
       MetaGraphClient graph,
       MetaOAuthService oauth,
       AppProperties app,
-      CreativeMediaService media) {
+      CreativeMediaService media,
+      NotificationStore notifications) {
     this.connections = connections;
     this.leads = leads;
     this.graph = graph;
     this.oauth = oauth;
     this.app = app;
     this.media = media;
+    this.notifications = notifications;
+  }
+
+  /** In-app "your campaign is on Meta" notice for every org member. Never fails the launch. */
+  private void notifyPublished(String orgId, String name, String metaCampaignId, boolean demo) {
+    if (notifications == null) return;
+    try {
+      notifications.notifyOrg(
+          orgId,
+          "campaign",
+          demo ? "Campaign saved (demo)" : "Campaign published to Meta (paused)",
+          "\"" + name + "\" " + (demo ? "was saved in demo mode — no live ads." : "is on Meta (ID " + metaCampaignId + "). It spends nothing until you activate it in Campaigns."));
+    } catch (Exception ignored) {
+      // Notifications are best-effort.
+    }
   }
 
   public Map<String, Object> prepare(String orgId, Map<String, Object> input) {
@@ -272,6 +290,7 @@ public class MetaLaunchService {
       result.put(
           "billingNotice",
           "Your advertising campaigns run through your own Meta Ad Account. Meta bills your account directly. LeadOrbit does not collect your advertising spend.");
+      notifyPublished(orgId, name, campaignId, true);
       return result;
     }
 
@@ -469,6 +488,23 @@ public class MetaLaunchService {
     result.put("campaign_id", campaignId);
     result.put("adset_id", adsetId);
     result.put("ad_id", adId);
+    result.put("metaCampaignId", campaignId);
+    result.put("metaAdsetId", adsetId);
+    result.put("metaAdId", adId);
+    result.put("name", name);
+    result.put(
+        "placements",
+        conn.igUserId() != null && !conn.igUserId().isBlank()
+            ? "Facebook + Instagram"
+            : "Automatic (Meta chooses)");
+    result.put("instagram", conn.igUsername() == null ? conn.igUserId() : conn.igUsername());
+    String actNumber = act.replaceFirst("^act_", "");
+    result.put(
+        "adsManagerUrl",
+        "https://adsmanager.facebook.com/adsmanager/manage/campaigns?act="
+            + actNumber
+            + "&selected_campaign_ids="
+            + campaignId);
     result.put(
         "meta",
         Map.of(
@@ -496,6 +532,7 @@ public class MetaLaunchService {
             "ORG_META_LEAD_FORM",
             conn.leadGenFormId() != null));
     result.put("landingPageUrl", landing);
+    notifyPublished(orgId, name, campaignId, false);
     return result;
   }
 

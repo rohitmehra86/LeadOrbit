@@ -1021,11 +1021,18 @@ function WizardEditor({
       urlDraftRef.current = "";
       onAdoptUrl(`launched=${encodeURIComponent(launchedId || "1")}`);
       window.scrollTo({ top: 0, behavior: "smooth" });
-      // Soft land in campaigns after a beat so the success screen is readable
-      // (skipped if the user already moved on, e.g. clicked "New campaign").
+      // Soft land on the new campaign's page (live Meta status + edit) after a beat so the
+      // success screen is readable (skipped if the user already moved on).
+      const launched = (res.launch as Record<string, unknown>) || {};
+      const newId = String(launched.metaCampaignId || launched.campaign_id || "");
       window.setTimeout(() => {
-        if (aliveRef.current) router.push(`/app/${orgId}/campaigns?published=1`);
-      }, 2500);
+        if (!aliveRef.current) return;
+        router.push(
+          newId
+            ? `/app/${orgId}/campaigns/${encodeURIComponent(newId)}?published=1`
+            : `/app/${orgId}/campaigns`,
+        );
+      }, 4000);
     } catch (err) {
       if (err instanceof ApiError && typeof err.body.fix === "string") {
         setLaunchProblem({
@@ -1051,26 +1058,55 @@ function WizardEditor({
   if (phase === "done" && result) {
     const launch = (result.launch as Record<string, unknown>) || {};
     const plan = (result.plan as Record<string, unknown>) || {};
+    const newId = String(launch.metaCampaignId || launch.campaign_id || "");
+    const demo = Boolean(launch.demoMode);
+    const campaignHref = newId
+      ? `/app/${orgId}/campaigns/${encodeURIComponent(newId)}?published=1`
+      : `/app/${orgId}/campaigns`;
     return (
       <div className="animate-rise space-y-6">
         <div>
           <h1 className="font-display text-3xl font-extrabold tracking-tight md:text-4xl">
-            Campaign created (paused)
+            {demo ? "Campaign saved (demo)" : "Published to Meta"}
           </h1>
           <p className="mt-2 max-w-2xl text-ink-mute">
-            Nothing is spending yet. Opening Campaigns in a moment — or jump there now.
+            {demo
+              ? "Demo mode — nothing was sent to Meta. Opening the campaign so you can try editing it."
+              : "Meta accepted your campaign. It is PAUSED, so nothing is spending. Opening it in a moment — review, edit, then activate."}
           </p>
         </div>
         {error ? <ErrorBanner message={error} /> : null}
-        <div className="panel grid gap-4 p-6 md:grid-cols-2">
+        <div className="panel grid gap-4 p-4 sm:p-6 md:grid-cols-2">
           <div>
             <p className="label">Status</p>
-            <p className="text-lg font-semibold">{String(launch.status || result.status || "paused")}</p>
+            <p className="text-lg font-semibold">{demo ? "Demo · paused" : "Paused — nothing is spending"}</p>
           </div>
           <div>
             <p className="label">Meta campaign</p>
-            <p className="font-mono text-sm">{String(launch.metaCampaignId || launch.campaign_id || "—")}</p>
+            <p className="break-all font-mono text-sm">{newId || "—"}</p>
           </div>
+          {launch.placements ? (
+            <div>
+              <p className="label">Runs on</p>
+              <p className="font-semibold">{String(launch.placements)}</p>
+              {launch.instagram ? (
+                <p className="text-sm text-ink-mute">Instagram @{String(launch.instagram).replace(/^@/, "")}</p>
+              ) : null}
+            </div>
+          ) : null}
+          {launch.adsManagerUrl ? (
+            <div>
+              <p className="label">Ads Manager</p>
+              <a
+                className="font-semibold text-signal-dim underline"
+                href={String(launch.adsManagerUrl)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open in Meta Ads Manager
+              </a>
+            </div>
+          ) : null}
           <div className="md:col-span-2">
             <p className="label">Landing page</p>
             <a
@@ -1084,11 +1120,14 @@ function WizardEditor({
           </div>
         </div>
         <div className="flex flex-wrap gap-3">
-          <Link className="btn-signal" href={`/app/${orgId}/leads`}>
+          <Link className="btn-signal" href={campaignHref}>
+            Review, edit &amp; activate
+          </Link>
+          <Link className="btn-ghost" href={`/app/${orgId}/leads`}>
             Open lead inbox
           </Link>
           <Link className="btn-ghost" href={`/app/${orgId}/campaigns`}>
-            View campaigns
+            All campaigns
           </Link>
           <Link className="btn-ghost" href={pathname}>
             Back to drafts

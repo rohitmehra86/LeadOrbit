@@ -1,10 +1,15 @@
 package com.leadorbit.web;
 
+import com.leadorbit.meta.MetaCampaignEditService;
 import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.LeadStore;
+import com.leadorbit.store.UserStore;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -12,15 +17,44 @@ public class CampaignApiController {
 
   private final OrgAccessService access;
   private final LeadStore leads;
+  private final MetaCampaignEditService edits;
+  private final UserStore users;
 
-  public CampaignApiController(OrgAccessService access, LeadStore leads) {
+  public CampaignApiController(
+      OrgAccessService access, LeadStore leads, MetaCampaignEditService edits, UserStore users) {
     this.access = access;
     this.leads = leads;
+    this.edits = edits;
+    this.users = users;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/campaigns")
   public Map<String, Object> list(@PathVariable String orgId) {
     access.requireMembership(orgId);
     return Map.of("items", leads.listLaunchPlans(orgId));
+  }
+
+  /** Live status, Meta review result, budget and copy of one published campaign. */
+  @GetMapping("/api/v1/orgs/{orgId}/campaigns/{metaCampaignId}")
+  public Map<String, Object> detail(@PathVariable String orgId, @PathVariable String metaCampaignId) {
+    access.requireMembership(orgId);
+    return Map.of("item", edits.details(orgId, metaCampaignId));
+  }
+
+  /** Edits name, budget, end date and ad copy on Meta. Budget changes are manager+ (spend). */
+  @PutMapping("/api/v1/orgs/{orgId}/campaigns/{metaCampaignId}")
+  public Map<String, Object> update(
+      @PathVariable String orgId,
+      @PathVariable String metaCampaignId,
+      @RequestBody Map<String, Object> body)
+      throws Exception {
+    MetaCampaignEditService.Edit edit = MetaCampaignEditService.parseEdit(body);
+    String userId =
+        edit.budgetAmount() != null || edit.endTime() != null
+            ? access.requireAuthenticatedMinRole(orgId, OrgRole.MANAGER)
+            : access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
+    Map<String, Object> result = edits.update(orgId, metaCampaignId, edit);
+    users.audit(orgId, userId, "meta.campaign.edit", metaCampaignId + ":" + result.get("changed"));
+    return result;
   }
 }

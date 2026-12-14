@@ -1,0 +1,517 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { ExternalLink, RefreshCw } from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { AdPreview } from "@/components/creative/AdPreview";
+import type { Placement } from "@/lib/creativeMedia";
+import {
+  ConfirmDialog,
+  ErrorBanner,
+  LoadingBlock,
+  StatusPill,
+  ToastStack,
+} from "@/components/ui";
+
+/** Shape returned by GET /campaigns/{metaCampaignId} (MetaCampaignEditService.details). */
+type CampaignDetail = {
+  metaCampaignId: string;
+  name: string;
+  status?: string | null;
+  effectiveStatus?: string | null;
+  live?: boolean;
+  demo?: boolean;
+  warning?: string;
+  geo?: string | null;
+  createdAt?: string;
+  placements?: string;
+  instagram?: string | null;
+  adsManagerUrl?: string | null;
+  landingPageUrl?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  budget?: { type: "daily" | "lifetime"; amount?: number | null; currency?: string | null };
+  ad?: {
+    status?: string | null;
+    effectiveStatus?: string | null;
+    review?: string[];
+    previewUrl?: string | null;
+  };
+  creative?: {
+    kind?: "image" | "video";
+    primaryText?: string | null;
+    headline?: string | null;
+    description?: string | null;
+    callToAction?: string | null;
+    landingPageUrl?: string | null;
+    imageUrl?: string | null;
+  };
+};
+
+const HEADLINE_MAX = 40;
+const DESCRIPTION_MAX = 30;
+
+const CTAS: { id: string; label: string }[] = [
+  { id: "SIGN_UP", label: "Sign up" },
+  { id: "LEARN_MORE", label: "Learn more" },
+  { id: "GET_QUOTE", label: "Get quote" },
+  { id: "CONTACT_US", label: "Contact us" },
+  { id: "APPLY_NOW", label: "Apply now" },
+  { id: "GET_OFFER", label: "Get offer" },
+  { id: "SUBSCRIBE", label: "Subscribe" },
+];
+
+/** Plain-language reading of Meta's effective_status for the ad. */
+function reviewState(s?: string | null): { label: string; tone: "success" | "warn" | "danger" | "info" | "neutral"; hint: string } {
+  switch ((s || "").toUpperCase()) {
+    case "ACTIVE":
+      return { label: "Approved · running", tone: "success", hint: "Meta approved the ad and it is delivering." };
+    case "PAUSED":
+    case "CAMPAIGN_PAUSED":
+    case "ADSET_PAUSED":
+      return { label: "Paused", tone: "neutral", hint: "Nothing is spending. Activate when you are ready." };
+    case "PENDING_REVIEW":
+    case "IN_PROCESS":
+      return { label: "In Meta review", tone: "info", hint: "Meta usually reviews ads within 24 hours." };
+    case "PREAPPROVED":
+      return { label: "Pre-approved", tone: "info", hint: "Meta pre-approved the ad; it runs once active." };
+    case "DISAPPROVED":
+      return { label: "Rejected by Meta", tone: "danger", hint: "Fix the reasons below and save — Meta reviews the edit." };
+    case "WITH_ISSUES":
+      return { label: "Has issues", tone: "warn", hint: "Meta flagged a problem. See the reasons below." };
+    case "PENDING_BILLING_INFO":
+      return { label: "Billing needed", tone: "warn", hint: "Add a payment method to the ad account in Meta." };
+    case "":
+      return { label: "Unknown", tone: "neutral", hint: "" };
+    default:
+      return { label: s!.replace(/_/g, " ").toLowerCase(), tone: "neutral", hint: "" };
+  }
+}
+
+function toLocalInput(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtDate(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+export default function CampaignDetailPage() {
+  return (
+    <Suspense fallback={<LoadingBlock />}>
+      <CampaignDetail />
+    </Suspense>
+  );
+}
+
+function CampaignDetail() {
+  const { orgId, metaCampaignId } = useParams<{ orgId: string; metaCampaignId: string }>();
+  const search = useSearchParams();
+  const justPublished = search.get("published") === "1";
+  const { token } = useAuth();
+  const [item, setItem] = useState<CampaignDetail | null>(null);
+  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [confirmActivate, setConfirmActivate] = useState(false);
+  const [placement, setPlacement] = useState<Placement>("feed_1_1");
+  const [toasts, setToasts] = useState<Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>>([]);
+
+  const [form, setForm] = useState({
+    name: "",
+    budgetAmount: "",
+    endTime: "",
+    primaryText: "",
+    headline: "",
+    description: "",
+    callToAction: "SIGN_UP",
+    landingPageUrl: "",
+  });
+
+  function toast(message: string, tone: "ok" | "error" | "info" = "ok") {
+    const id = String(Date.now());
+    setToasts((t) => [...t, { id, message, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
+  }
+
+  function fill(d: CampaignDetail) {
+    setItem(d);
+    setForm({
+      name: d.name || "",
+      budgetAmount: d.budget?.amount != null ? String(d.budget.amount) : "",
+      endTime: toLocalInput(d.endTime),
+      primaryText: d.creative?.primaryText || "",
+      headline: d.creative?.headline || "",
+      description: d.creative?.description || "",
+      callToAction: (d.creative?.callToAction || "SIGN_UP").toUpperCase(),
+      landingPageUrl: d.creative?.landingPageUrl || d.landingPageUrl || "",
+    });
+  }
+
+  async function load(quiet = false) {
+    if (!token) return;
+    if (quiet) setRefreshing(true);
+    try {
+      const r = await api<{ item: CampaignDetail }>(
+        `/api/v1/orgs/${orgId}/campaigns/${encodeURIComponent(metaCampaignId)}`,
+        { token, timeoutMs: 60000 },
+      );
+      fill(r.item);
+      setLoadError("");
+    } catch (e) {
+      setLoadError(e instanceof ApiError ? e.message : "Could not load this campaign");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, metaCampaignId, token]);
+
+  /** Only fields that differ from what Meta has are sent (so an unchanged ad is not re-reviewed). */
+  const changes = useMemo(() => {
+    if (!item) return {} as Record<string, unknown>;
+    const c: Record<string, unknown> = {};
+    const orig = {
+      name: item.name || "",
+      budgetAmount: item.budget?.amount != null ? String(item.budget.amount) : "",
+      endTime: toLocalInput(item.endTime),
+      primaryText: item.creative?.primaryText || "",
+      headline: item.creative?.headline || "",
+      description: item.creative?.description || "",
+      callToAction: (item.creative?.callToAction || "SIGN_UP").toUpperCase(),
+      landingPageUrl: item.creative?.landingPageUrl || item.landingPageUrl || "",
+    };
+    (Object.keys(form) as Array<keyof typeof form>).forEach((k) => {
+      if (form[k].trim() !== orig[k].trim()) {
+        c[k] = k === "endTime" ? (form.endTime ? new Date(form.endTime).toISOString() : undefined) : form[k].trim();
+      }
+    });
+    Object.keys(c).forEach((k) => c[k] === undefined && delete c[k]);
+    return c;
+  }, [form, item]);
+
+  const copyChanged = ["primaryText", "headline", "description", "callToAction", "landingPageUrl"].some(
+    (k) => k in changes,
+  );
+  const hasChanges = Object.keys(changes).length > 0;
+  const formProblem =
+    !form.name.trim()
+      ? "Campaign name is required"
+      : !form.primaryText.trim()
+        ? "Ad text is required"
+        : !form.headline.trim()
+          ? "Headline is required"
+          : form.headline.length > HEADLINE_MAX
+            ? `Headline must be ${HEADLINE_MAX} characters or fewer`
+            : form.description.length > DESCRIPTION_MAX
+              ? `Description must be ${DESCRIPTION_MAX} characters or fewer`
+              : form.budgetAmount && !(Number(form.budgetAmount) >= 1)
+                ? "Budget must be at least 1"
+                : form.landingPageUrl && !/^https?:\/\//.test(form.landingPageUrl)
+                  ? "Website link must start with https://"
+                  : "";
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || !hasChanges || formProblem) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ message: string; item: CampaignDetail }>(
+        `/api/v1/orgs/${orgId}/campaigns/${encodeURIComponent(metaCampaignId)}`,
+        { method: "PUT", token, body: changes, timeoutMs: 90000 },
+      );
+      fill(r.item);
+      toast(r.message || "Saved");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save changes");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setStatus(status: "ACTIVE" | "PAUSED") {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/v1/orgs/${orgId}/meta/campaigns/${encodeURIComponent(metaCampaignId)}/status`, {
+        method: "POST",
+        token,
+        body: { status, confirmActivate: status === "ACTIVE" },
+      });
+      toast(status === "ACTIVE" ? "Campaign activated on Meta" : "Campaign paused on Meta");
+      setConfirmActivate(false);
+      await load(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Status update failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!item) {
+    return loadError ? (
+      <div className="space-y-4">
+        <Link href={`/app/${orgId}/campaigns`} className="text-sm font-semibold text-electric">
+          ← All campaigns
+        </Link>
+        <ErrorBanner message={loadError} />
+      </div>
+    ) : (
+      <LoadingBlock label="Loading campaign from Meta…" />
+    );
+  }
+
+  const review = reviewState(item.ad?.effectiveStatus || (item.demo ? "PAUSED" : null));
+  const active = (item.status || "").toUpperCase() === "ACTIVE";
+  const currency = item.budget?.currency || "INR";
+  const ctaLabel = CTAS.find((c) => c.id === form.callToAction)?.label || "Sign up";
+  const field = (k: keyof typeof form) => ({
+    value: form[k],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+      setForm((f) => ({ ...f, [k]: e.target.value })),
+  });
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <Link href={`/app/${orgId}/campaigns`} className="text-sm font-semibold text-electric">
+          ← All campaigns
+        </Link>
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="break-words text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{item.name}</h1>
+            <p className="mt-1 text-sm text-slate-mute">
+              Meta campaign <span className="font-mono">{item.metaCampaignId}</span>
+              {item.createdAt ? ` · published ${fmtDate(item.createdAt)}` : ""}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-ghost" onClick={() => void load(true)} disabled={refreshing}>
+              <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /> Refresh
+            </button>
+            {item.adsManagerUrl ? (
+              <a className="btn-ghost" href={item.adsManagerUrl} target="_blank" rel="noreferrer">
+                <ExternalLink size={14} /> Ads Manager
+              </a>
+            ) : null}
+            {!item.demo ? (
+              active ? (
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void setStatus("PAUSED")}>
+                  Pause
+                </button>
+              ) : (
+                <button type="button" className="btn-signal" disabled={busy} onClick={() => setConfirmActivate(true)}>
+                  Activate
+                </button>
+              )
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {justPublished ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
+          <p className="font-semibold">
+            {item.demo ? "Saved in demo mode — no live ads" : "Published to Meta — paused, nothing is spending"}
+          </p>
+          <p className="mt-1">
+            {item.demo
+              ? "Connect a real Meta account to publish for real. You can still try editing below."
+              : "Check the ad below, edit anything you like, then press Activate. Meta reviews new ads, usually within 24 hours."}
+          </p>
+        </div>
+      ) : null}
+      {error ? <ErrorBanner message={error} /> : null}
+      {item.warning ? (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">{item.warning}</div>
+      ) : null}
+      {item.demo && !justPublished ? (
+        <div className="rounded-xl border border-slate-line bg-electric-mist px-4 py-3 text-sm text-slate-mute">
+          Demo campaign — edits are saved in LeadOrbit only; nothing is sent to Meta.
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="kpi-card">
+          <p className="label">Campaign</p>
+          <StatusPill tone={active ? "success" : "neutral"}>{active ? "Active" : "Paused"}</StatusPill>
+        </div>
+        <div className="kpi-card">
+          <p className="label">Meta review</p>
+          <StatusPill tone={review.tone}>{review.label}</StatusPill>
+          {review.hint ? <p className="mt-1.5 text-xs text-slate-mute">{review.hint}</p> : null}
+        </div>
+        <div className="kpi-card">
+          <p className="label">Budget</p>
+          <p className="text-lg font-semibold text-ink">
+            {item.budget?.amount != null ? `${currency} ${item.budget.amount.toLocaleString()}` : "—"}
+          </p>
+          <p className="text-xs text-slate-mute">{item.budget?.type === "lifetime" ? "total (lifetime)" : "per day"}</p>
+        </div>
+        <div className="kpi-card">
+          <p className="label">Runs on</p>
+          <p className="text-sm font-semibold text-ink">{item.placements || (item.demo ? "Demo" : "—")}</p>
+          {item.instagram ? <p className="text-xs text-slate-mute">Instagram @{item.instagram.replace(/^@/, "")}</p> : null}
+        </div>
+      </div>
+
+      {item.ad?.review && item.ad.review.length > 0 ? (
+        <div className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+          <p className="font-semibold">Meta&apos;s review feedback</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {item.ad.review.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,400px)]">
+        <form onSubmit={save} className="panel min-w-0 space-y-5 p-4 sm:p-5">
+          <div>
+            <h2 className="section-title">Edit ad</h2>
+            <p className="muted mt-0.5">
+              Changes are saved to Meta. Editing the ad text, headline, button or link sends the ad back to Meta
+              review.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2">
+              <label className="label" htmlFor="c-name">Campaign name</label>
+              <input id="c-name" className="field" maxLength={200} {...field("name")} />
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <label className="label" htmlFor="c-budget">
+                Budget ({currency}, {item.budget?.type === "lifetime" ? "total" : "per day"})
+              </label>
+              <input id="c-budget" className="field" type="number" inputMode="decimal" min={1} step="1" {...field("budgetAmount")} />
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <label className="label" htmlFor="c-end">
+                End date {item.budget?.type === "lifetime" ? "" : <span className="font-normal normal-case tracking-normal">optional</span>}
+              </label>
+              <input id="c-end" className="field" type="datetime-local" {...field("endTime")} />
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t border-slate-line pt-4">
+            <div>
+              <label className="label" htmlFor="c-text">Ad text</label>
+              <textarea id="c-text" className="field min-h-28" maxLength={2200} {...field("primaryText")} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="col-span-2 sm:col-span-1">
+                <label className="label" htmlFor="c-head">
+                  Headline <span className="font-normal normal-case tracking-normal">{form.headline.length}/{HEADLINE_MAX}</span>
+                </label>
+                <input id="c-head" className="field" maxLength={HEADLINE_MAX} {...field("headline")} />
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <label className="label" htmlFor="c-desc">
+                  Description <span className="font-normal normal-case tracking-normal">optional · {form.description.length}/{DESCRIPTION_MAX}</span>
+                </label>
+                <input id="c-desc" className="field" maxLength={DESCRIPTION_MAX} {...field("description")} />
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <label className="label" htmlFor="c-cta">Button</label>
+                <select id="c-cta" className="field" {...field("callToAction")}>
+                  {CTAS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <label className="label" htmlFor="c-link">Website link</label>
+                <input id="c-link" className="field" type="url" {...field("landingPageUrl")} />
+              </div>
+            </div>
+            <p className="text-xs text-slate-mute">
+              The photo or video stays the same. To change it, create a new campaign in the Campaign Wizard.
+            </p>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-slate-mute">
+              {formProblem
+                ? formProblem
+                : !hasChanges
+                  ? "No changes yet."
+                  : copyChanged && !item.demo
+                    ? "Saving sends the edited ad to Meta review."
+                    : "Ready to save."}
+            </p>
+            <div className="flex gap-2">
+              <button type="button" className="btn-ghost flex-1 sm:flex-none" disabled={busy || !hasChanges} onClick={() => fill(item)}>
+                Reset
+              </button>
+              <button type="submit" className="btn-signal flex-1 sm:flex-none" disabled={busy || !hasChanges || Boolean(formProblem)}>
+                {busy ? "Saving…" : item.demo ? "Save" : "Save to Meta"}
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <aside className="min-w-0 space-y-3 xl:sticky xl:top-20">
+          <AdPreview
+            pageName="Your Page"
+            primaryText={form.primaryText}
+            headline={form.headline}
+            callToAction={ctaLabel}
+            media={item.creative?.imageUrl ? { kind: "image", url: item.creative.imageUrl } : null}
+            placement={placement}
+            onPlacementChange={setPlacement}
+            emptyTitle={item.creative?.kind === "video" ? "Your video" : "Your photo"}
+            emptyHint="Same media as published"
+          />
+          <div className="panel space-y-1.5 p-4 text-sm">
+            {item.ad?.previewUrl ? (
+              <a className="flex items-center gap-1.5 font-semibold text-electric" href={item.ad.previewUrl} target="_blank" rel="noreferrer">
+                <ExternalLink size={14} /> See the real ad preview on Meta
+              </a>
+            ) : null}
+            {item.landingPageUrl ? (
+              <a className="flex items-center gap-1.5 font-semibold text-electric" href={item.landingPageUrl} target="_blank" rel="noreferrer">
+                <ExternalLink size={14} /> Open landing page
+              </a>
+            ) : null}
+            <Link className="block font-semibold text-electric" href={`/app/${orgId}/leads`}>
+              Lead inbox →
+            </Link>
+            <p className="pt-1 text-xs text-slate-mute">
+              Starts {fmtDate(item.startTime)} · ends {item.endTime ? fmtDate(item.endTime) : "when you stop it"}
+            </p>
+          </div>
+        </aside>
+      </div>
+
+      <ConfirmDialog
+        open={confirmActivate}
+        title="Activate this campaign?"
+        body="Meta starts delivering the ad (after review) and charges your connected ad account up to the budget shown."
+        confirmLabel="Activate campaign"
+        busy={busy}
+        onCancel={() => setConfirmActivate(false)}
+        onConfirm={() => void setStatus("ACTIVE")}
+      />
+      <ToastStack items={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
+    </div>
+  );
+}

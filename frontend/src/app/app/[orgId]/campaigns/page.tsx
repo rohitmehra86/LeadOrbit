@@ -126,7 +126,18 @@ export default function CampaignsPage() {
             <tbody>
               {items.map((c) => (
                 <tr key={c.id} className="border-b border-ink/5">
-                  <td className="px-4 py-3 font-medium">{c.name}</td>
+                  <td className="px-4 py-3 font-medium">
+                    {c.metaCampaignId ? (
+                      <Link
+                        className="text-ink hover:text-electric hover:underline"
+                        href={`/app/${orgId}/campaigns/${encodeURIComponent(c.metaCampaignId)}`}
+                      >
+                        {c.name}
+                      </Link>
+                    ) : (
+                      c.name
+                    )}
+                  </td>
                   <td className="px-4 py-3">{c.geo}</td>
                   <td className="px-4 py-3">
                     {c.budgetAmount} {c.currency}
@@ -151,6 +162,12 @@ export default function CampaignsPage() {
                   <td className="px-4 py-3">
                     {c.metaCampaignId && !String(c.metaCampaignId).startsWith("demo_") ? (
                       <div className="flex flex-wrap gap-1">
+                        <Link
+                          className="btn-signal px-2 py-1 text-xs"
+                          href={`/app/${orgId}/campaigns/${encodeURIComponent(c.metaCampaignId)}`}
+                        >
+                          View &amp; edit
+                        </Link>
                         <button
                           type="button"
                           className="btn-ghost px-2 py-1 text-xs"
@@ -168,6 +185,13 @@ export default function CampaignsPage() {
                           Pause
                         </button>
                       </div>
+                    ) : c.metaCampaignId ? (
+                      <Link
+                        className="btn-ghost px-2 py-1 text-xs"
+                        href={`/app/${orgId}/campaigns/${encodeURIComponent(c.metaCampaignId)}`}
+                      >
+                        View &amp; edit (demo)
+                      </Link>
                     ) : (
                       <span className="text-xs text-slate-mute">Demo / local only</span>
                     )}

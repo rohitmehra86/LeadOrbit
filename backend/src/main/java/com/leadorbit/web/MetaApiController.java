@@ -533,7 +533,7 @@ public class MetaApiController {
       Map<String, Object> plan =
           body.get("plan") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
       Map<String, Object> result = launch.approve(orgId, new HashMap<>(plan));
-      result.put("item", result);
+      result.put("item", new java.util.LinkedHashMap<>(result));
       result.put(
           "billingNotice",
           "Campaign created on the customer's Meta Ad Account. Meta bills that account directly.");

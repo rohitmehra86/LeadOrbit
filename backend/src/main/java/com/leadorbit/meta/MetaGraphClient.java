@@ -314,6 +314,16 @@ public class MetaGraphClient {
     return root;
   }
 
+  /** Reads a Graph object's fields (e.g. a launched ad set's budget). Throws on Meta errors. */
+  public JsonNode getObject(String objectId, String accessToken, String fields) throws Exception {
+    String url = graphRoot() + "/" + enc(objectId.trim()) + "?" + encode(Map.of("fields", fields));
+    JsonNode root = getAuthed(url, accessToken);
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError(objectId, root.path("error")));
+    }
+    return root;
+  }
+
   public String uploadAdImage(String actId, String accessToken, String bytesBase64, String filename)
       throws Exception {
     String act = MetaIds.normalizeActId(actId);

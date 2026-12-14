@@ -545,4 +545,69 @@ public class LeadStore {
         > 0;
   }
 
+  /** One launched campaign of this org, with the copy saved at launch (or last edit). */
+  public java.util.Optional<Map<String, Object>> findLaunchPlan(String orgId, String metaCampaignId) {
+    List<Map<String, Object>> rows =
+        jdbc.query(
+            """
+            SELECT id, name, geo, budget_amount, currency, primary_text, headline, landing_page_url,
+                   meta_campaign_id, meta_adset_id, meta_ad_id, status, created_at
+            FROM lo_meta_launch_plans
+            WHERE org_id = ? AND meta_campaign_id = ?
+            ORDER BY created_at DESC
+            """,
+            (rs, i) -> {
+              Map<String, Object> m = new java.util.LinkedHashMap<>();
+              m.put("id", rs.getString("id"));
+              m.put("name", rs.getString("name"));
+              m.put("geo", rs.getString("geo"));
+              m.put(
+                  "budgetAmount",
+                  rs.getObject("budget_amount") == null ? null : rs.getDouble("budget_amount"));
+              m.put("currency", rs.getString("currency"));
+              m.put("primaryText", rs.getString("primary_text"));
+              m.put("headline", rs.getString("headline"));
+              m.put("landingPageUrl", rs.getString("landing_page_url"));
+              m.put("metaCampaignId", rs.getString("meta_campaign_id"));
+              m.put("metaAdsetId", rs.getString("meta_adset_id"));
+              m.put("metaAdId", rs.getString("meta_ad_id"));
+              m.put("status", rs.getString("status"));
+              var ts = rs.getTimestamp("created_at");
+              m.put("createdAt", ts == null ? "" : ts.toInstant().toString());
+              return m;
+            },
+            orgId,
+            metaCampaignId);
+    return rows.stream().findFirst();
+  }
+
+  /** Mirrors an edit made on Meta into our record. Null arguments keep the stored value. */
+  public boolean updateLaunchPlanDetails(
+      String orgId,
+      String metaCampaignId,
+      String name,
+      Double budgetAmount,
+      String primaryText,
+      String headline,
+      String landingPageUrl) {
+    return jdbc.update(
+            """
+            UPDATE lo_meta_launch_plans
+            SET name = COALESCE(?, name),
+                budget_amount = COALESCE(?, budget_amount),
+                primary_text = COALESCE(?, primary_text),
+                headline = COALESCE(?, headline),
+                landing_page_url = COALESCE(?, landing_page_url)
+            WHERE org_id = ? AND meta_campaign_id = ?
+            """,
+            name,
+            budgetAmount,
+            primaryText,
+            headline,
+            landingPageUrl,
+            orgId,
+            metaCampaignId)
+        > 0;
+  }
+
 }
