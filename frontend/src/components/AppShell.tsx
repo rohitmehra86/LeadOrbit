@@ -15,7 +15,6 @@ import {
   LogOut,
   Menu,
   MessageSquareText,
-  Plus,
   Search,
   Settings,
   Sparkles,
@@ -319,14 +318,6 @@ export function AppShell({
             </form>
 
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <Link
-                href={`/app/${orgId}/wizard?new=1`}
-                className="btn-signal h-9 whitespace-nowrap px-3"
-                aria-label="New campaign"
-              >
-                <Plus size={14} />
-                <span className="hidden sm:inline">New campaign</span>
-              </Link>
               <div className="relative">
                 <button
                   type="button"

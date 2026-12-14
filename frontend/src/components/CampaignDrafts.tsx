@@ -7,6 +7,7 @@ import { api, ApiError } from "@/lib/api";
 import { resolveMediaUrl } from "@/lib/creativeMedia";
 import { WIZARD_STEPS } from "@/lib/campaignWizard";
 import type { DraftSummary } from "@/lib/types";
+import { visibleDrafts } from "@/lib/drafts";
 import { ConfirmDialog, ErrorBanner } from "@/components/ui";
 
 export function timeAgo(iso: string): string {
@@ -130,7 +131,8 @@ export function DraftsHome({ orgId, token }: { orgId: string; token: string | nu
     if (!token) return;
     try {
       const r = await api<{ items: DraftSummary[] }>(`/api/v1/orgs/${orgId}/campaign-drafts`, { token });
-      const items = r.items || [];
+      // Blank drafts (nothing filled in) are hidden; with none left, open a fresh wizard.
+      const items = visibleDrafts(r.items);
       if (items.length === 0) {
         router.replace(newHref);
         return;

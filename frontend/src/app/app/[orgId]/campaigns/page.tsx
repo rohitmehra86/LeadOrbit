@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Campaign, DraftSummary } from "@/lib/types";
+import { visibleDrafts } from "@/lib/drafts";
 import {
   ConfirmDialog,
   EmptyState,
@@ -43,7 +44,7 @@ export default function CampaignsPage() {
     if (!token) return;
     try {
       const r = await api<{ items: DraftSummary[] }>(`/api/v1/orgs/${orgId}/campaign-drafts`, { token });
-      setDrafts(r.items || []);
+      setDrafts(visibleDrafts(r.items));
     } catch {
       /* drafts are optional on this page */
     }
