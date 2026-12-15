@@ -12,12 +12,24 @@ export class ApiError extends Error {
   title: string;
   /** Full problem body, for endpoints that add fields (e.g. launch `fix` / `technical`). */
   body: Record<string, unknown>;
+  /** Parsed from Retry-After (seconds) when the edge/origin rate-limits. */
+  retryAfterSeconds: number | null;
+  /** True when the body looks like a Cloudflare HTML challenge, not JSON. */
+  cloudflareChallenge: boolean;
 
-  constructor(status: number, title: string, detail: string, body: Record<string, unknown> = {}) {
+  constructor(
+    status: number,
+    title: string,
+    detail: string,
+    body: Record<string, unknown> = {},
+    meta: { retryAfterSeconds?: number | null; cloudflareChallenge?: boolean } = {},
+  ) {
     super(detail);
     this.status = status;
     this.title = title;
     this.body = body;
+    this.retryAfterSeconds = meta.retryAfterSeconds ?? null;
+    this.cloudflareChallenge = Boolean(meta.cloudflareChallenge);
   }
 }
 
@@ -28,6 +40,31 @@ type RequestOptions = {
   formData?: FormData;
   timeoutMs?: number;
 };
+
+function parseRetryAfterSeconds(header: string | null): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  const when = Date.parse(trimmed);
+  if (!Number.isFinite(when)) return null;
+  return Math.max(0, Math.ceil((when - Date.now()) / 1000));
+}
+
+function looksLikeCloudflareHtml(status: number, text: string, contentType: string | null): boolean {
+  if (![403, 429, 503].includes(status)) return false;
+  const ct = (contentType || "").toLowerCase();
+  if (ct.includes("text/html")) return true;
+  const t = (text || "").toLowerCase();
+  return (
+    t.includes("just a moment") ||
+    t.includes("cf-browser-verification") ||
+    t.includes("cf-challenge") ||
+    (t.includes("cloudflare") && t.includes("<html"))
+  );
+}
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
@@ -69,6 +106,10 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
 
   const text = await res.text();
+  const contentType = res.headers.get("content-type");
+  const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get("retry-after"));
+  const cloudflareChallenge = looksLikeCloudflareHtml(res.status, text, contentType);
+
   let data: unknown = null;
   if (text) {
     try {
@@ -80,11 +121,17 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 
   if (!res.ok) {
     const obj = (data || {}) as { title?: string; detail?: string; message?: string };
+    const detail = cloudflareChallenge
+      ? "Edge protection challenged this request (HTTP " +
+        res.status +
+        "). Studio will retry with backoff — the generation job is not failed."
+      : obj.detail || obj.message || res.statusText;
     throw new ApiError(
       res.status,
-      obj.title || "Request failed",
-      obj.detail || obj.message || res.statusText,
+      cloudflareChallenge ? "Edge challenge" : obj.title || "Request failed",
+      detail,
       typeof data === "object" && data ? (data as Record<string, unknown>) : {},
+      { retryAfterSeconds, cloudflareChallenge },
     );
   }
 
