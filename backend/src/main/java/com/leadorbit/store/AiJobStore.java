@@ -206,6 +206,17 @@ public class AiJobStore {
     return n == 1;
   }
 
+  /** Links a completed generation job to the persisted creative asset row. */
+  public void attachAssetId(String id, String assetId) {
+    if (id == null || id.isBlank() || assetId == null || assetId.isBlank()) {
+      return;
+    }
+    jdbc.update(
+        "UPDATE lo_ai_jobs SET asset_id = ?, updated_at = now() WHERE id = ?",
+        assetId.trim(),
+        id);
+  }
+
   /** Store mid-flight provider ids without inventing a completed result. */
   public void markPartialResult(String id, String resultJson) {
     jdbc.update(

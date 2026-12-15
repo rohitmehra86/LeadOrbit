@@ -2,10 +2,11 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Campaign, Property } from "@/lib/types";
+import { parseStudioWorkspace, studioWorkspaceHref } from "@/lib/studioWorkspace";
 import { ErrorBanner, PageHeader } from "@/components/ui";
 import { StudioHome } from "@/components/studio/StudioHome";
 import { VideosWorkspace } from "@/components/studio/VideosWorkspace";
@@ -34,6 +35,8 @@ const WORKSPACES: { id: StudioWorkspace; label: string }[] = [
 
 export default function StudioPage() {
   const { orgId } = useParams<{ orgId: string }>();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { token } = useAuth();
   const [workspace, setWorkspace] = useState<StudioWorkspace>("home");
   const [aiReady, setAiReady] = useState<boolean | null>(null);
@@ -57,11 +60,25 @@ export default function StudioPage() {
   const [imagePrompt, setImagePrompt] = useState("");
   const [editInstruction, setEditInstruction] = useState("");
   const [job, setJob] = useState<AiJob | null>(null);
+  const [jobPreviewUrl, setJobPreviewUrl] = useState("");
   const [usage, setUsage] = useState<UsageReport | null>(null);
   const [uploadUrl, setUploadUrl] = useState("");
   const [note, setNote] = useState("");
 
   const selectedProperty = properties.find((p) => p.id === propertyId);
+
+  const navigateWorkspace = useCallback(
+    (ws: StudioWorkspace) => {
+      setWorkspace(ws);
+      router.replace(studioWorkspaceHref(orgId, ws), { scroll: false });
+    },
+    [orgId, router],
+  );
+
+  useEffect(() => {
+    const fromQuery = parseStudioWorkspace(searchParams.get("ws"));
+    if (fromQuery) setWorkspace(fromQuery);
+  }, [searchParams]);
 
   const reloadAssets = useCallback(async () => {
     if (!token) return;
@@ -114,26 +131,69 @@ export default function StudioPage() {
     if (!job || !token) return;
     if (job.status === "completed" || job.status === "failed") return;
     const t = setInterval(() => {
-      api<AiJob>(`/api/v1/orgs/${orgId}/creative-studio/images/jobs/${job.id}`, { token })
-        .then((j) => {
+      api<AiJob & { assetId?: string }>(
+        `/api/v1/orgs/${orgId}/creative-studio/images/jobs/${job.id}`,
+        { token },
+      )
+        .then(async (j) => {
           setJob(j);
           if (j.status === "completed") {
             try {
-              const result = JSON.parse(j.resultJson || "{}") as { url?: string };
-              if (result.url && activeAsset) {
-                setActiveAsset({ ...activeAsset, imageUrl: result.url });
+              const result = JSON.parse(j.resultJson || "{}") as {
+                url?: string;
+                assetId?: string;
+              };
+              if (result.url) {
+                setJobPreviewUrl(result.url);
               }
-              void reloadAssets();
-              void reloadOverview();
+              const assetId = result.assetId || j.assetId;
+              if (assetId) {
+                const list = await api<{ items: Asset[] }>(
+                  `/api/v1/orgs/${orgId}/creative-studio/assets`,
+                  { token },
+                );
+                const match = (list.items || []).find((a) => a.id === assetId);
+                if (match) {
+                  setActiveAsset(match);
+                  setJobPreviewUrl(match.imageUrl || result.url || "");
+                } else if (result.url) {
+                  setActiveAsset({
+                    id: assetId,
+                    name: "Generated image",
+                    placement,
+                    imageUrl: result.url,
+                    mediaKind: "image",
+                    status: "draft",
+                    headline: selected?.headline,
+                    primaryText: selected?.primaryText,
+                    callToAction: selected?.callToAction,
+                  });
+                }
+              }
+              setNote("Image ready — saved to Creative Library");
+              await reloadAssets();
+              await reloadOverview();
             } catch {
               /* ignore */
             }
+          } else if (j.status === "failed") {
+            setError(j.errorMessage || "Image generation failed");
           }
         })
         .catch(() => undefined);
     }, 2500);
     return () => clearInterval(t);
-  }, [job, token, orgId, activeAsset, reloadAssets, reloadOverview]);
+  }, [
+    job,
+    token,
+    orgId,
+    placement,
+    selected?.headline,
+    selected?.primaryText,
+    selected?.callToAction,
+    reloadAssets,
+    reloadOverview,
+  ]);
 
   async function refineCopy(instruction: string) {
     if (!token || !selected) return;
@@ -280,6 +340,14 @@ export default function StudioPage() {
           editInstruction: edit ? editInstruction : "",
           referenceImageUrl: uploadUrl || activeAsset?.imageUrl || "",
           assetId: activeAsset?.id,
+          propertyId: propertyId || undefined,
+          campaignId: campaignId || undefined,
+          placement,
+          headline: selected?.headline || selectedProperty?.name || "AI generated image",
+          primaryText: selected?.primaryText || "",
+          name: selectedProperty?.name
+            ? `${selectedProperty.name} · studio image`
+            : undefined,
           idempotencyKey: `${orgId}-${Date.now()}-${edit ? "edit" : "gen"}`,
           // GPT image models: 1024x1024 / 1536x1024 / 1024x1536 (not legacy 1792x1024).
           size:
@@ -291,6 +359,7 @@ export default function StudioPage() {
         },
       });
       setJob(j);
+      setJobPreviewUrl("");
       setNote("Image job queued — processing in the background");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Image job failed to queue");
@@ -413,7 +482,7 @@ export default function StudioPage() {
     callToAction: activeAsset?.callToAction || "Learn more",
     id: "preview",
   };
-  const imageSrc = activeAsset?.imageUrl || uploadUrl || "";
+  const imageSrc = activeAsset?.imageUrl || jobPreviewUrl || uploadUrl || "";
 
   return (
     <div className="animate-rise space-y-5">
@@ -436,7 +505,7 @@ export default function StudioPage() {
             onClick={() => {
               setError("");
               setNote("");
-              setWorkspace(w.id);
+              navigateWorkspace(w.id);
               if (w.id === "home") void reloadOverview();
             }}
           >
@@ -470,7 +539,7 @@ export default function StudioPage() {
           properties={properties}
           campaigns={campaigns}
           loading={overviewLoading}
-          onNavigate={setWorkspace}
+          onNavigate={navigateWorkspace}
         />
       ) : null}
 
@@ -800,6 +869,23 @@ export default function StudioPage() {
                       Job {job.status} · {job.progress}%
                     </p>
                     {job.errorMessage ? <p className="text-danger">{job.errorMessage}</p> : null}
+                    {(jobPreviewUrl || activeAsset?.imageUrl) && job.status === "completed" ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={jobPreviewUrl || activeAsset?.imageUrl || ""}
+                        alt="Generated creative"
+                        className="mt-2 max-h-40 w-full rounded-lg object-cover"
+                      />
+                    ) : null}
+                    {job.status === "completed" ? (
+                      <button
+                        type="button"
+                        className="mt-2 text-xs font-semibold text-signal-dim"
+                        onClick={() => navigateWorkspace("library")}
+                      >
+                        Open in Creative Library
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
