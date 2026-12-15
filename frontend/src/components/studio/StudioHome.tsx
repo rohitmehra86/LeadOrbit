@@ -108,10 +108,15 @@ export function StudioHome({
             <span className="text-ink/20">·</span>
             <span
               className={
-                overview.providers.falConfigured ? "font-semibold text-signal-dim" : "text-ink-mute"
+                overview.providers.geminiVideoConfigured
+                  ? "font-semibold text-signal-dim"
+                  : "text-ink-mute"
               }
             >
-              Video {overview.providers.falConfigured ? "ready (fal)" : "needs FAL_KEY"}
+              Video{" "}
+              {overview.providers.geminiVideoConfigured
+                ? `ready (${overview.providers.geminiVideoModel || "Gemini"})`
+                : "needs GEMINI_API_KEY"}
             </span>
             <span className="text-ink/20">·</span>
             <span
