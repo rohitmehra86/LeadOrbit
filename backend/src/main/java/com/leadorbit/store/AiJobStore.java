@@ -154,7 +154,13 @@ public class AiJobStore {
     return claimed;
   }
 
-  /** Re-queue jobs stuck in {@code processing} (crash recovery). Does not invent results. */
+  /**
+   * Re-queue jobs stuck in {@code processing} (crash recovery). Does not invent results.
+   *
+   * <p>Video jobs that already persisted a raw Gemini object ({@code rawStoragePath} in {@code
+   * result_json}) are left in {@code processing} so the compose worker can resume without repeating
+   * paid generation.
+   */
   public int recoverStuckProcessing(java.time.Duration olderThan) {
     long cutoff = System.currentTimeMillis() - Math.max(60_000L, olderThan.toMillis());
     return jdbc.update(
@@ -166,8 +172,81 @@ public class AiJobStore {
         WHERE status = 'processing'
           AND started_at IS NOT NULL
           AND started_at < ?
+          AND NOT (
+            job_type IN ('video_generate', 'video_compose')
+            AND result_json IS NOT NULL
+            AND (
+              result_json LIKE '%"rawStoragePath"%'
+              OR result_json LIKE '%"phase":"composing"%'
+              OR result_json LIKE '%"phase":"uploading"%'
+            )
+          )
         """,
         new java.sql.Timestamp(cutoff));
+  }
+
+  /**
+   * Video jobs waiting for (or mid) FFmpeg/upload after a durable raw checkpoint. Used by the
+   * compose worker after restart and for idle reclaim.
+   */
+  public List<AiJob> listVideoComposeCandidates(int limit) {
+    int lim = Math.min(20, Math.max(1, limit));
+    return jdbc.query(
+        """
+        SELECT id, org_id, user_id, job_type, status, provider, model, idempotency_key, input_json,
+               result_json, error_message, progress, attempts, max_attempts, asset_id,
+               created_at, started_at, completed_at
+        FROM lo_ai_jobs
+        WHERE status = 'processing'
+          AND job_type IN ('video_generate', 'video_compose')
+          AND result_json IS NOT NULL
+          AND (
+            result_json LIKE '%"phase":"composing"%'
+            OR result_json LIKE '%"phase":"uploading"%'
+            OR result_json LIKE '%"rawStoragePath"%'
+          )
+        ORDER BY updated_at ASC
+        LIMIT ?
+        """,
+        (rs, i) -> map(rs),
+        lim);
+  }
+
+  /** Progress + partial result + heartbeat ({@code updated_at}) while still processing. */
+  public void markProgressResult(String id, int progress, String resultJson) {
+    jdbc.update(
+        """
+        UPDATE lo_ai_jobs SET progress = ?, result_json = ?, updated_at = now()
+        WHERE id = ? AND status = 'processing'
+        """,
+        progress,
+        resultJson,
+        id);
+  }
+
+  /**
+   * Compare-and-swap on {@code result_json} while {@code processing}. Used to acquire a compose
+   * lease without two workers both starting FFmpeg.
+   *
+   * @param expectedResultJson exact prior {@code result_json} (use {@code "{}"} when blank/null)
+   * @return true when this update won the race
+   */
+  public boolean compareAndSetResultJson(
+      String id, String expectedResultJson, int progress, String nextResultJson) {
+    String expected =
+        expectedResultJson == null || expectedResultJson.isBlank() ? "{}" : expectedResultJson;
+    int n =
+        jdbc.update(
+            """
+            UPDATE lo_ai_jobs SET progress = ?, result_json = ?, updated_at = now()
+            WHERE id = ? AND status = 'processing'
+              AND COALESCE(NULLIF(TRIM(result_json), ''), '{}') = ?
+            """,
+            progress,
+            nextResultJson,
+            id,
+            expected);
+    return n == 1;
   }
 
   public Optional<AiJob> findAny(String id) {
@@ -237,6 +316,38 @@ public class AiJobStore {
         WHERE id = ? AND status IN ('processing', 'queued')
         """,
         error,
+        id);
+  }
+
+  /**
+   * Fail a compose-stage job without re-queuing Gemini generation when a raw checkpoint exists.
+   * Terminal when attempts exhausted; otherwise returns to {@code processing} wait for worker
+   * reclaim only if {@code requeueForCompose} is true (status stays processing with error cleared
+   * on next successful lease).
+   */
+  public void markFailedCompose(String id, String error, String resultJson, boolean terminal) {
+    if (terminal) {
+      jdbc.update(
+          """
+          UPDATE lo_ai_jobs SET status = 'failed', error_message = ?, result_json = COALESCE(?, result_json),
+            progress = 100, completed_at = now(), updated_at = now()
+          WHERE id = ? AND status = 'processing'
+          """,
+          error,
+          resultJson,
+          id);
+      return;
+    }
+    jdbc.update(
+        """
+        UPDATE lo_ai_jobs SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
+          error_message = ?, result_json = COALESCE(?, result_json),
+          progress = CASE WHEN attempts >= max_attempts THEN 100 ELSE progress END,
+          updated_at = now()
+        WHERE id = ? AND status = 'processing'
+        """,
+        error,
+        resultJson,
         id);
   }
 
