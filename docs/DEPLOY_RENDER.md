@@ -60,10 +60,15 @@ Render free apps sleep; the first request after idle can fail until the DB pool 
 | `TOKEN_ENCRYPTION_KEY` | Required — Meta token AES-GCM key (not JWT secret) |
 | `META_WEBHOOK_VERIFY_TOKEN` | Leadgen hub verify |
 | `META_GRAPH_API_VERSION` | Optional (default `v21.0`) |
-| `OPENAI_API_KEY` | Optional — Creative Studio |
+| `OPENAI_API_KEY` | Optional platform image/copy fallback; org BYOK preferred for Creative Studio images |
+| `GEMINI_API_KEY` | **Required for Creative Studio Videos** — Gemini Omni Flash (`gemini-omni-1.2-flash`) via Interactions API. Never invent completed videos without this key. |
+| `GEMINI_VIDEO_MODEL` | Optional (default `gemini-omni-1.2-flash`). Veo 3.1 Preview models were shut down on the Gemini API. |
+| `HEYGEN_API_KEY` | Optional — AI Creator avatar provisioning / presenter videos |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Required to persist generated videos/images to Storage |
+| `SUPABASE_STORAGE_BUCKET` | Default `leadorbit-media` |
 
 See [`docs/META_INTEGRATION.md`](./META_INTEGRATION.md) for the customer-owned Ad Account model.
-| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | Project metadata / future storage |
+| `SUPABASE_ANON_KEY` | Project metadata / client publishable key (not for video uploads) |
 
 **Never commit secrets.** Set sync:false values in the Render dashboard.
 
