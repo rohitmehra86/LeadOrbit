@@ -80,9 +80,13 @@ public class AiJobProcessor {
       try {
         process(job);
       } catch (Exception e) {
-        String safe =
-            com.leadorbit.web.ErrorSanitizer.sanitize(
-                e.getMessage() == null ? "Job failed" : e.getMessage());
+        String raw =
+            e instanceof org.springframework.web.server.ResponseStatusException rse
+                    && rse.getReason() != null
+                    && !rse.getReason().isBlank()
+                ? rse.getReason()
+                : (e.getMessage() == null ? "Job failed" : e.getMessage());
+        String safe = com.leadorbit.web.ErrorSanitizer.sanitize(raw);
         log.warn("AI job {} failed: {}", job.id(), safe);
         jobs.markFailed(job.id(), safe);
         usage.recordExtended(

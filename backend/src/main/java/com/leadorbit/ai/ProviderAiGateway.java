@@ -134,10 +134,11 @@ public class ProviderAiGateway {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("model", model);
     body.put("prompt", prompt);
-    body.put("size", size == null || size.isBlank() ? "1024x1024" : size);
+    body.put("size", normalizeGptImageSize(size));
     body.put("n", 1);
-    // Prefer URL; if provider returns b64 we download/upload elsewhere — never persist b64 in DB
-    body.put("response_format", "url");
+    // GPT image models (gpt-image-*) reject response_format with HTTP 400
+    // ("Unknown parameter: 'response_format'"). They always return b64_json.
+    // Do not send response_format for OpenAI/OpenRouter GPT image requests.
 
     HttpRequest.Builder builder =
         HttpRequest.newBuilder()
@@ -155,7 +156,7 @@ public class ProviderAiGateway {
                 HttpResponse.BodyHandlers.ofString());
     if (response.statusCode() >= 300) {
       throw new ResponseStatusException(
-          HttpStatus.BAD_GATEWAY, "Image provider error HTTP " + response.statusCode());
+          HttpStatus.BAD_GATEWAY, imageProviderError("Image provider error", response.statusCode(), response.body()));
     }
     JsonNode data = mapper.readTree(response.body()).path("data");
     if (!data.isArray() || data.isEmpty()) {
@@ -252,10 +253,7 @@ public class ProviderAiGateway {
     if (response.statusCode() >= 300) {
       throw new ResponseStatusException(
           HttpStatus.BAD_GATEWAY,
-          "Image edit provider error HTTP "
-              + response.statusCode()
-              + ": "
-              + truncateBody(response.body()));
+          imageProviderError("Image edit provider error", response.statusCode(), response.body()));
     }
     JsonNode data = mapper.readTree(response.body()).path("data");
     if (!data.isArray() || data.isEmpty()) {
@@ -278,9 +276,54 @@ public class ProviderAiGateway {
         url, first.path("revised_prompt").asText(prompt), model, cfg.provider(), bytes, "image/png");
   }
 
+  /**
+   * Maps legacy DALL·E portrait/landscape sizes the UI still sends onto GPT image standard sizes.
+   * GPT image models accept {@code 1024x1024}, {@code 1536x1024}, {@code 1024x1536}, {@code auto}
+   * (and some arbitrary WIDTHxHEIGHT); {@code 1792x1024}/{@code 1024x1792} are retired.
+   */
+  static String normalizeGptImageSize(String size) {
+    if (size == null || size.isBlank()) {
+      return "1024x1024";
+    }
+    String s = size.trim().toLowerCase();
+    return switch (s) {
+      case "1792x1024" -> "1536x1024";
+      case "1024x1792" -> "1024x1536";
+      case "256x256", "512x512" -> "1024x1024";
+      default -> s;
+    };
+  }
+
+  /** Prefer OpenAI {@code error.message}; sanitize secrets; keep short for UI. */
+  static String imageProviderError(String label, int status, String body) {
+    String detail = extractProviderErrorMessage(body);
+    String raw =
+        detail.isBlank()
+            ? label + " HTTP " + status
+            : label + " HTTP " + status + ": " + detail;
+    return com.leadorbit.web.ErrorSanitizer.sanitize(raw);
+  }
+
+  static String extractProviderErrorMessage(String body) {
+    if (body == null || body.isBlank()) {
+      return "";
+    }
+    try {
+      JsonNode err =
+          new ObjectMapper().readTree(body).path("error").path("message");
+      if (err.isTextual() && !err.asText().isBlank()) {
+        String msg = err.asText().trim();
+        return msg.length() > 220 ? msg.substring(0, 220) + "…" : msg;
+      }
+    } catch (Exception ignored) {
+      // fall through to truncated raw body
+    }
+    String trimmed = body.trim().replaceAll("\\s+", " ");
+    return trimmed.length() > 220 ? trimmed.substring(0, 220) + "…" : trimmed;
+  }
+
   private static String truncateBody(String body) {
-    if (body == null) return "";
-    return body.length() > 240 ? body.substring(0, 240) + "…" : body;
+    return extractProviderErrorMessage(body);
   }
 
   public List<Map<String, Object>> parseCreativeItems(String json) throws Exception {
