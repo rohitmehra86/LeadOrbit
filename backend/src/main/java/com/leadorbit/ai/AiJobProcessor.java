@@ -17,7 +17,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,8 +26,6 @@ import org.springframework.stereotype.Component;
 public class AiJobProcessor {
 
   private static final Logger log = LoggerFactory.getLogger(AiJobProcessor.class);
-  private static final Set<String> COMPOSE_VIDEO_TYPES =
-      Set.of("promo", "short_ad", "reels", "walkthrough", "cinematic", "voiceover");
 
   private final AiJobStore jobs;
   private final ProviderAiGateway gateway;
@@ -39,6 +36,7 @@ public class AiJobProcessor {
   private final CreativeAssetStore creatives;
   private final AiCreatorStore creators;
   private final AiUsageStore usage;
+  private final VideoComposeWorker composeWorker;
   private final ObjectMapper mapper;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
@@ -53,6 +51,7 @@ public class AiJobProcessor {
       CreativeAssetStore creatives,
       AiCreatorStore creators,
       AiUsageStore usage,
+      VideoComposeWorker composeWorker,
       ObjectMapper mapper) {
     this.jobs = jobs;
     this.gateway = gateway;
@@ -63,6 +62,7 @@ public class AiJobProcessor {
     this.creatives = creatives;
     this.creators = creators;
     this.usage = usage;
+    this.composeWorker = composeWorker;
     this.mapper = mapper;
   }
 
@@ -86,8 +86,24 @@ public class AiJobProcessor {
                     && !rse.getReason().isBlank()
                 ? rse.getReason()
                 : (e.getMessage() == null ? "Job failed" : e.getMessage());
-        String safe = com.leadorbit.web.ErrorSanitizer.sanitize(raw);
+        StudioJobErrorKind kind = StudioJobErrorKind.classify(e);
+        String safe =
+            "[" + kind.wire() + "] " + com.leadorbit.web.ErrorSanitizer.sanitize(raw);
         log.warn("AI job {} failed: {}", job.id(), safe);
+        // If generation already checkpointed raw video, hand off to compose instead of failing.
+        try {
+          var latest = jobs.findAny(job.id()).orElse(job);
+          JsonNode rj =
+              mapper.readTree(
+                  latest.resultJson() == null || latest.resultJson().isBlank()
+                      ? "{}"
+                      : latest.resultJson());
+          if (VideoJobCheckpoint.hasRawVideo(rj) && "video_generate".equals(job.jobType())) {
+            composeWorker.enqueue(job.id());
+            continue;
+          }
+        } catch (Exception ignored) {
+        }
         jobs.markFailed(job.id(), safe);
         usage.recordExtended(
             job.orgId(),
@@ -276,7 +292,28 @@ public class AiJobProcessor {
   }
 
   private void processVideo(AiJob job) throws Exception {
-    jobs.markProgress(job.id(), 10);
+    JsonNode prior =
+        mapper.readTree(job.resultJson() == null || job.resultJson().isBlank() ? "{}" : job.resultJson());
+    Map<String, Object> checkpoint = VideoJobCheckpoint.baseFrom(prior);
+
+    // Restart recovery: only skip Gemini when raw bytes were durably persisted.
+    // Phase-only markers without rawStoragePath must not suppress generation.
+    if (VideoJobCheckpoint.hasRawVideo(prior)) {
+      Map<String, Object> handoff =
+          VideoJobCheckpoint.withPhase(
+              checkpoint, VideoPipelinePhase.COMPOSING, java.time.Instant.now());
+      jobs.markProgressResult(
+          job.id(),
+          VideoPipelinePhase.COMPOSING.defaultProgress(),
+          mapper.writeValueAsString(handoff));
+      if (!composeWorker.enqueue(job.id())) {
+        log.info(
+            "AI job {} compose handoff deferred (worker shutting down or busy) — reclaim will retry",
+            job.id());
+      }
+      return;
+    }
+
     JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
     String prompt = input.path("prompt").asText("");
     if (prompt.isBlank()) {
@@ -284,228 +321,128 @@ public class AiJobProcessor {
     }
     int duration = input.path("durationSec").asInt(8);
     String aspect = input.path("aspectRatio").asText("9:16");
-    String propertyId = input.path("propertyId").asText(null);
     String campaignId = input.path("campaignId").asText(null);
-    String headline = input.path("headline").asText("Property video");
-    String primary = input.path("primaryText").asText("");
-    String videoType = input.path("videoType").asText("short_ad");
-    String ctaText = input.path("ctaText").asText("Learn more");
-    String logoUrl = input.path("logoUrl").asText("");
-    String musicUrl = input.path("musicUrl").asText("");
-    String avatarVideoUrl = input.path("avatarVideoUrl").asText("");
     String referenceImageUrl = input.path("referenceImageUrl").asText("");
     if (referenceImageUrl.isBlank()) {
       referenceImageUrl = input.path("imageUrl").asText("");
     }
 
     if (!geminiVideo.configured()) {
-      throw new IllegalStateException(
+      throw StudioJobException.provider(
           "GEMINI_API_KEY not configured — refusing to invent a completed video");
     }
     if (!storage.configured()) {
-      throw new IllegalStateException(
+      throw StudioJobException.storage(
           "Supabase Storage is required to persist Gemini videos — configure SUPABASE_SERVICE_ROLE_KEY");
     }
 
-    jobs.markProgress(job.id(), 20);
-    var video =
-        geminiVideo.generateVideo(
-            prompt,
-            duration,
-            aspect,
-            referenceImageUrl.isBlank() ? null : referenceImageUrl,
-            pct -> jobs.markProgress(job.id(), pct));
+    checkpoint.put("phase", VideoPipelinePhase.GENERATING.wire());
+    jobs.markProgressResult(
+        job.id(),
+        VideoPipelinePhase.GENERATING.defaultProgress(),
+        mapper.writeValueAsString(
+            VideoJobCheckpoint.withPhase(
+                checkpoint, VideoPipelinePhase.GENERATING, java.time.Instant.now())));
 
-    byte[] finalBytes = video.bytes();
-    String composeSummary = null;
-    boolean shouldCompose =
-        COMPOSE_VIDEO_TYPES.contains(videoType)
-            || input.path("compose").asBoolean(false)
-            || !logoUrl.isBlank()
-            || !musicUrl.isBlank()
-            || !avatarVideoUrl.isBlank();
-    if (shouldCompose && composer.available()) {
-      jobs.markProgress(job.id(), 88);
-      var composed =
-          composer.compose(
-              new FfmpegVideoComposer.ComposeRequest(
-                  finalBytes,
-                  null,
-                  avatarVideoUrl.isBlank() ? null : avatarVideoUrl,
-                  logoUrl.isBlank() ? null : logoUrl,
-                  musicUrl.isBlank() ? null : musicUrl,
-                  headline,
-                  ctaText,
-                  aspect,
-                  0,
-                  0));
-      finalBytes = composed.bytes();
-      composeSummary = composed.filterSummary();
+    GeminiVideoClient.GeminiVideo video;
+    try {
+      video =
+          geminiVideo.generateVideo(
+              prompt,
+              duration,
+              aspect,
+              referenceImageUrl.isBlank() ? null : referenceImageUrl,
+              pct ->
+                  jobs.markProgress(job.id(), VideoPipelinePhase.generatingProgress(pct)));
+    } catch (Exception e) {
+      throw StudioJobException.provider(
+          e.getMessage() == null ? "Gemini video generation failed" : e.getMessage());
     }
 
-    jobs.markProgress(job.id(), 92);
-    var uploaded =
-        storage.upload(
+    // Durable raw checkpoint BEFORE compose — recovery must never re-bill Gemini.
+    // Deterministic path + upsert so retries overwrite the same object.
+    var rawUploaded =
+        storage.uploadFixed(
             job.orgId(),
-            "ai-videos",
-            "gemini-" + job.id() + ".mp4",
+            VideoJobCheckpoint.RAW_FOLDER,
+            VideoJobCheckpoint.rawObjectName(job.id()),
             "video/mp4",
-            finalBytes);
-    if (!uploaded.ok() || uploaded.publicUrl() == null || uploaded.publicUrl().isBlank()) {
-      throw new IllegalStateException(
-          "Supabase upload failed for Gemini video: " + uploaded.error());
+            video.bytes());
+    if (!rawUploaded.ok() || rawUploaded.path() == null || rawUploaded.path().isBlank()) {
+      throw StudioJobException.storage(
+          "Supabase upload failed for raw Gemini video: " + rawUploaded.error());
     }
-    String publicUrl =
-        uploaded.signedUrl() != null && !uploaded.signedUrl().isBlank()
-            ? uploaded.signedUrl()
-            : uploaded.publicUrl();
 
-    var asset =
-        creatives.createVideo(
-            job.orgId(),
-            job.userId(),
-            campaignId,
-            propertyId,
-            headline,
-            "instagram_reels",
-            primary,
-            headline,
-            "",
-            "LEARN_MORE",
-            publicUrl,
-            video.durationSec(),
-            composeSummary != null ? "gemini-omni+ffmpeg" : "gemini-omni",
-            "video",
-            uploaded.path());
+    checkpoint.put("rawStoragePath", rawUploaded.path());
+    checkpoint.put("durationSec", video.durationSec());
+    checkpoint.put("provider", "gemini");
+    checkpoint.put("model", video.model());
+    checkpoint.put("interactionId", video.interactionId());
+    checkpoint.put("estimatedCostUsd", video.durationSec() * 0.07);
+    checkpoint.put("costSource", "estimate");
+    if (campaignId != null && !campaignId.isBlank()) {
+      checkpoint.put("campaignId", campaignId);
+    }
 
-    double estimatedCost = video.durationSec() * 0.07;
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("url", publicUrl);
-    result.put("storagePath", uploaded.path());
-    result.put("durationSec", video.durationSec());
-    result.put("provider", "gemini");
-    result.put("model", video.model());
-    result.put("interactionId", video.interactionId());
-    result.put("assetId", asset.id());
-    result.put("estimatedCostUsd", estimatedCost);
-    result.put("costSource", "estimate");
-    if (composeSummary != null) {
-      result.put("compose", composeSummary);
+    Map<String, Object> handoff =
+        VideoJobCheckpoint.withPhase(
+            checkpoint, VideoPipelinePhase.COMPOSING, java.time.Instant.now());
+    jobs.markProgressResult(
+        job.id(),
+        VideoPipelinePhase.COMPOSING.defaultProgress(),
+        mapper.writeValueAsString(handoff));
+
+    // FFmpeg + final upload run on the dedicated compose worker — not this scheduler thread.
+    if (!composeWorker.enqueue(job.id())) {
+      log.info(
+          "AI job {} queued for compose reclaim (worker unavailable at handoff)", job.id());
     }
-    if (!jobs.markCompleted(job.id(), mapper.writeValueAsString(result))) {
-      log.info("AI job {} already completed (skipping gemini usage write)", job.id());
-      return;
-    }
-    usage.recordExtended(
-        job.orgId(),
-        job.userId(),
-        job.jobType(),
-        "gemini",
-        video.model(),
-        0,
-        0,
-        0,
-        1,
-        campaignId,
-        true,
-        "video job",
-        estimatedCost,
-        null,
-        "estimate",
-        "usage-" + job.id());
   }
 
   private void processCompose(AiJob job) throws Exception {
+    JsonNode prior =
+        mapper.readTree(job.resultJson() == null || job.resultJson().isBlank() ? "{}" : job.resultJson());
+    if (VideoJobCheckpoint.hasRawVideo(prior)
+        || VideoPipelinePhase.COMPOSING.wire().equals(VideoJobCheckpoint.phaseOf(prior))
+        || VideoPipelinePhase.UPLOADING.wire().equals(VideoJobCheckpoint.phaseOf(prior))) {
+      Map<String, Object> handoff =
+          VideoJobCheckpoint.withPhase(
+              VideoJobCheckpoint.baseFrom(prior),
+              VideoPipelinePhase.COMPOSING,
+              java.time.Instant.now());
+      jobs.markProgressResult(
+          job.id(),
+          VideoPipelinePhase.COMPOSING.defaultProgress(),
+          mapper.writeValueAsString(handoff));
+      composeWorker.enqueue(job.id());
+      return;
+    }
+
     jobs.markProgress(job.id(), 15);
     if (!composer.available()) {
-      throw new IllegalStateException("ffmpeg not available for video composition");
+      throw StudioJobException.ffmpeg("ffmpeg not available for video composition");
     }
     if (!storage.configured()) {
-      throw new IllegalStateException("Supabase Storage required to persist composed videos");
+      throw StudioJobException.storage("Supabase Storage required to persist composed videos");
     }
     JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
     String baseUrl = input.path("baseVideoUrl").asText("");
     if (baseUrl.isBlank()) {
-      throw new IllegalStateException("baseVideoUrl is required for video_compose");
+      throw StudioJobException.provider("baseVideoUrl is required for video_compose");
     }
-    String aspect = input.path("aspectRatio").asText("9:16");
-    String propertyId = input.path("propertyId").asText(null);
-    String campaignId = input.path("campaignId").asText(null);
-    String headline = input.path("headline").asText("Composed video");
-    String caption = input.path("captionText").asText(headline);
-    String cta = input.path("ctaText").asText("Learn more");
-    jobs.markProgress(job.id(), 40);
-    var composed =
-        composer.compose(
-            new FfmpegVideoComposer.ComposeRequest(
-                null,
-                baseUrl,
-                blankToNull(input.path("avatarVideoUrl").asText("")),
-                blankToNull(input.path("logoUrl").asText("")),
-                blankToNull(input.path("musicUrl").asText("")),
-                caption,
-                cta,
-                aspect,
-                0,
-                0));
-    jobs.markProgress(job.id(), 85);
-    var uploaded =
-        storage.upload(
-            job.orgId(),
-            "ai-videos",
-            "compose-" + job.id() + ".mp4",
-            composed.contentType(),
-            composed.bytes());
-    if (!uploaded.ok() || uploaded.publicUrl() == null || uploaded.publicUrl().isBlank()) {
-      throw new IllegalStateException("Supabase upload failed: " + uploaded.error());
-    }
-    String publicUrl =
-        uploaded.signedUrl() != null && !uploaded.signedUrl().isBlank()
-            ? uploaded.signedUrl()
-            : uploaded.publicUrl();
-    var asset =
-        creatives.createVideo(
-            job.orgId(),
-            job.userId(),
-            campaignId,
-            propertyId,
-            headline,
-            "instagram_reels",
-            caption,
-            headline,
-            "",
-            "LEARN_MORE",
-            publicUrl,
-            null,
-            "ffmpeg-compose",
-            "video",
-            uploaded.path());
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("url", publicUrl);
-    result.put("storagePath", uploaded.path());
-    result.put("assetId", asset.id());
-    result.put("compose", composed.filterSummary());
-    result.put("provider", "ffmpeg");
-    if (!jobs.markCompleted(job.id(), mapper.writeValueAsString(result))) {
-      return;
-    }
-    usage.recordExtended(
-        job.orgId(),
-        job.userId(),
-        job.jobType(),
-        "ffmpeg",
-        "compose",
-        0,
-        0,
-        0,
-        1,
-        campaignId,
-        true,
-        composed.filterSummary(),
-        0.01,
-        null,
-        "estimate",
-        "usage-" + job.id());
+
+    // Checkpoint base URL into durable raw storage, then hand off to compose worker.
+    Map<String, Object> checkpoint = VideoJobCheckpoint.baseFrom(prior);
+    checkpoint.put("baseVideoUrl", baseUrl);
+    Map<String, Object> handoff =
+        VideoJobCheckpoint.withPhase(
+            checkpoint, VideoPipelinePhase.COMPOSING, java.time.Instant.now());
+    // Worker downloads baseVideoUrl and writes rawStoragePath on first run.
+    jobs.markProgressResult(
+        job.id(),
+        VideoPipelinePhase.COMPOSING.defaultProgress(),
+        mapper.writeValueAsString(handoff));
+    composeWorker.enqueue(job.id());
   }
 
   private void processAvatarCreate(AiJob job) throws Exception {
@@ -786,10 +723,6 @@ public class AiJobProcessor {
       throw new IllegalStateException("Failed to download provider video HTTP " + res.statusCode());
     }
     return res.body();
-  }
-
-  private static String blankToNull(String s) {
-    return s == null || s.isBlank() ? null : s;
   }
 
   private static String mapAvatarStatus(String status) {

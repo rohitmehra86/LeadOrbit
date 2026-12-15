@@ -60,6 +60,11 @@ leadorbit:
   ai:
     jobs:
       poll-ms: ${AI_JOBS_POLL_MS:3000}
+    compose:
+      # FFmpeg composition concurrency (dedicated worker threads, not the job scheduler).
+      concurrency: ${AI_COMPOSE_CONCURRENCY:1}
+      poll-ms: ${AI_COMPOSE_POLL_MS:4000}
+      heartbeat-ms: ${AI_COMPOSE_HEARTBEAT_MS:10000}
   token-encryption-key: ${TOKEN_ENCRYPTION_KEY:}
   email:
     resend-api-key: ${RESEND_API_KEY:}

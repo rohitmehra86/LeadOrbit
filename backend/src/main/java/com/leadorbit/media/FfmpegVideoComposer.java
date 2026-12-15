@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,9 +47,18 @@ public class FfmpegVideoComposer {
   private final String ffmpegPath;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
+  private final AtomicReference<Process> activeProcess = new AtomicReference<>();
 
   public FfmpegVideoComposer(@Value("${leadorbit.ffmpeg.path:ffmpeg}") String ffmpegPath) {
     this.ffmpegPath = ffmpegPath == null || ffmpegPath.isBlank() ? "ffmpeg" : ffmpegPath.trim();
+  }
+
+  /** Best-effort interrupt of the in-flight FFmpeg process (graceful shutdown). */
+  public void cancelActive() {
+    Process p = activeProcess.get();
+    if (p != null && p.isAlive()) {
+      p.destroyForcibly();
+    }
   }
 
   public boolean available() {
@@ -61,10 +72,19 @@ public class FfmpegVideoComposer {
   }
 
   public ComposeResult compose(ComposeRequest req) throws Exception {
+    return compose(req, null);
+  }
+
+  /**
+   * Runs FFmpeg composition. When {@code cancelled} flips to true (or {@link #cancelActive()} is
+   * called), the process is destroyed and an exception is thrown without inventing output.
+   */
+  public ComposeResult compose(ComposeRequest req, AtomicBoolean cancelled) throws Exception {
     if (!available()) {
       throw new IllegalStateException("ffmpeg binary not available at path: " + ffmpegPath);
     }
     Path work = Files.createTempDirectory("lo-compose-");
+    Process proc = null;
     try {
       Path base = work.resolve("base.mp4");
       if (req.baseVideoBytes() != null && req.baseVideoBytes().length > 0) {
@@ -99,13 +119,38 @@ public class FfmpegVideoComposer {
           buildCommand(ffmpegPath, base, avatar, logo, music, out, width, height, req);
       ProcessBuilder pb = new ProcessBuilder(cmd);
       pb.redirectErrorStream(true);
-      Process proc = pb.start();
-      String logOut = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      boolean finished = proc.waitFor(180, TimeUnit.SECONDS);
-      if (!finished) {
-        proc.destroyForcibly();
-        throw new IllegalStateException("ffmpeg timed out");
+      final Process running = pb.start();
+      proc = running;
+      activeProcess.set(running);
+      StringBuilder logBuf = new StringBuilder();
+      Thread drain =
+          Thread.ofVirtual()
+              .name("ffmpeg-drain")
+              .start(
+                  () -> {
+                    try {
+                      byte[] chunk = running.getInputStream().readAllBytes();
+                      logBuf.append(new String(chunk, StandardCharsets.UTF_8));
+                    } catch (IOException ignored) {
+                    }
+                  });
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(180);
+      while (true) {
+        if (cancelled != null && cancelled.get()) {
+          proc.destroyForcibly();
+          throw new IllegalStateException("ffmpeg cancelled");
+        }
+        boolean finished = proc.waitFor(1, TimeUnit.SECONDS);
+        if (finished) {
+          break;
+        }
+        if (System.nanoTime() > deadline) {
+          proc.destroyForcibly();
+          throw new IllegalStateException("ffmpeg timed out");
+        }
       }
+      drain.join(TimeUnit.SECONDS.toMillis(5));
+      String logOut = logBuf.toString();
       if (proc.exitValue() != 0) {
         log.warn("ffmpeg failed: {}", truncate(logOut));
         throw new IllegalStateException("ffmpeg exit " + proc.exitValue() + ": " + truncate(logOut));
@@ -116,6 +161,9 @@ public class FfmpegVideoComposer {
       }
       return new ComposeResult(bytes, "video/mp4", summarize(req));
     } finally {
+      if (proc != null) {
+        activeProcess.compareAndSet(proc, null);
+      }
       deleteRecursive(work);
     }
   }

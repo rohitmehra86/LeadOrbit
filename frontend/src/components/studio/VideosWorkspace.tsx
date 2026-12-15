@@ -5,8 +5,22 @@ import { api, ApiError } from "@/lib/api";
 import { startJobPoller } from "@/lib/jobPoll";
 import type { Campaign, Property } from "@/lib/types";
 import type { AiJob } from "./types";
-import { VIDEO_TYPES } from "./types";
+import { VIDEO_ERROR_KIND_LABELS, VIDEO_PHASE_LABELS, VIDEO_TYPES } from "./types";
 import { ErrorBanner } from "@/components/ui";
+
+function phaseLabel(job: AiJob): string {
+  const phase = job.phase || "";
+  if (phase && VIDEO_PHASE_LABELS[phase]) return VIDEO_PHASE_LABELS[phase];
+  if (job.status === "queued") return VIDEO_PHASE_LABELS.queued;
+  if (job.status === "completed") return VIDEO_PHASE_LABELS.completed;
+  if (job.status === "failed") return VIDEO_PHASE_LABELS.failed;
+  return job.status;
+}
+
+function errorKindLabel(job: AiJob): string | null {
+  if (!job.errorKind) return null;
+  return VIDEO_ERROR_KIND_LABELS[job.errorKind] || job.errorKind;
+}
 
 type Props = {
   orgId: string;
@@ -69,7 +83,14 @@ export function VideosWorkspace({
           }
         }
         if (j.status === "failed") {
-          setError(j.errorMessage || "Video generation failed");
+          const kind = errorKindLabel(j);
+          setError(
+            kind
+              ? `${kind}: ${j.errorMessage || "Video generation failed"}`
+              : j.errorMessage || "Video generation failed",
+          );
+        } else if (j.phase === "composing" || j.phase === "uploading" || j.phase === "generating") {
+          setNote(`${phaseLabel(j)} · ${j.progress}%`);
         }
       },
       onTransientError: (err) => {
@@ -330,10 +351,19 @@ export function VideosWorkspace({
             {job ? (
               <div className="mt-2 rounded-lg bg-mist/80 p-3 text-sm">
                 <p className="font-semibold">
-                  {job.status} · {job.progress}%
+                  {phaseLabel(job)} · {job.progress}%
                   {job.provider ? ` · ${job.provider}` : ""}
                 </p>
-                {job.errorMessage ? <p className="mt-1 text-danger">{job.errorMessage}</p> : null}
+                <p className="mt-0.5 text-xs text-ink-mute">
+                  Status: {job.status}
+                  {job.phase ? ` · stage ${job.phase}` : ""}
+                </p>
+                {job.errorMessage ? (
+                  <p className="mt-1 text-danger">
+                    {errorKindLabel(job) ? `${errorKindLabel(job)} — ` : ""}
+                    {job.errorMessage}
+                  </p>
+                ) : null}
               </div>
             ) : (
               <p className="mt-2 text-sm text-ink-mute">

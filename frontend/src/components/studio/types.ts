@@ -47,6 +47,28 @@ export type AiJob = {
   model?: string;
   errorMessage?: string;
   resultJson?: string;
+  /** Pipeline stage: queued | generating | composing | uploading | completed | failed */
+  phase?: string;
+  /** Classified failure: provider | ffmpeg | database | storage | infra | unknown */
+  errorKind?: string;
+};
+
+export const VIDEO_PHASE_LABELS: Record<string, string> = {
+  queued: "Queued",
+  generating: "Generating with Gemini",
+  composing: "Composing with FFmpeg",
+  uploading: "Uploading",
+  completed: "Completed",
+  failed: "Failed",
+};
+
+export const VIDEO_ERROR_KIND_LABELS: Record<string, string> = {
+  provider: "AI provider error",
+  ffmpeg: "Video composition error",
+  database: "Database error",
+  storage: "Storage upload error",
+  infra: "Hosting / infrastructure error",
+  unknown: "Unexpected error",
 };
 
 export type UsageReport = {

@@ -44,6 +44,7 @@ class AiJobProcessorImagePersistTest {
   @Mock CreativeAssetStore creatives;
   @Mock AiCreatorStore creators;
   @Mock AiUsageStore usage;
+  @Mock VideoComposeWorker composeWorker;
 
   ObjectMapper mapper = new ObjectMapper();
   AiJobProcessor processor;
@@ -52,7 +53,17 @@ class AiJobProcessorImagePersistTest {
   void setUp() {
     processor =
         new AiJobProcessor(
-            jobs, gateway, geminiVideo, heygen, composer, storage, creatives, creators, usage, mapper);
+            jobs,
+            gateway,
+            geminiVideo,
+            heygen,
+            composer,
+            storage,
+            creatives,
+            creators,
+            usage,
+            composeWorker,
+            mapper);
     org.mockito.Mockito.lenient().doNothing().when(jobs).markProgress(anyString(), anyInt());
     org.mockito.Mockito.lenient().when(jobs.markCompleted(anyString(), anyString())).thenReturn(true);
     org.mockito.Mockito.lenient().doNothing().when(jobs).attachAssetId(anyString(), anyString());

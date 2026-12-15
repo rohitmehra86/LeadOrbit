@@ -95,6 +95,48 @@ public class SupabaseStorageService {
     String safeName =
         (filename == null ? "file" : filename).replaceAll("[^a-zA-Z0-9._-]", "_");
     String path = orgId + "/" + folder + "/" + UUID.randomUUID() + "-" + safeName;
+    return putObject(path, ct, bytes);
+  }
+
+  /**
+   * Idempotent org-scoped upload to a deterministic path ({@code orgId/folder/filename}) with
+   * {@code x-upsert: true}. Used for video pipeline checkpoints so retries overwrite the same
+   * object instead of creating UUID variants.
+   */
+  public UploadResult uploadFixed(
+      String orgId, String folder, String filename, String contentType, byte[] bytes)
+      throws Exception {
+    if (!configured()) {
+      return new UploadResult(
+          false, null, null, "SUPABASE_SERVICE_ROLE_KEY / SUPABASE_URL not configured");
+    }
+    if (orgId == null || orgId.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "orgId required");
+    }
+    if (bytes == null || bytes.length == 0) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Empty file");
+    }
+    // Short Studio clips; allow slightly larger than image uploads for raw Gemini mp4.
+    long max = "video/mp4".equalsIgnoreCase(contentType == null ? "" : contentType)
+        ? 40L * 1024 * 1024
+        : 15L * 1024 * 1024;
+    if (bytes.length > max) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File exceeds size limit");
+    }
+    String ct = contentType == null ? "" : contentType.toLowerCase(Locale.ROOT);
+    if (!ALLOWED.contains(ct)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported content type");
+    }
+    String safeFolder =
+        (folder == null ? "misc" : folder).replaceAll("[^a-zA-Z0-9._-]", "_");
+    String safeName =
+        (filename == null ? "file" : filename).replaceAll("[^a-zA-Z0-9._-]", "_");
+    String path = orgId.trim() + "/" + safeFolder + "/" + safeName;
+    assertOrgPath(orgId.trim(), path);
+    return putObject(path, ct, bytes);
+  }
+
+  private UploadResult putObject(String path, String contentType, byte[] bytes) throws Exception {
     HttpRequest request =
         HttpRequest.newBuilder()
             .uri(
@@ -104,9 +146,9 @@ public class SupabaseStorageService {
                         + bucket
                         + "/"
                         + path))
-            .timeout(Duration.ofSeconds(60))
+            .timeout(Duration.ofSeconds(120))
             .headers(authHeaders())
-            .header("Content-Type", ct)
+            .header("Content-Type", contentType)
             .header("x-upsert", "true")
             .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
             .build();
@@ -116,9 +158,8 @@ public class SupabaseStorageService {
       return new UploadResult(false, null, null, null, "storage_http_" + response.statusCode());
     }
     // Private buckets: never rely on /object/public/ for served URLs when preferSignedUrls.
-    String signed = null;
     if (preferSignedUrls) {
-      signed = createSignedUrl(path, 3600).orElse(null);
+      String signed = createSignedUrl(path, 3600).orElse(null);
       if (signed == null || signed.isBlank()) {
         return new UploadResult(
             false,
