@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { ErrorBanner, LoadingBlock } from "@/components/ui";
+import { leadChatText, waChatUrl } from "@/lib/whatsapp";
 
 type LandingPage = {
   id: string;
@@ -13,6 +14,8 @@ type LandingPage = {
   title: string;
   headline: string;
   bodyText: string;
+  /** Business WhatsApp (wa.me digits); empty = no chat button. */
+  whatsappNumber?: string;
 };
 
 export default function PublicLandingPage() {
@@ -21,6 +24,7 @@ export default function PublicLandingPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [leadName, setLeadName] = useState("");
   const [missing, setMissing] = useState(false);
 
   useEffect(() => {
@@ -54,6 +58,7 @@ export default function PublicLandingPage() {
           campaignId: page.campaignId || "",
         },
       });
+      setLeadName(String(fd.get("fullName") || ""));
       setDone(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Submit failed");
@@ -101,9 +106,27 @@ export default function PublicLandingPage() {
             </div>
           ) : null}
           {done ? (
-            <p className="mt-6 text-sm font-semibold text-signal-dim">
-              Thanks — we received your details and will follow up soon.
-            </p>
+            <div className="mt-6 space-y-4">
+              <p className="text-sm font-semibold text-signal-dim">
+                Thanks — we received your details and will follow up soon.
+              </p>
+              {page?.whatsappNumber ? (
+                <>
+                  <a
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 font-semibold text-white transition hover:bg-[#1ebe5b]"
+                    href={waChatUrl(page.whatsappNumber, leadChatText(leadName, page.title || page.headline || ""))}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden>
+                      <path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.4.8 3.2.7a2.8 2.8 0 0 0 1.8-1.3 2.3 2.3 0 0 0 .2-1.3c-.1-.1-.2-.2-.5-.3Z" />
+                    </svg>
+                    Chat with us on WhatsApp
+                  </a>
+                  <p className="text-center text-xs text-ink-mute">Get prices and the brochure faster on WhatsApp.</p>
+                </>
+              ) : null}
+            </div>
           ) : (
             <form onSubmit={onSubmit} className="mt-6 space-y-3">
               <div>

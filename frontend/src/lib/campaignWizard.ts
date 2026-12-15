@@ -51,6 +51,12 @@ export type WizardBrief = {
   creativeTone: string;
   waOn: boolean;
   waPhone: string;
+  /** Where the ad sends people: our lead page (website) or a WhatsApp chat with the Page's number. */
+  leadDestination: LeadDestination;
+  /** WhatsApp ads: greeting shown when the chat opens (blank = a default naming the project). */
+  waGreeting: string;
+  /** WhatsApp ads: up to 3 tap-to-send questions. */
+  waQuestions: string[];
   hours: string;
   startDate: string;
   /** "HH:MM", India time (IST). Ads start at startDate + startTime. */
@@ -203,6 +209,19 @@ export const FEATURES = [
 export const RADII = [10, 25, 50, 100] as const;
 export const HOURS = ["10am–7pm", "9am–9pm", "All day"] as const;
 
+export type LeadDestination = "website" | "whatsapp";
+
+/** Meta shows these as tap-to-send buttons when the WhatsApp chat opens (same defaults as the server). */
+export const DEFAULT_WA_QUESTIONS = ["What is the price?", "Please send the brochure", "I want a site visit"];
+export const WA_MAX_QUESTIONS = 3;
+export const WA_MAX_GREETING = 300;
+export const WA_MAX_QUESTION = 80;
+
+/** Default chat greeting, matching the server's. */
+export function defaultWaGreeting(project: string): string {
+  return `Hi! Thanks for your interest in ${project.trim() || "our project"}. How can we help you?`;
+}
+
 export function defaultBrief(): WizardBrief {
   const start = new Date();
   const end = new Date();
@@ -246,6 +265,9 @@ export function defaultBrief(): WizardBrief {
     creativeTone: "family",
     waOn: true,
     waPhone: "",
+    leadDestination: "website",
+    waGreeting: "",
+    waQuestions: [...DEFAULT_WA_QUESTIONS],
     hours: "10am–7pm",
     startDate: toInputDate(start),
     startTime: DEFAULT_START_TIME,

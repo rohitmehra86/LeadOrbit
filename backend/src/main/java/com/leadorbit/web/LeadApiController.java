@@ -98,7 +98,9 @@ public class LeadApiController {
             "title", page.title(),
             "headline", page.headline() == null ? "" : page.headline(),
             "bodyText", page.bodyText() == null ? "" : page.bodyText(),
-            "status", page.status()));
+            "status", page.status(),
+            // Business WhatsApp (digits with country code) for the thank-you "Chat on WhatsApp" button.
+            "whatsappNumber", leads.findLandingWhatsApp(orgId, page.id()).orElse("")));
   }
 
   @PostMapping("/api/v1/public/forms/{orgId}/submit")

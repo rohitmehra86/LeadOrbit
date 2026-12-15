@@ -110,6 +110,61 @@ public class LeadStore {
         .findFirst();
   }
 
+  /**
+   * WhatsApp number (digits with country code) for the lead page's "Chat on WhatsApp" button. A
+   * blank or invalid number clears it. Never fails the launch: a database that doesn't have the
+   * whatsapp_number column yet (Supabase before the migration) just skips the button.
+   */
+  public void setLandingWhatsApp(String orgId, String slug, String rawNumber) {
+    try {
+      jdbc.update(
+          "UPDATE lo_landing_pages SET whatsapp_number = ? WHERE org_id = ? AND slug = ?",
+          normalizeWhatsApp(rawNumber),
+          orgId,
+          slug);
+    } catch (org.springframework.dao.DataAccessException e) {
+      // Column missing: the page works without the button.
+    }
+  }
+
+  /** The lead page's WhatsApp number, or empty (none set, or the column doesn't exist yet). */
+  public Optional<String> findLandingWhatsApp(String orgId, String pageId) {
+    try {
+      return jdbc
+          .query(
+              "SELECT whatsapp_number FROM lo_landing_pages WHERE org_id = ? AND id = ?",
+              (rs, i) -> rs.getString(1),
+              orgId,
+              pageId)
+          .stream()
+          .filter(n -> n != null && !n.isBlank())
+          .findFirst();
+    } catch (org.springframework.dao.DataAccessException e) {
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * wa.me format: digits only, with country code. A 10-digit Indian mobile (optionally with a
+   * leading 0) gets 91. Returns null unless the result is 10-15 digits.
+   */
+  public static String normalizeWhatsApp(String raw) {
+    if (raw == null) {
+      return null;
+    }
+    String d = raw.replaceAll("[^0-9]", "");
+    if (raw.strip().startsWith("00")) {
+      d = d.substring(2);
+    }
+    if (d.length() == 11 && d.startsWith("0")) {
+      d = d.substring(1);
+    }
+    if (d.length() == 10 && !raw.strip().startsWith("+")) {
+      d = "91" + d;
+    }
+    return d.length() >= 10 && d.length() <= 15 ? d : null;
+  }
+
   private static LandingPage mapPage(java.sql.ResultSet rs) throws java.sql.SQLException {
     return new LandingPage(
         rs.getString("id"),

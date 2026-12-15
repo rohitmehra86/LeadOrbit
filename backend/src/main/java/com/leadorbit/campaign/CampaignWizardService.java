@@ -774,6 +774,14 @@ public class CampaignWizardService {
         }
       }
     }
+    // The lead page's thank-you screen offers a WhatsApp chat with this number.
+    draft.put("whatsappNumber", str(brief.get("waPhone"), ""));
+    // Lead destination: website (default) or a WhatsApp chat with the Page's linked number.
+    if ("whatsapp".equals(str(brief.get("leadDestination"), ""))) {
+      draft.put("leadDestination", "whatsapp");
+      draft.put("whatsappGreeting", str(brief.get("waGreeting"), ""));
+      draft.put("whatsappQuestions", stringList(brief.get("waQuestions")));
+    }
     if (!targeting.isEmpty()) {
       draft.put("metaTargeting", targeting);
       draft.put("specialAdCategories", List.of("HOUSING"));
