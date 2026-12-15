@@ -1,9 +1,11 @@
 package com.leadorbit.media;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
 
 class SupabaseStorageServiceTest {
 
@@ -72,5 +74,23 @@ class SupabaseStorageServiceTest {
   void blankKeyIsNotConfigured() {
     assertThat(svc("").configured()).isFalse();
     assertThat(svc("").keyProblem()).isNull();
+  }
+
+  @Test
+  void assertOrgPathBlocksCrossTenantAndTraversal() {
+    SupabaseStorageService s = svc("sb_secret_abc123");
+    s.assertOrgPath("org-a", "org-a/ai-images/x.png");
+    assertThatThrownBy(() -> s.assertOrgPath("org-a", "org-b/ai-images/x.png"))
+        .isInstanceOf(ResponseStatusException.class)
+        .hasMessageContaining("Cross-tenant");
+    assertThatThrownBy(() -> s.assertOrgPath("org-a", "../org-a/secret.png"))
+        .isInstanceOf(ResponseStatusException.class);
+    assertThatThrownBy(() -> s.assertOrgPath("org-a", "/org-a/x.png"))
+        .isInstanceOf(ResponseStatusException.class);
+  }
+
+  @Test
+  void preferSignedUrlsEnabledByDefaultInStatus() {
+    assertThat(svc("sb_secret_abc123").status().get("preferSignedUrls")).isEqualTo(true);
   }
 }

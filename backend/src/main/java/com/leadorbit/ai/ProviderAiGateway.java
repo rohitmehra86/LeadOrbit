@@ -35,6 +35,7 @@ public class ProviderAiGateway {
   private final String platformOpenAiKey;
   private final String defaultChatModel;
   private final String defaultImageModel;
+  private final String openAiApiBase;
 
   public ProviderAiGateway(
       ObjectMapper mapper,
@@ -42,13 +43,19 @@ public class ProviderAiGateway {
       AiCredentialStore credentials,
       @Value("${leadorbit.openai.api-key:}") String platformOpenAiKey,
       @Value("${leadorbit.openai.model:gpt-4o-mini}") String defaultChatModel,
-      @Value("${leadorbit.openai.image-model:gpt-image-1}") String defaultImageModel) {
+      @Value("${leadorbit.openai.image-model:gpt-image-2.5-sunburst}") String defaultImageModel,
+      @Value("${leadorbit.openai.api-base:https://api.openai.com}") String openAiApiBase) {
     this.mapper = mapper;
     this.resolver = resolver;
     this.credentials = credentials;
     this.platformOpenAiKey = platformOpenAiKey == null ? "" : platformOpenAiKey.trim();
     this.defaultChatModel = defaultChatModel;
     this.defaultImageModel = defaultImageModel;
+    String base =
+        openAiApiBase == null || openAiApiBase.isBlank()
+            ? "https://api.openai.com"
+            : openAiApiBase.trim();
+    this.openAiApiBase = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
   }
 
   public Optional<AiConfigResolver.ResolvedAi> requireConfig(String orgId, String userId, String provider) {
@@ -123,14 +130,15 @@ public class ProviderAiGateway {
     String endpoint =
         "openrouter".equals(imageCfg.provider())
             ? "https://openrouter.ai/api/v1/images/generations"
-            : "https://api.openai.com/v1/images/generations";
+            : openAiApiBase + "/v1/images/generations";
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("model", model);
     body.put("prompt", prompt);
-    body.put("size", size == null || size.isBlank() ? "1024x1024" : size);
+    body.put("size", normalizeGptImageSize(size));
     body.put("n", 1);
-    // Prefer URL; if provider returns b64 we download/upload elsewhere — never persist b64 in DB
-    body.put("response_format", "url");
+    // GPT image models (gpt-image-*) reject response_format with HTTP 400
+    // ("Unknown parameter: 'response_format'"). They always return b64_json.
+    // Do not send response_format for OpenAI/OpenRouter GPT image requests.
 
     HttpRequest.Builder builder =
         HttpRequest.newBuilder()
@@ -148,7 +156,7 @@ public class ProviderAiGateway {
                 HttpResponse.BodyHandlers.ofString());
     if (response.statusCode() >= 300) {
       throw new ResponseStatusException(
-          HttpStatus.BAD_GATEWAY, "Image provider error HTTP " + response.statusCode());
+          HttpStatus.BAD_GATEWAY, imageProviderError("Image provider error", response.statusCode(), response.body()));
     }
     JsonNode data = mapper.readTree(response.body()).path("data");
     if (!data.isArray() || data.isEmpty()) {
@@ -174,6 +182,148 @@ public class ProviderAiGateway {
         imageCfg.provider(),
         bytes,
         ct);
+  }
+
+  /**
+   * Real OpenAI Images API edit ({@code POST /v1/images/edits}) using a source image URL + prompt.
+   * Official models (Dec 2026): {@code gpt-image-2.5-sunburst} / {@code gpt-image-2.5-flare}. {@code
+   * gpt-image-1} was shut down 23 Oct 2026.
+   */
+  public ImageOutcome editImage(
+      String orgId,
+      String userId,
+      String preferredProvider,
+      String modelOverride,
+      String prompt,
+      String sourceImageUrl,
+      String size)
+      throws Exception {
+    if (sourceImageUrl == null || sourceImageUrl.isBlank()) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "referenceImageUrl is required for image_edit");
+    }
+    AiConfigResolver.ResolvedAi cfg = requireConfig(orgId, userId, preferredProvider).orElseThrow();
+    String model =
+        modelOverride != null && !modelOverride.isBlank() ? modelOverride : defaultImageModel;
+    if (credentials.findCapability(cfg.provider(), model).isPresent()
+        && !credentials.supportsCapability(cfg.provider(), model, "image_editing")
+        && !credentials.supportsCapability(cfg.provider(), model, "image_generation")) {
+      throw new ResponseStatusException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "AI_MODEL_CAPABILITY_UNSUPPORTED: selected model cannot edit images");
+    }
+    if (!"openai".equals(cfg.provider())
+        && !"openrouter".equals(cfg.provider())
+        && !"managed".equals(cfg.source())) {
+      throw new ResponseStatusException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "AI_MODEL_CAPABILITY_UNSUPPORTED: image editing requires OpenAI");
+    }
+    String apiKey = resolveKey(cfg);
+    // OpenAI Images edits: JSON body with images[].image_url (HTTPS or data URL).
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("model", model);
+    body.put("prompt", prompt);
+    body.put("images", List.of(Map.of("image_url", sourceImageUrl)));
+    body.put("n", 1);
+    if (size != null && !size.isBlank()) {
+      body.put("size", size);
+    }
+
+    String endpoint =
+        "openrouter".equals(cfg.provider())
+            ? "https://openrouter.ai/api/v1/images/edits"
+            : openAiApiBase + "/v1/images/edits";
+    HttpRequest.Builder builder =
+        HttpRequest.newBuilder()
+            .uri(URI.create(endpoint))
+            .timeout(Duration.ofSeconds(180))
+            .header("Authorization", "Bearer " + apiKey)
+            .header("Content-Type", "application/json");
+    if ("openrouter".equals(cfg.provider())) {
+      builder.header("HTTP-Referer", "https://leadorbit.app").header("X-Title", "LeadOrbit");
+    }
+    HttpResponse<String> response =
+        HttpClient.newHttpClient()
+            .send(
+                builder
+                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString());
+    if (response.statusCode() >= 300) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_GATEWAY,
+          imageProviderError("Image edit provider error", response.statusCode(), response.body()));
+    }
+    JsonNode data = mapper.readTree(response.body()).path("data");
+    if (!data.isArray() || data.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Image edit returned no data");
+    }
+    JsonNode first = data.get(0);
+    String url = first.path("url").asText("");
+    String b64 = first.path("b64_json").asText("");
+    byte[] bytes;
+    if (!url.isBlank()) {
+      bytes = downloadBytes(url);
+    } else if (!b64.isBlank()) {
+      bytes = java.util.Base64.getDecoder().decode(b64);
+      url = "";
+    } else {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_GATEWAY, "Image edit returned neither URL nor bytes");
+    }
+    return new ImageOutcome(
+        url, first.path("revised_prompt").asText(prompt), model, cfg.provider(), bytes, "image/png");
+  }
+
+  /**
+   * Maps legacy DALL·E portrait/landscape sizes the UI still sends onto GPT image standard sizes.
+   * GPT image models accept {@code 1024x1024}, {@code 1536x1024}, {@code 1024x1536}, {@code auto}
+   * (and some arbitrary WIDTHxHEIGHT); {@code 1792x1024}/{@code 1024x1792} are retired.
+   */
+  static String normalizeGptImageSize(String size) {
+    if (size == null || size.isBlank()) {
+      return "1024x1024";
+    }
+    String s = size.trim().toLowerCase();
+    return switch (s) {
+      case "1792x1024" -> "1536x1024";
+      case "1024x1792" -> "1024x1536";
+      case "256x256", "512x512" -> "1024x1024";
+      default -> s;
+    };
+  }
+
+  /** Prefer OpenAI {@code error.message}; sanitize secrets; keep short for UI. */
+  static String imageProviderError(String label, int status, String body) {
+    String detail = extractProviderErrorMessage(body);
+    String raw =
+        detail.isBlank()
+            ? label + " HTTP " + status
+            : label + " HTTP " + status + ": " + detail;
+    return com.leadorbit.web.ErrorSanitizer.sanitize(raw);
+  }
+
+  static String extractProviderErrorMessage(String body) {
+    if (body == null || body.isBlank()) {
+      return "";
+    }
+    try {
+      JsonNode err =
+          new ObjectMapper().readTree(body).path("error").path("message");
+      if (err.isTextual() && !err.asText().isBlank()) {
+        String msg = err.asText().trim();
+        return msg.length() > 220 ? msg.substring(0, 220) + "…" : msg;
+      }
+    } catch (Exception ignored) {
+      // fall through to truncated raw body
+    }
+    String trimmed = body.trim().replaceAll("\\s+", " ");
+    return trimmed.length() > 220 ? trimmed.substring(0, 220) + "…" : trimmed;
+  }
+
+  private static String truncateBody(String body) {
+    return extractProviderErrorMessage(body);
   }
 
   public List<Map<String, Object>> parseCreativeItems(String json) throws Exception {

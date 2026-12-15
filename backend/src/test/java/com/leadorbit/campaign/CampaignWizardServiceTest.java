@@ -20,7 +20,7 @@ class CampaignWizardServiceTest {
   @Test
   void buildPackProducesThreeVariants() {
     CampaignWizardService svc =
-        new CampaignWizardService(null, null, null, null, null, null, null);
+        new CampaignWizardService(null, null, null, null, null, null, null, null);
     Map<String, Object> pack =
         svc.buildPack(
             Map.of(
@@ -45,7 +45,7 @@ class CampaignWizardServiceTest {
   @Test
   void copyMatchesTheFrontendRulesAndLengthLimits() {
     CampaignWizardService svc =
-        new CampaignWizardService(null, null, null, null, null, null, null);
+        new CampaignWizardService(null, null, null, null, null, null, null, null);
     Map<String, Object> brief = new java.util.HashMap<>();
     brief.put("project", "Green Valley Heights Residency");
     brief.put("developer", "Sunrise Builders");

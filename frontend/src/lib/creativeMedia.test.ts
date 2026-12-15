@@ -96,11 +96,20 @@ describe("parseCreativeChoice", () => {
       mode: "upload",
       mediaKind: "image",
       placement: "story_9_16",
-      media: { kind: "video", mediaId: "m1", contentType: "video/mp4", fileName: "t.mp4", sizeBytes: 5, thumbnailId: "t1" },
+      media: {
+        kind: "video",
+        mediaId: "m1",
+        contentType: "video/mp4",
+        fileName: "t.mp4",
+        sizeBytes: 5,
+        thumbnailId: "t1",
+        studioAssetId: "studio-42",
+      },
     });
     expect(restored.mediaKind).toBe("video");
     expect(restored.placement).toBe("story_9_16");
     expect(restored.media?.thumbnailId).toBe("t1");
+    expect(restored.media?.studioAssetId).toBe("studio-42");
 
     const bad = parseCreativeChoice({ placement: "billboard", media: { kind: "gif", mediaId: "x" } });
     expect(bad.media).toBeNull();

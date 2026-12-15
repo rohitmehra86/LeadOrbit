@@ -22,6 +22,8 @@ export type CreativeMedia = {
   durationSec?: number;
   /** Cover frame captured in the browser (video only). */
   thumbnailId?: string;
+  /** Provenance when media came from an approved Creative Studio export. */
+  studioAssetId?: string;
 };
 
 export type CreativeChoice = {
@@ -92,6 +94,8 @@ export function parseCreativeChoice(raw: unknown): CreativeChoice {
           height: m.height,
           durationSec: m.durationSec,
           thumbnailId: m.thumbnailId,
+          studioAssetId:
+            typeof m.studioAssetId === "string" && m.studioAssetId ? m.studioAssetId : undefined,
         } satisfies CreativeMedia)
       : null;
   const placementMode: PlacementMode = r.placementMode === "reels" ? "reels" : "all";
