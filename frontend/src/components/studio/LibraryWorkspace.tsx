@@ -211,6 +211,21 @@ export function LibraryWorkspace({ orgId, token, properties, campaigns }: Props)
         </div>
       </div>
 
+      <div className="panel overflow-hidden">
+        <div className="border-b border-ink/10 bg-gradient-to-br from-[#0878F9]/8 via-white to-transparent px-5 py-5 sm:px-6">
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-signal-dim">
+            Creative Library
+          </p>
+          <h2 className="mt-1 font-display text-xl font-bold text-ink">
+            Approved and draft assets for this organisation
+          </h2>
+          <p className="mt-1 text-sm text-ink-mute">
+            Filter by type, property, campaign, or status. Open an asset to approve or send it to the
+            Campaign Wizard.
+          </p>
+        </div>
+      </div>
+
       {!items.length ? (
         <div className="panel p-8 text-center">
           <p className="font-display text-lg font-semibold">Library is empty</p>
