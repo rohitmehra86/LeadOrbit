@@ -24,6 +24,9 @@ public class CreativeAssetStore {
       String callToAction,
       String imageUrl,
       String imageStoragePath,
+      String mediaKind,
+      String videoUrl,
+      Integer durationSec,
       String source,
       String status,
       Instant approvedAt,
@@ -70,8 +73,8 @@ public class CreativeAssetStore {
         """
         INSERT INTO lo_creative_assets
           (id, org_id, campaign_id, property_id, name, placement, primary_text, headline, description,
-           call_to_action, image_url, image_storage_path, source, status, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)
+           call_to_action, image_url, image_storage_path, media_kind, source, status, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'image', ?, 'draft', ?)
         """,
         id,
         orgId,
@@ -96,7 +99,8 @@ public class CreativeAssetStore {
         jdbc.query(
             """
             SELECT id, org_id, campaign_id, property_id, name, placement, primary_text, headline,
-                   description, call_to_action, image_url, image_storage_path, source, status,
+                   description, call_to_action, image_url, image_storage_path,
+                   media_kind, video_url, duration_sec, source, status,
                    approved_at, created_by, updated_at
             FROM lo_creative_assets WHERE org_id = ? AND id = ?
             """,
@@ -107,17 +111,139 @@ public class CreativeAssetStore {
   }
 
   public List<Asset> list(String orgId, int limit) {
-    return jdbc.query(
-        """
-        SELECT id, org_id, campaign_id, property_id, name, placement, primary_text, headline,
-               description, call_to_action, image_url, image_storage_path, source, status,
-               approved_at, created_by, updated_at
-        FROM lo_creative_assets WHERE org_id = ?
-        ORDER BY updated_at DESC LIMIT ?
-        """,
-        (rs, i) -> mapAsset(rs),
+    return listFiltered(orgId, null, null, null, null, limit);
+  }
+
+  public List<Asset> listFiltered(
+      String orgId,
+      String mediaKind,
+      String propertyId,
+      String campaignId,
+      String status,
+      int limit) {
+    StringBuilder sql =
+        new StringBuilder(
+            """
+            SELECT id, org_id, campaign_id, property_id, name, placement, primary_text, headline,
+                   description, call_to_action, image_url, image_storage_path,
+                   media_kind, video_url, duration_sec, source, status,
+                   approved_at, created_by, updated_at
+            FROM lo_creative_assets WHERE org_id = ?
+            """);
+    java.util.ArrayList<Object> args = new java.util.ArrayList<>();
+    args.add(orgId);
+    if (mediaKind != null && !mediaKind.isBlank()) {
+      sql.append(" AND media_kind = ?");
+      args.add(mediaKind.trim());
+    }
+    if (propertyId != null && !propertyId.isBlank()) {
+      sql.append(" AND property_id = ?");
+      args.add(propertyId.trim());
+    }
+    if (campaignId != null && !campaignId.isBlank()) {
+      sql.append(" AND campaign_id = ?");
+      args.add(campaignId.trim());
+    }
+    if (status != null && !status.isBlank()) {
+      sql.append(" AND status = ?");
+      args.add(status.trim());
+    }
+    sql.append(" ORDER BY updated_at DESC LIMIT ?");
+    args.add(Math.min(100, Math.max(1, limit)));
+    return jdbc.query(sql.toString(), (rs, i) -> mapAsset(rs), args.toArray());
+  }
+
+  public Asset createVideo(
+      String orgId,
+      String userId,
+      String campaignId,
+      String propertyId,
+      String name,
+      String placement,
+      String primaryText,
+      String headline,
+      String description,
+      String cta,
+      String videoUrl,
+      Integer durationSec,
+      String source) {
+    return createVideo(
         orgId,
-        Math.min(100, Math.max(1, limit)));
+        userId,
+        campaignId,
+        propertyId,
+        name,
+        placement,
+        primaryText,
+        headline,
+        description,
+        cta,
+        videoUrl,
+        durationSec,
+        source,
+        "video");
+  }
+
+  public Asset createVideo(
+      String orgId,
+      String userId,
+      String campaignId,
+      String propertyId,
+      String name,
+      String placement,
+      String primaryText,
+      String headline,
+      String description,
+      String cta,
+      String videoUrl,
+      Integer durationSec,
+      String source,
+      String mediaKind) {
+    String id = UUID.randomUUID().toString();
+    String kind =
+        mediaKind == null || mediaKind.isBlank()
+            ? "video"
+            : mediaKind.trim().toLowerCase();
+    jdbc.update(
+        """
+        INSERT INTO lo_creative_assets
+          (id, org_id, campaign_id, property_id, name, placement, primary_text, headline, description,
+           call_to_action, media_kind, video_url, duration_sec, source, status, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)
+        """,
+        id,
+        orgId,
+        blank(campaignId),
+        blank(propertyId),
+        name,
+        placement == null ? "instagram_reels" : placement,
+        primaryText,
+        headline,
+        description,
+        cta,
+        kind,
+        videoUrl,
+        durationSec,
+        source,
+        userId);
+    saveVersion(
+        orgId, id, userId, primaryText, headline, description, cta, null, null, placement, "{}");
+    return find(orgId, id).orElseThrow();
+  }
+
+  public Asset attachVideoUrl(String orgId, String id, String videoUrl, Integer durationSec) {
+    jdbc.update(
+        """
+        UPDATE lo_creative_assets
+        SET media_kind = 'video', video_url = ?, duration_sec = COALESCE(?, duration_sec),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ? AND id = ?
+        """,
+        videoUrl,
+        durationSec,
+        orgId,
+        id);
+    return find(orgId, id).orElseThrow();
   }
 
   public Asset updateFields(
@@ -287,6 +413,22 @@ public class CreativeAssetStore {
   private Asset mapAsset(java.sql.ResultSet rs) throws java.sql.SQLException {
     Timestamp approved = rs.getTimestamp("approved_at");
     Timestamp updated = rs.getTimestamp("updated_at");
+    Integer duration = null;
+    try {
+      int d = rs.getInt("duration_sec");
+      if (!rs.wasNull()) duration = d;
+    } catch (java.sql.SQLException ignored) {
+      /* older schema */
+    }
+    String mediaKind = "image";
+    String videoUrl = null;
+    try {
+      mediaKind = rs.getString("media_kind");
+      if (mediaKind == null || mediaKind.isBlank()) mediaKind = "image";
+      videoUrl = rs.getString("video_url");
+    } catch (java.sql.SQLException ignored) {
+      /* older schema */
+    }
     return new Asset(
         rs.getString("id"),
         rs.getString("org_id"),
@@ -300,6 +442,9 @@ public class CreativeAssetStore {
         rs.getString("call_to_action"),
         rs.getString("image_url"),
         rs.getString("image_storage_path"),
+        mediaKind,
+        videoUrl,
+        duration,
         rs.getString("source"),
         rs.getString("status"),
         approved == null ? null : approved.toInstant(),
