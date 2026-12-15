@@ -80,7 +80,8 @@ export type StudioOverview = {
   creators: Creator[];
   providers: {
     openaiConfigured: boolean;
-    falConfigured: boolean;
+    geminiVideoConfigured: boolean;
+    geminiVideoModel?: string;
     heygenConfigured: boolean;
   };
   usage: UsageReport;
