@@ -9,6 +9,7 @@ import com.leadorbit.billing.QuotaService;
 import com.leadorbit.media.CreativeMediaService;
 import com.leadorbit.media.FfmpegVideoComposer;
 import com.leadorbit.media.StudioWizardBridge;
+import com.leadorbit.media.SupabaseStorageService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.AiCreatorStore;
@@ -31,6 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class CreativeStudioApiController {
 
   private static final Logger log = LoggerFactory.getLogger(CreativeStudioApiController.class);
+  private static final int ASSET_PREVIEW_TTL_SECONDS = 3600;
 
   private final OrgAccessService access;
   private final AiConfigResolver aiConfig;
@@ -45,6 +47,7 @@ public class CreativeStudioApiController {
   private final QuotaService quotas;
   private final UserStore users;
   private final StudioWizardBridge wizardBridge;
+  private final SupabaseStorageService storage;
   private final ObjectMapper mapper;
 
   public CreativeStudioApiController(
@@ -61,6 +64,7 @@ public class CreativeStudioApiController {
       QuotaService quotas,
       UserStore users,
       StudioWizardBridge wizardBridge,
+      SupabaseStorageService storage,
       ObjectMapper mapper) {
     this.access = access;
     this.aiConfig = aiConfig;
@@ -75,6 +79,7 @@ public class CreativeStudioApiController {
     this.quotas = quotas;
     this.users = users;
     this.wizardBridge = wizardBridge;
+    this.storage = storage;
     this.mapper = mapper;
   }
 
@@ -82,8 +87,14 @@ public class CreativeStudioApiController {
   public Map<String, Object> overview(@PathVariable String orgId) {
     String userId = access.requireMembership(orgId);
     Map<String, Object> out = new LinkedHashMap<>();
-    out.put("recentAssets", assets.list(orgId, 8));
-    out.put("pendingApprovals", assets.listFiltered(orgId, null, null, null, "draft", 8));
+    out.put(
+        "recentAssets",
+        assets.list(orgId, 8).stream().map(this::withFreshDisplayUrls).toList());
+    out.put(
+        "pendingApprovals",
+        assets.listFiltered(orgId, null, null, null, "draft", 8).stream()
+            .map(this::withFreshDisplayUrls)
+            .toList());
     out.put("recentJobs", jobs.listForOrg(orgId, 8).stream().map(this::toJobMap).toList());
     out.put("creators", creators.list(orgId, 8));
     Map<String, Object> providers = new LinkedHashMap<>();
@@ -106,7 +117,10 @@ public class CreativeStudioApiController {
       @RequestParam(required = false) String status) {
     access.requireMembership(orgId);
     return Map.of(
-        "items", assets.listFiltered(orgId, mediaKind, propertyId, campaignId, status, 50));
+        "items",
+        assets.listFiltered(orgId, mediaKind, propertyId, campaignId, status, 50).stream()
+            .map(this::withFreshDisplayUrls)
+            .toList());
   }
 
   @PostMapping("/copy")
@@ -354,6 +368,12 @@ public class CreativeStudioApiController {
     input.put("size", str(body, "size", "1024x1024"));
     input.put("editInstruction", str(body, "editInstruction", ""));
     input.put("referenceImageUrl", str(body, "referenceImageUrl", ""));
+    input.put("propertyId", str(body, "propertyId", null));
+    input.put("campaignId", str(body, "campaignId", null));
+    input.put("placement", str(body, "placement", "facebook_feed"));
+    input.put("headline", str(body, "headline", null));
+    input.put("primaryText", str(body, "primaryText", null));
+    input.put("name", str(body, "name", null));
     var job =
         jobs.enqueue(
             orgId,
@@ -647,6 +667,57 @@ public class CreativeStudioApiController {
     m.put("createdAt", job.createdAt() == null ? null : job.createdAt().toString());
     m.put("completedAt", job.completedAt() == null ? null : job.completedAt().toString());
     return m;
+  }
+
+  /**
+   * Private bucket URLs in {@code image_url}/{@code video_url} expire; refresh from storage path for
+   * Studio preview/library rendering.
+   */
+  private Asset withFreshDisplayUrls(Asset a) {
+    if (a == null || !storage.configured()) {
+      return a;
+    }
+    String path = a.imageStoragePath();
+    if (path == null || path.isBlank()) {
+      return a;
+    }
+    try {
+      String signed =
+          storage
+              .createSignedUrlForOrg(a.orgId(), path, ASSET_PREVIEW_TTL_SECONDS)
+              .orElse(null);
+      if (signed == null || signed.isBlank()) {
+        return a;
+      }
+      boolean videoLike =
+          a.mediaKind() != null
+              && !"image".equalsIgnoreCase(a.mediaKind())
+              && (a.videoUrl() != null && !a.videoUrl().isBlank());
+      return new Asset(
+          a.id(),
+          a.orgId(),
+          a.campaignId(),
+          a.propertyId(),
+          a.name(),
+          a.placement(),
+          a.primaryText(),
+          a.headline(),
+          a.description(),
+          a.callToAction(),
+          videoLike ? a.imageUrl() : signed,
+          a.imageStoragePath(),
+          a.mediaKind(),
+          videoLike ? signed : a.videoUrl(),
+          a.durationSec(),
+          a.source(),
+          a.status(),
+          a.approvedAt(),
+          a.createdBy(),
+          a.updatedAt());
+    } catch (Exception e) {
+      log.debug("Studio asset signed URL refresh skipped for {}: {}", a.id(), e.getMessage());
+      return a;
+    }
   }
 
   private static double estimateTextCost(int prompt, int completion) {

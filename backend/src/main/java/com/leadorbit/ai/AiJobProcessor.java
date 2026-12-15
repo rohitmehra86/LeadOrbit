@@ -159,24 +159,28 @@ public class AiJobProcessor {
     String publicUrl = image.url();
     String storagePath = null;
     if (image.bytes() != null && image.bytes().length > 0) {
-      if (storage.configured()) {
-        var uploaded =
-            storage.upload(
-                job.orgId(),
-                "ai-images",
-                "gen-" + job.id() + ".png",
-                image.contentType() == null ? "image/png" : image.contentType(),
-                image.bytes());
-        if (uploaded.ok()) {
-          publicUrl = uploaded.publicUrl();
-          storagePath = uploaded.path();
-        } else if (publicUrl == null || publicUrl.isBlank()) {
-          throw new IllegalStateException("Storage upload failed: " + uploaded.error());
-        }
-      } else if (publicUrl == null || publicUrl.isBlank()) {
+      if (!storage.configured()) {
         throw new IllegalStateException(
             "Generated image bytes available but Supabase Storage is not configured");
       }
+      var uploaded =
+          storage.upload(
+              job.orgId(),
+              "ai-images",
+              "gen-" + job.id() + ".png",
+              image.contentType() == null ? "image/png" : image.contentType(),
+              image.bytes());
+      if (!uploaded.ok()
+          || uploaded.publicUrl() == null
+          || uploaded.publicUrl().isBlank()) {
+        throw new IllegalStateException(
+            "Storage upload failed: " + (uploaded.error() == null ? "unknown" : uploaded.error()));
+      }
+      publicUrl =
+          uploaded.signedUrl() != null && !uploaded.signedUrl().isBlank()
+              ? uploaded.signedUrl()
+              : uploaded.publicUrl();
+      storagePath = uploaded.path();
     }
 
     jobs.markProgress(job.id(), 70);
@@ -185,6 +189,16 @@ public class AiJobProcessor {
     }
 
     String assetId = job.assetId();
+    String propertyId = textOrNull(input, "propertyId");
+    String campaignId = textOrNull(input, "campaignId");
+    String placement = input.path("placement").asText("facebook_feed");
+    String headline = input.path("headline").asText("AI generated image");
+    String primaryText = input.path("primaryText").asText("");
+    String name =
+        input.path("name").asText("").isBlank()
+            ? ("Studio image · " + job.id().substring(0, Math.min(8, job.id().length())))
+            : input.path("name").asText();
+
     if (assetId != null && !assetId.isBlank()) {
       var existing = creatives.find(job.orgId(), assetId);
       if (existing.isEmpty()) {
@@ -202,6 +216,28 @@ public class AiJobProcessor {
           publicUrl,
           storagePath,
           a.placement());
+      if (storagePath != null && !storagePath.isBlank()) {
+        creatives.attachMediaStoragePath(job.orgId(), assetId, storagePath);
+      }
+    } else {
+      // Match video jobs: always persist a library asset so overview/library/preview work.
+      var created =
+          creatives.create(
+              job.orgId(),
+              job.userId(),
+              campaignId,
+              propertyId,
+              name,
+              placement,
+              primaryText,
+              headline,
+              "",
+              "LEARN_MORE",
+              publicUrl,
+              storagePath,
+              isEdit ? "studio-ai-edit" : "studio-ai");
+      assetId = created.id();
+      jobs.attachAssetId(job.id(), assetId);
     }
 
     Map<String, Object> result = new LinkedHashMap<>();
@@ -211,7 +247,10 @@ public class AiJobProcessor {
     result.put("model", model);
     result.put("assetId", assetId);
     result.put("mode", isEdit ? "edit" : "generate");
-    jobs.markCompleted(job.id(), mapper.writeValueAsString(result));
+    if (!jobs.markCompleted(job.id(), mapper.writeValueAsString(result))) {
+      log.info("AI job {} already completed (skipping image usage write)", job.id());
+      return;
+    }
     usage.recordExtended(
         job.orgId(),
         job.userId(),
@@ -222,13 +261,18 @@ public class AiJobProcessor {
         0,
         1,
         0,
-        null,
+        campaignId,
         true,
         "image job",
         cost,
         null,
         "estimate",
         "usage-" + job.id());
+  }
+
+  private static String textOrNull(JsonNode input, String field) {
+    String v = input.path(field).asText("");
+    return v == null || v.isBlank() ? null : v.trim();
   }
 
   private void processVideo(AiJob job) throws Exception {
