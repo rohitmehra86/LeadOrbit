@@ -39,11 +39,11 @@ leadorbit:
     api-key: ${OPENAI_API_KEY:}
     model: ${OPENAI_MODEL:gpt-4o-mini}
     image-model: ${OPENAI_IMAGE_MODEL:gpt-image-1}
-  fal:
-    api-key: ${FAL_KEY:}
-    # Image (Flux) + video (Kling) via fal.ai queue API
-    image-model: ${FAL_IMAGE_MODEL:fal-ai/flux/dev}
-    video-model: ${FAL_VIDEO_MODEL:fal-ai/kling-video/v1.6/standard/text-to-video}
+  gemini:
+    # Creative Studio property videos (Gemini Omni Flash via Interactions API).
+    # Veo 3.1 Preview on Gemini API was shut down; Omni Flash is the API-key path.
+    api-key: ${GEMINI_API_KEY:}
+    video-model: ${GEMINI_VIDEO_MODEL:gemini-omni-1.2-flash}
   heygen:
     api-key: ${HEYGEN_API_KEY:}
     base-url: ${HEYGEN_BASE_URL:https://api.heygen.com}
