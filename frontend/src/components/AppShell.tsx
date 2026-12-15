@@ -44,7 +44,7 @@ const NAV: NavGroup[] = [
   {
     title: "AI & Marketing",
     items: [
-      { href: "studio", label: "AI Studio", icon: Sparkles },
+      { href: "studio", label: "Creative Studio", icon: Sparkles },
       { href: "wizard", label: "Campaign Wizard", icon: Wand2 },
       { href: "campaigns", label: "Campaigns", icon: Workflow },
       { href: "analyst", label: "Marketing Analytics", icon: LineChart },
