@@ -325,6 +325,22 @@ public class MetaGraphClient {
     return root;
   }
 
+  /**
+   * Reads several Graph objects in one request (`?ids=a,b`). Returns an object keyed by id. Meta
+   * fails the whole call if any id fails, so callers should fall back to {@link #getObject}.
+   */
+  public JsonNode getMany(List<String> ids, String accessToken, String fields) throws Exception {
+    String url =
+        graphRoot()
+            + "/?"
+            + encode(Map.of("ids", String.join(",", ids), "fields", fields));
+    JsonNode root = getAuthed(url, accessToken);
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError("ids", root.path("error")));
+    }
+    return root;
+  }
+
   public String uploadAdImage(String actId, String accessToken, String bytesBase64, String filename)
       throws Exception {
     String act = MetaIds.normalizeActId(actId);

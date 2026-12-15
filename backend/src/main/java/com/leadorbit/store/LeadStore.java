@@ -526,6 +526,22 @@ public class LeadStore {
     return n == null ? 0 : n;
   }
 
+  /** Leads per campaign id (Meta leadgen stores the Meta campaign id on the lead). */
+  public Map<String, Integer> countLeadsByCampaign(String orgId) {
+    Map<String, Integer> counts = new java.util.HashMap<>();
+    jdbc.query(
+        """
+        SELECT campaign_id, COUNT(*) AS c FROM lo_leads
+        WHERE org_id = ? AND campaign_id IS NOT NULL
+        GROUP BY campaign_id
+        """,
+        rs -> {
+          counts.put(rs.getString("campaign_id"), rs.getInt("c"));
+        },
+        orgId);
+    return counts;
+  }
+
   public int countLaunchPlans(String orgId) {
     Integer n =
         jdbc.queryForObject(

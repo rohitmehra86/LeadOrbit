@@ -1,0 +1,223 @@
+package com.leadorbit.meta;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.leadorbit.store.LeadStore;
+import com.leadorbit.store.MetaConnectionStore;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.stereotype.Service;
+
+/**
+ * Live summary of every published campaign for the Campaigns list: plain-language phase, Meta
+ * review, thumbnail, placements, schedule, spend and leads. One batched Graph read per page.
+ */
+@Service
+public class CampaignOverviewService {
+
+  /** Phases shown to users. Order matters only for documentation. */
+  public static final String NOT_LIVE = "not_live";
+  public static final String IN_REVIEW = "in_review";
+  public static final String LIVE = "live";
+  public static final String PAUSED = "paused";
+  public static final String REJECTED = "rejected";
+  public static final String ENDED = "ended";
+
+  static final String AD_FIELDS =
+      "effective_status,ad_review_feedback,"
+          + "creative{image_url,thumbnail_url},"
+          + "adset{start_time,end_time,daily_budget,lifetime_budget,targeting},"
+          + "campaign{status,effective_status},"
+          + "insights.date_preset(maximum){spend,impressions,reach}";
+
+  private static final Set<String> REVIEWING = Set.of("PENDING_REVIEW", "IN_PROCESS", "PREAPPROVED");
+  private static final Set<String> REJECTED_STATES = Set.of("DISAPPROVED", "WITH_ISSUES");
+
+  private final LeadStore leads;
+  private final MetaConnectionStore connections;
+  private final MetaGraphClient graph;
+
+  public CampaignOverviewService(
+      LeadStore leads, MetaConnectionStore connections, MetaGraphClient graph) {
+    this.leads = leads;
+    this.connections = connections;
+    this.graph = graph;
+  }
+
+  /**
+   * Turns Meta's statuses into one phase a user understands.
+   *
+   * @param campaignStatus the campaign's own on/off switch (ACTIVE / PAUSED)
+   * @param adEffective the ad's effective_status (includes review state)
+   * @param end the ad set end time, or null
+   * @param spend lifetime spend so far
+   */
+  static String phase(String campaignStatus, String adEffective, Instant end, double spend, Instant now) {
+    String ad = adEffective == null ? "" : adEffective.toUpperCase(Locale.ROOT);
+    if (REJECTED_STATES.contains(ad)) return REJECTED;
+    if (end != null && end.isBefore(now)) return ENDED;
+    boolean on = "ACTIVE".equalsIgnoreCase(campaignStatus);
+    if (!on) return spend > 0 ? PAUSED : NOT_LIVE;
+    if (REVIEWING.contains(ad)) return IN_REVIEW;
+    if (ad.contains("PAUSED")) return PAUSED;
+    return LIVE;
+  }
+
+  /** Meta's review result on its own, independent of whether the campaign is switched on. */
+  static String review(String adEffective) {
+    String ad = adEffective == null ? "" : adEffective.toUpperCase(Locale.ROOT);
+    if (REJECTED_STATES.contains(ad)) return "rejected";
+    if (REVIEWING.contains(ad)) return "pending";
+    if (ad.isEmpty()) return null;
+    if (ad.contains("PAUSED")) return null; // paused hides the review state
+    return "approved";
+  }
+
+  /** Summary of one ad as read from Graph (fields = {@link #AD_FIELDS}). */
+  static Map<String, Object> summarize(JsonNode ad, Instant now) {
+    Map<String, Object> s = new LinkedHashMap<>();
+    String adEffective = textOrNull(ad.path("effective_status"));
+    JsonNode adset = ad.path("adset");
+    JsonNode targeting = adset.path("targeting");
+    JsonNode insight = ad.path("insights").path("data").path(0);
+    double spend = insight.path("spend").asDouble(0);
+    String endRaw = textOrNull(adset.path("end_time"));
+    Instant end = null;
+    try {
+      end = endRaw == null ? null : MetaCampaignEditService.parseInstant(endRaw);
+    } catch (IllegalArgumentException ignored) {
+      // unreadable end time — treat as open-ended
+    }
+    String campaignStatus = textOrNull(ad.path("campaign").path("status"));
+
+    s.put("phase", phase(campaignStatus, adEffective, end, spend, now));
+    s.put("review", review(adEffective));
+    s.put("reviewMessages", MetaCampaignEditService.reviewMessages(ad.path("ad_review_feedback")));
+    s.put("campaignStatus", campaignStatus);
+    s.put("adStatus", adEffective);
+    String image = textOrNull(ad.path("creative").path("image_url"));
+    s.put("thumbnailUrl", image != null ? image : textOrNull(ad.path("creative").path("thumbnail_url")));
+    s.put("placements", platforms(targeting));
+    s.put("startTime", iso(textOrNull(adset.path("start_time"))));
+    s.put("endTime", iso(endRaw));
+    long lifetime = adset.path("lifetime_budget").asLong(0);
+    s.put("budgetType", lifetime > 0 ? "lifetime" : "daily");
+    long minor = lifetime > 0 ? lifetime : adset.path("daily_budget").asLong(0);
+    s.put("budgetAmount", minor > 0 ? minor / 100.0 : null);
+    List<Double> radii = new ArrayList<>();
+    for (JsonNode l : targeting.path("geo_locations").path("custom_locations")) {
+      double r = l.path("radius").asDouble();
+      if ("mile".equalsIgnoreCase(l.path("distance_unit").asText())) r = r * 1.609344;
+      radii.add(Math.round(r * 10) / 10.0);
+    }
+    s.put("areaCount", radii.size());
+    s.put("radiusKm", radii.isEmpty() ? null : radii.get(0));
+    s.put("spend", insight.isMissingNode() ? null : spend);
+    s.put("impressions", insight.isMissingNode() ? null : insight.path("impressions").asLong(0));
+    s.put("reach", insight.isMissingNode() ? null : insight.path("reach").asLong(0));
+    return s;
+  }
+
+  /** Publisher platforms in lowercase; empty list means Meta's automatic placements. */
+  static List<String> platforms(JsonNode targeting) {
+    List<String> out = new ArrayList<>();
+    for (JsonNode p : targeting.path("publisher_platforms")) {
+      out.add(p.asText().toLowerCase(Locale.ROOT));
+    }
+    return out;
+  }
+
+  /** Summaries keyed by Meta campaign id, plus whether Meta could be read. */
+  public Map<String, Object> overview(String orgId) {
+    List<LeadStore.LaunchPlan> plans = leads.listLaunchPlans(orgId);
+    Map<String, Integer> leadCounts = leads.countLeadsByCampaign(orgId);
+    Map<String, Map<String, Object>> items = new LinkedHashMap<>();
+    Map<String, String> adToCampaign = new LinkedHashMap<>();
+    for (LeadStore.LaunchPlan p : plans) {
+      if (p.metaCampaignId() == null || p.metaCampaignId().isBlank()) continue;
+      Map<String, Object> s = new LinkedHashMap<>();
+      // Local fallback until (or unless) Meta answers.
+      s.put("phase", "active".equalsIgnoreCase(p.status()) ? LIVE : NOT_LIVE);
+      s.put("live", false);
+      s.put("leads", leadCounts.getOrDefault(p.metaCampaignId(), 0));
+      items.put(p.metaCampaignId(), s);
+      if (!p.metaCampaignId().startsWith("demo_") && p.metaAdId() != null && !p.metaAdId().isBlank()) {
+        adToCampaign.put(p.metaAdId(), p.metaCampaignId());
+      }
+    }
+
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("items", items);
+    MetaConnectionStore.Connection conn;
+    try {
+      conn = connections.findSecrets(orgId).orElse(null);
+    } catch (Exception e) {
+      conn = null;
+    }
+    if (conn == null || MetaDemoSupport.isDemoToken(conn.accessToken()) || adToCampaign.isEmpty()) {
+      out.put("live", false);
+      return out;
+    }
+    out.put("instagram", conn.igUsername() == null ? conn.igUserId() : conn.igUsername());
+    out.put("adAccountId", conn.adAccountId());
+
+    Instant now = Instant.now();
+    Map<String, JsonNode> ads = readAds(new ArrayList<>(adToCampaign.keySet()), conn.accessToken());
+    int read = 0;
+    for (var e : adToCampaign.entrySet()) {
+      JsonNode ad = ads.get(e.getKey());
+      if (ad == null) continue;
+      Map<String, Object> s = items.get(e.getValue());
+      s.putAll(summarize(ad, now));
+      s.put("live", true);
+      read++;
+    }
+    out.put("live", read > 0);
+    if (read < adToCampaign.size()) {
+      out.put(
+          "warning",
+          read == 0
+              ? "Couldn't reach Meta right now — showing what LeadOrbit saved. Try Refresh."
+              : "Some campaigns couldn't be read from Meta (deleted in Ads Manager?).");
+    }
+    return out;
+  }
+
+  /** Batched read, falling back to one-by-one so a single deleted ad doesn't hide the rest. */
+  private Map<String, JsonNode> readAds(List<String> adIds, String token) {
+    Map<String, JsonNode> out = new LinkedHashMap<>();
+    try {
+      JsonNode root = graph.getMany(adIds, token, AD_FIELDS);
+      for (String id : adIds) {
+        if (root.has(id)) out.put(id, root.get(id));
+      }
+      return out;
+    } catch (Exception batchFailed) {
+      for (String id : adIds) {
+        try {
+          out.put(id, graph.getObject(id, token, AD_FIELDS));
+        } catch (Exception ignored) {
+          // skipped — reported via the warning
+        }
+      }
+      return out;
+    }
+  }
+
+  private static String iso(String metaTime) {
+    if (metaTime == null) return null;
+    try {
+      return MetaCampaignEditService.parseInstant(metaTime).toString();
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  private static String textOrNull(JsonNode n) {
+    return n == null || n.isMissingNode() || n.isNull() || n.asText().isBlank() ? null : n.asText();
+  }
+}

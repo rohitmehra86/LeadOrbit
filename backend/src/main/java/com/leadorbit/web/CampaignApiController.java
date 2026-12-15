@@ -1,5 +1,6 @@
 package com.leadorbit.web;
 
+import com.leadorbit.meta.CampaignOverviewService;
 import com.leadorbit.meta.MetaCampaignEditService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgRole;
@@ -19,19 +20,32 @@ public class CampaignApiController {
   private final LeadStore leads;
   private final MetaCampaignEditService edits;
   private final UserStore users;
+  private final CampaignOverviewService overview;
 
   public CampaignApiController(
-      OrgAccessService access, LeadStore leads, MetaCampaignEditService edits, UserStore users) {
+      OrgAccessService access,
+      LeadStore leads,
+      MetaCampaignEditService edits,
+      UserStore users,
+      CampaignOverviewService overview) {
     this.access = access;
     this.leads = leads;
     this.edits = edits;
     this.users = users;
+    this.overview = overview;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/campaigns")
   public Map<String, Object> list(@PathVariable String orgId) {
     access.requireMembership(orgId);
     return Map.of("items", leads.listLaunchPlans(orgId));
+  }
+
+  /** Live phase, review, thumbnail, placements, schedule, spend and leads for every campaign. */
+  @GetMapping("/api/v1/orgs/{orgId}/campaigns/overview")
+  public Map<String, Object> overview(@PathVariable String orgId) {
+    access.requireMembership(orgId);
+    return overview.overview(orgId);
   }
 
   /** Live status, Meta review result, budget and copy of one published campaign. */

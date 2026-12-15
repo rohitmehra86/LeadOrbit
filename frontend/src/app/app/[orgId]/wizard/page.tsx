@@ -1121,7 +1121,7 @@ function WizardEditor({
         </div>
         <div className="flex flex-wrap gap-3">
           <Link className="btn-signal" href={campaignHref}>
-            Review, edit &amp; activate
+            Review &amp; go live
           </Link>
           <Link className="btn-ghost" href={`/app/${orgId}/leads`}>
             Open lead inbox

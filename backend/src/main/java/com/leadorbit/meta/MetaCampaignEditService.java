@@ -310,14 +310,29 @@ public class MetaCampaignEditService {
             graph.getObject(
                 adId,
                 token,
-                "status,effective_status,ad_review_feedback,preview_shareable_link,creative{id,object_story_spec}");
+                "status,effective_status,ad_review_feedback,preview_shareable_link,"
+                    + "creative{id,object_story_spec,image_url,thumbnail_url}");
         Map<String, Object> adView = new LinkedHashMap<>();
         adView.put("status", textOrNull(ad.path("status")));
         adView.put("effectiveStatus", textOrNull(ad.path("effective_status")));
         adView.put("review", reviewMessages(ad.path("ad_review_feedback")));
         adView.put("previewUrl", textOrNull(ad.path("preview_shareable_link")));
         out.put("ad", adView);
-        out.put("creative", readCopy(ad.path("creative").path("object_story_spec"), plan));
+        Map<String, Object> copy = readCopy(ad.path("creative").path("object_story_spec"), plan);
+        // Uploaded images are referenced by image_hash, so the spec has no picture URL.
+        if (copy.get("imageUrl") == null) {
+          String img = textOrNull(ad.path("creative").path("image_url"));
+          copy.put("imageUrl", img != null ? img : textOrNull(ad.path("creative").path("thumbnail_url")));
+        }
+        out.put("creative", copy);
+      }
+      if (conn.pageId() != null && !conn.pageId().isBlank()) {
+        try {
+          JsonNode page = graph.getObject(conn.pageId(), token, "name");
+          out.put("pageName", textOrNull(page.path("name")));
+        } catch (Exception ignored) {
+          // Preview falls back to a generic Page name.
+        }
       }
       out.put("live", true);
     } catch (Exception e) {

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, XCircle } from "lucide-react";
+import { formatMoney, goLiveChecklist, readyToGoLive, type CheckItem } from "@/lib/campaignPhase";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { AdPreview } from "@/components/creative/AdPreview";
@@ -36,6 +37,8 @@ type CampaignDetail = {
   createdAt?: string;
   placements?: string;
   instagram?: string | null;
+  /** Facebook Page the ad runs from (for the preview). */
+  pageName?: string | null;
   adsManagerUrl?: string | null;
   landingPageUrl?: string | null;
   startTime?: string | null;
@@ -333,6 +336,27 @@ function CampaignDetail() {
   const active = (item.status || "").toUpperCase() === "ACTIVE";
   const currency = item.budget?.currency || "INR";
   const ctaLabel = CTAS.find((c) => c.id === form.callToAction)?.label || "Sign up";
+  const budgetLabel = `${formatMoney(item.budget?.amount, currency)}${item.budget?.type === "lifetime" ? " total" : "/day"}`;
+  const checklist: CheckItem[] = goLiveChecklist({
+    hasText: Boolean(item.creative?.primaryText?.trim() && item.creative?.headline?.trim()),
+    hasMedia: Boolean(item.creative?.imageUrl) || item.creative?.kind === "video",
+    areaCount: item.audience?.locations.length ?? 0,
+    countries: item.audience?.countries.length ?? (item.geo ? 1 : 0),
+    radiusKm: item.audience?.locations[0]?.radius,
+    budgetAmount: item.budget?.amount,
+    budgetLabel,
+    startTime: item.startTime,
+    endTime: item.endTime,
+    placements: item.placements,
+    instagram: item.instagram,
+    reviewState: item.ad?.effectiveStatus,
+    reviewMessages: item.ad?.review?.length ?? 0,
+    unsavedChanges: hasChanges,
+  });
+  const ready = readyToGoLive(checklist);
+  const goLiveSummary = `Spends up to ${budgetLabel} on ${item.placements || "Facebook"}${
+    item.endTime ? ` until ${fmtDate(item.endTime)}` : " until you pause it"
+  }. Meta reviews the ad first (usually within 24 hours); delivery starts after approval. You can pause any time.`;
   const field = (k: keyof typeof form) => ({
     value: form[k],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
@@ -368,8 +392,14 @@ function CampaignDetail() {
                   Pause
                 </button>
               ) : (
-                <button type="button" className="btn-signal" disabled={busy} onClick={() => setConfirmActivate(true)}>
-                  Activate
+                <button
+                  type="button"
+                  className="btn-signal"
+                  disabled={busy || !ready}
+                  title={ready ? "" : "Fix the items in “Before you go live” first"}
+                  onClick={() => setConfirmActivate(true)}
+                >
+                  Go live
                 </button>
               )
             ) : null}
@@ -385,7 +415,7 @@ function CampaignDetail() {
           <p className="mt-1">
             {item.demo
               ? "Connect a real Meta account to publish for real. You can still try editing below."
-              : "Check the ad below, edit anything you like, then press Activate. Meta reviews new ads, usually within 24 hours."}
+              : "Check the ad below, edit anything you like, then press Go live. Meta reviews new ads, usually within 24 hours."}
           </p>
         </div>
       ) : null}
@@ -432,6 +462,56 @@ function CampaignDetail() {
             ))}
           </ul>
         </div>
+      ) : null}
+
+      {!active && !item.demo ? (
+        <section className="panel p-4 sm:p-5" aria-labelledby="golive-title">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 id="golive-title" className="section-title">
+                Before you go live
+              </h2>
+              <p className="muted mt-0.5">
+                The ad is on Meta but paused — nothing is spending. Check these, edit below if needed, then go live.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-signal"
+              disabled={busy || !ready}
+              onClick={() => setConfirmActivate(true)}
+            >
+              {ready ? "Go live" : "Fix items to go live"}
+            </button>
+          </div>
+          <ul className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {checklist.map((c) => (
+              <li
+                key={c.id}
+                className={
+                  "flex gap-2.5 rounded-lg border px-3 py-2.5 text-sm " +
+                  (c.status === "bad"
+                    ? "border-danger/30 bg-danger-soft"
+                    : c.status === "warn"
+                      ? "border-amber-300 bg-amber-50"
+                      : "border-slate-line bg-white")
+                }
+              >
+                {c.status === "ok" ? (
+                  <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" aria-label="OK" />
+                ) : c.status === "warn" ? (
+                  <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-600" aria-label="Check" />
+                ) : (
+                  <XCircle size={18} className="mt-0.5 shrink-0 text-danger" aria-label="Needs fixing" />
+                )}
+                <span className="min-w-0">
+                  <span className="block font-semibold text-ink">{c.label}</span>
+                  <span className="block text-slate-mute">{c.detail}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,400px)]">
@@ -559,7 +639,7 @@ function CampaignDetail() {
 
         <aside className="min-w-0 space-y-3 xl:sticky xl:top-20">
           <AdPreview
-            pageName="Your Page"
+            pageName={item.pageName || "Your Page"}
             primaryText={form.primaryText}
             headline={form.headline}
             callToAction={ctaLabel}
@@ -592,9 +672,9 @@ function CampaignDetail() {
 
       <ConfirmDialog
         open={confirmActivate}
-        title="Activate this campaign?"
-        body="Meta starts delivering the ad (after review) and charges your connected ad account up to the budget shown."
-        confirmLabel="Activate campaign"
+        title="Go live on Meta?"
+        body={goLiveSummary}
+        confirmLabel="Go live"
         busy={busy}
         onCancel={() => setConfirmActivate(false)}
         onConfirm={() => void setStatus("ACTIVE")}

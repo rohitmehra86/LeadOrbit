@@ -558,6 +558,18 @@ public class MetaLaunchService {
         connections
             .findSecrets(orgId)
             .orElseThrow(() -> new IllegalStateException("Meta not connected"));
+    if ("ACTIVE".equals(normalized)) {
+      // The ad set and ad are created PAUSED too; a campaign switched on alone never delivers.
+      // Turn them on first so the campaign is the single switch that controls spend.
+      var plan = leads.findLaunchPlan(orgId, metaCampaignId).orElse(Map.of());
+      for (String child : new String[] {"metaAdsetId", "metaAdId"}) {
+        Object id = plan.get(child);
+        if (id != null && !String.valueOf(id).isBlank()) {
+          graph.updateObject(String.valueOf(id), conn.accessToken(), Map.of("status", "ACTIVE"));
+        }
+      }
+    }
+    // Pausing only the campaign is enough to stop all spend underneath it.
     graph.updateObject(
         metaCampaignId, conn.accessToken(), Map.of("status", normalized));
     leads.updateLaunchPlanStatus(
