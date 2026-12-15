@@ -156,7 +156,7 @@ export default function DashboardPage() {
             ) : (
               <Insight
                 title="Generate creatives"
-                body="AI Studio can draft Meta-safe copy from your property details."
+                body="Creative Studio can draft Meta-safe copy from your property details."
                 href={`/app/${orgId}/studio`}
               />
             )}

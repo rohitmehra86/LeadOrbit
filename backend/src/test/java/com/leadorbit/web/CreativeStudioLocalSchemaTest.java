@@ -83,6 +83,39 @@ class CreativeStudioLocalSchemaTest {
     assertThat(listed.path("items")).hasSize(1);
     mvc.perform(get(base + "/images/jobs").header("Authorization", auth)).andExpect(status().isOk());
 
+    JsonNode overview =
+        json(mvc.perform(get(base + "/overview").header("Authorization", auth)).andExpect(status().isOk()));
+    assertThat(overview.path("providers").path("geminiVideoConfigured").isBoolean()).isTrue();
+    assertThat(overview.path("providers").path("heygenConfigured").isBoolean()).isTrue();
+    assertThat(overview.path("providers").path("ffmpegConfigured").isBoolean()).isTrue();
+    assertThat(overview.path("recentAssets").isArray()).isTrue();
+
+    JsonNode creators =
+        json(mvc.perform(get(base + "/creators").header("Authorization", auth)).andExpect(status().isOk()));
+    assertThat(creators.path("items").isArray()).isTrue();
+
+    JsonNode createdCreator =
+        json(
+            mvc.perform(
+                    post(base + "/creators")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            """
+                            {"displayName":"Priya","consentAccepted":true,"language":"en",
+                             "consentText":"I own this likeness"}
+                            """))
+                .andExpect(status().isOk()));
+    assertThat(createdCreator.path("creator").path("id").asText()).isNotBlank();
+    assertThat(createdCreator.path("creator").path("status").asText()).isNotBlank();
+
+    mvc.perform(
+            post(base + "/videos/jobs")
+                .header("Authorization", auth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"script\":\"Tour this 2BHK in Pune\",\"durationSec\":15}"))
+        .andExpect(status().is4xxClientError());
+
     String ai = "/api/v1/orgs/" + org + "/ai";
     mvc.perform(get(ai + "/usage").header("Authorization", auth)).andExpect(status().isOk());
     mvc.perform(get(ai + "/models").header("Authorization", auth)).andExpect(status().isOk());
