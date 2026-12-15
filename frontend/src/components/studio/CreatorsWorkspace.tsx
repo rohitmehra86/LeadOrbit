@@ -1,0 +1,382 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { api, ApiError } from "@/lib/api";
+import type { Property } from "@/lib/types";
+import type { AiJob, Creator } from "./types";
+import { fileToBase64 } from "./types";
+import { ErrorBanner } from "@/components/ui";
+
+type Props = {
+  orgId: string;
+  token: string;
+  properties: Property[];
+  heygenConfigured: boolean | null;
+};
+
+export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }: Props) {
+  const [items, setItems] = useState<Creator[]>([]);
+  const [displayName, setDisplayName] = useState("");
+  const [description, setDescription] = useState("");
+  const [language, setLanguage] = useState("en");
+  const [voiceId, setVoiceId] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [photoUrl, setPhotoUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [propertyId, setPropertyId] = useState("");
+  const [script, setScript] = useState("");
+  const [job, setJob] = useState<AiJob | null>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+
+  const reload = useCallback(async () => {
+    const res = await api<{ items: Creator[]; heygenConfigured?: boolean }>(
+      `/api/v1/orgs/${orgId}/creative-studio/creators`,
+      { token },
+    );
+    setItems(res.items || []);
+  }, [orgId, token]);
+
+  useEffect(() => {
+    void reload().catch(() => setItems([]));
+  }, [reload]);
+
+  useEffect(() => {
+    if (!job || !token) return;
+    if (job.status === "completed" || job.status === "failed") return;
+    const t = setInterval(() => {
+      api<AiJob>(`/api/v1/orgs/${orgId}/creative-studio/images/jobs/${job.id}`, { token })
+        .then((j) => {
+          setJob(j);
+          if (j.status === "completed") {
+            try {
+              const result = JSON.parse(j.resultJson || "{}") as { url?: string };
+              if (result.url) setPreviewUrl(result.url);
+            } catch {
+              /* ignore */
+            }
+            void reload();
+            setNote("Job completed");
+          }
+          if (j.status === "failed") setError(j.errorMessage || "Job failed");
+        })
+        .catch(() => undefined);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [job, token, orgId, reload]);
+
+  async function uploadReference(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const file = fd.get("file");
+    if (!(file instanceof File) || !file.size) {
+      setError("Choose a consenting creator photo or short video still");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const dataBase64 = await fileToBase64(file);
+      const data = await api<{ url?: string }>(`/api/v1/orgs/${orgId}/media/upload`, {
+        method: "POST",
+        token,
+        body: {
+          filename: file.name,
+          contentType: file.type || "image/jpeg",
+          folder: "ai-creators",
+          dataBase64,
+        },
+        timeoutMs: 60000,
+      });
+      if (!data.url) throw new Error("Upload returned no URL");
+      setPhotoUrl(data.url);
+      setNote("Reference media uploaded to private storage");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function registerCreator() {
+    if (!displayName.trim()) {
+      setError("Creator name is required");
+      return;
+    }
+    if (!consent) {
+      setError("Explicit likeness consent is required");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ creator: Creator; job?: AiJob; note?: string }>(
+        `/api/v1/orgs/${orgId}/creative-studio/creators`,
+        {
+          method: "POST",
+          token,
+          body: {
+            displayName,
+            description,
+            language,
+            voiceId: voiceId || undefined,
+            profilePhotoUrl: photoUrl || undefined,
+            referenceMediaUrl: photoUrl || undefined,
+            consentAccepted: true,
+            consentText:
+              "I confirm I own or have written permission to create and use this likeness as an AI avatar for marketing.",
+          },
+        },
+      );
+      if (res.job) setJob(res.job);
+      setNote(res.note || `Creator ${res.creator.displayName} saved (${res.creator.status})`);
+      setDisplayName("");
+      setDescription("");
+      setConsent(false);
+      await reload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not register creator");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    setBusy(true);
+    try {
+      await api(`/api/v1/orgs/${orgId}/creative-studio/creators/${id}/revoke`, {
+        method: "POST",
+        token,
+        body: {},
+      });
+      setNote("Creator consent revoked");
+      await reload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Revoke failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function generatePresenterVideo() {
+    if (!selectedId) {
+      setError("Select a ready creator");
+      return;
+    }
+    if (!script.trim()) {
+      setError("Script is required");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setPreviewUrl("");
+    try {
+      const j = await api<AiJob>(
+        `/api/v1/orgs/${orgId}/creative-studio/creators/${selectedId}/videos/jobs`,
+        {
+          method: "POST",
+          token,
+          body: {
+            script,
+            propertyId: propertyId || undefined,
+            aspectRatio: "9:16",
+            idempotencyKey: `${orgId}-av-${Date.now()}`,
+          },
+        },
+      );
+      setJob(j);
+      setNote("Avatar video queued via HeyGen");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Avatar video failed to queue");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const property = properties.find((p) => p.id === propertyId);
+
+  return (
+    <div className="space-y-4">
+      {heygenConfigured === false ? (
+        <div className="panel space-y-2 p-4">
+          <p className="font-semibold">HeyGen not configured</p>
+          <p className="text-sm text-ink-mute">
+            Creators can be registered with consent records locally. Set{" "}
+            <code className="rounded bg-mist px-1">HEYGEN_API_KEY</code> on the server to provision
+            avatars and generate presenter videos.
+          </p>
+        </div>
+      ) : null}
+      {error ? <ErrorBanner message={error} /> : null}
+      {note ? (
+        <p className="rounded-xl bg-mist/80 px-4 py-2 text-sm font-semibold text-signal-dim">{note}</p>
+      ) : null}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="panel space-y-3 p-4">
+          <h3 className="font-display text-base font-semibold">Register authorised creator</h3>
+          <p className="text-xs text-ink-mute">
+            Only upload likenesses you own or have written permission to use. Third-party faces without
+            consent are not allowed.
+          </p>
+          <input
+            className="field"
+            placeholder="Creator name"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+          <textarea
+            className="field min-h-[70px]"
+            placeholder="Short description / role"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <select className="field" value={language} onChange={(e) => setLanguage(e.target.value)}>
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+            </select>
+            <input
+              className="field"
+              placeholder="Voice ID (optional)"
+              value={voiceId}
+              onChange={(e) => setVoiceId(e.target.value)}
+            />
+          </div>
+          <form className="space-y-2" onSubmit={uploadReference}>
+            <p className="label">Reference photo / still</p>
+            <input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/*" className="text-xs" />
+            <button type="submit" className="btn-ghost w-full" disabled={busy}>
+              Upload reference
+            </button>
+          </form>
+          {photoUrl ? (
+            <p className="truncate text-xs text-ink-mute">Uploaded: {photoUrl}</p>
+          ) : null}
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+            />
+            <span>
+              I confirm I own this likeness or have written authorisation to create and use an AI
+              avatar for marketing. I understand consent can be revoked.
+            </span>
+          </label>
+          <button
+            type="button"
+            className="btn-signal w-full"
+            disabled={busy || !consent}
+            onClick={() => void registerCreator()}
+          >
+            Create AI Creator
+          </button>
+        </section>
+
+        <section className="panel space-y-3 p-4">
+          <h3 className="font-display text-base font-semibold">Registered creators</h3>
+          {items.length ? (
+            <ul className="space-y-2">
+              {items.map((c) => (
+                <li
+                  key={c.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink/10 px-3 py-2 text-sm"
+                >
+                  <button
+                    type="button"
+                    className="text-left"
+                    onClick={() => setSelectedId(c.id)}
+                  >
+                    <span className="font-semibold">{c.displayName}</span>
+                    <span className="block text-xs text-ink-mute">
+                      {c.status}
+                      {c.language ? ` · ${c.language}` : ""}
+                      {selectedId === c.id ? " · selected" : ""}
+                    </span>
+                  </button>
+                  {c.status !== "revoked" ? (
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-danger"
+                      disabled={busy}
+                      onClick={() => void revoke(c.id)}
+                    >
+                      Revoke
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-ink-mute">No creators registered for this organisation.</p>
+          )}
+        </section>
+      </div>
+
+      <section className="panel space-y-3 p-4">
+        <h3 className="font-display text-base font-semibold">Generate presenter video</h3>
+        <div className="grid gap-3 md:grid-cols-2">
+          <select
+            className="field"
+            value={selectedId}
+            onChange={(e) => setSelectedId(e.target.value)}
+          >
+            <option value="">Select creator</option>
+            {items
+              .filter((c) => c.status !== "revoked")
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.displayName} ({c.status})
+                </option>
+              ))}
+          </select>
+          <select
+            className="field"
+            value={propertyId}
+            onChange={(e) => setPropertyId(e.target.value)}
+          >
+            <option value="">Property (optional)</option>
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <textarea
+          className="field min-h-[100px]"
+          placeholder={
+            property
+              ? `Script for ${property.name} using verified facts only…`
+              : "Presenter script…"
+          }
+          value={script}
+          onChange={(e) => setScript(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn-signal"
+          disabled={busy || heygenConfigured === false}
+          onClick={() => void generatePresenterVideo()}
+        >
+          Generate with AI Creator
+        </button>
+        {job ? (
+          <div className="rounded-lg bg-mist/80 p-3 text-sm">
+            <p className="font-semibold">
+              {job.jobType || "job"} · {job.status} · {job.progress}%
+            </p>
+            {job.errorMessage ? <p className="text-danger">{job.errorMessage}</p> : null}
+          </div>
+        ) : null}
+        {previewUrl ? (
+          <video className="max-h-[420px] w-full rounded-xl bg-black" src={previewUrl} controls playsInline />
+        ) : null}
+      </section>
+    </div>
+  );
+}
