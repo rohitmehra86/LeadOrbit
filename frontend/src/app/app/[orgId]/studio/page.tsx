@@ -37,7 +37,7 @@ export default function StudioPage() {
   const { token } = useAuth();
   const [workspace, setWorkspace] = useState<StudioWorkspace>("home");
   const [aiReady, setAiReady] = useState<boolean | null>(null);
-  const [falConfigured, setFalConfigured] = useState<boolean | null>(null);
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [heygenConfigured, setHeygenConfigured] = useState<boolean | null>(null);
   const [overview, setOverview] = useState<StudioOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
@@ -79,7 +79,7 @@ export default function StudioPage() {
         token,
       });
       setOverview(ov);
-      setFalConfigured(ov.providers?.falConfigured ?? null);
+      setGeminiConfigured(ov.providers?.geminiVideoConfigured ?? null);
       setHeygenConfigured(ov.providers?.heygenConfigured ?? null);
       if (ov.usage) setUsage(ov.usage);
       if (typeof ov.providers?.openaiConfigured === "boolean") {
@@ -479,7 +479,7 @@ export default function StudioPage() {
           token={token}
           properties={properties}
           campaigns={campaigns}
-          falConfigured={falConfigured}
+          geminiConfigured={geminiConfigured}
           onAssetCreated={() => {
             void reloadAssets();
             void reloadOverview();
