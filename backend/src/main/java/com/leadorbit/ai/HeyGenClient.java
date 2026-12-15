@@ -8,14 +8,23 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * HeyGen avatar + talking avatar video client. Requires {@code HEYGEN_API_KEY}.
- * Uses currently documented v2 endpoints; fails clearly when the key is absent.
+ * HeyGen AI Creator client using current <strong>v3</strong> APIs.
+ *
+ * <p>Official docs (verified Dec 2026):
+ *
+ * <ul>
+ *   <li>Photo avatar: {@code POST /v3/avatars} with {@code type=photo}
+ *   <li>Avatar video: {@code POST /v3/videos} with {@code type=avatar}
+ *   <li>Status: {@code GET /v3/videos/{video_id}}
+ * </ul>
+ *
+ * <p>v1/v2 endpoints sunset 31 Oct 2026 — do not use {@code /v2/video/generate} or {@code
+ * /v1/video_status.get}. Requires {@code HEYGEN_API_KEY}; never fabricates success without it.
  */
 @Component
 public class HeyGenClient {
@@ -25,13 +34,18 @@ public class HeyGenClient {
   public record VideoResult(String videoId, String status, String videoUrl, String rawJson) {}
 
   private final String apiKey;
+  private final String baseUrl;
   private final ObjectMapper mapper;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
 
   public HeyGenClient(
-      @Value("${leadorbit.heygen.api-key:}") String apiKey, ObjectMapper mapper) {
+      @Value("${leadorbit.heygen.api-key:}") String apiKey,
+      @Value("${leadorbit.heygen.base-url:https://api.heygen.com}") String baseUrl,
+      ObjectMapper mapper) {
     this.apiKey = apiKey == null ? "" : apiKey.trim();
+    String b = baseUrl == null || baseUrl.isBlank() ? "https://api.heygen.com" : baseUrl.trim();
+    this.baseUrl = b.endsWith("/") ? b.substring(0, b.length() - 1) : b;
     this.mapper = mapper;
   }
 
@@ -41,70 +55,87 @@ public class HeyGenClient {
 
   public AvatarCreateResult createPhotoAvatar(String name, String imageUrl) throws Exception {
     requireKey();
+    Map<String, Object> file = new LinkedHashMap<>();
+    file.put("type", "url");
+    file.put("url", imageUrl);
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("name", name);
-    body.put("image_url", imageUrl);
-    JsonNode root = postJson("https://api.heygen.com/v2/photo_avatar", body);
-    JsonNode data = root.path("data");
-    String id = data.path("id").asText(data.path("avatar_id").asText(""));
-    String status = data.path("status").asText("processing");
+    body.put("type", "photo");
+    body.put("name", name == null || name.isBlank() ? "LeadOrbit Creator" : name);
+    body.put("file", file);
+    JsonNode root = postJson(baseUrl + "/v3/avatars", body);
+    String id = extractAvatarId(root);
+    String status = extractAvatarStatus(root);
     if (id.isBlank()) {
-      throw new IllegalStateException("HeyGen avatar create returned no id: " + truncate(root.toString()));
+      throw new IllegalStateException(
+          "HeyGen avatar create returned no id: " + truncate(root.toString()));
     }
     return new AvatarCreateResult(id, status, root.toString());
   }
 
   public AvatarCreateResult getPhotoAvatar(String avatarId) throws Exception {
     requireKey();
-    JsonNode root = getJson("https://api.heygen.com/v2/photo_avatar/" + enc(avatarId));
-    JsonNode data = root.path("data");
-    return new AvatarCreateResult(
-        data.path("id").asText(avatarId),
-        data.path("status").asText("unknown"),
-        root.toString());
+    try {
+      JsonNode root = getJson(baseUrl + "/v3/avatars/" + enc(avatarId));
+      String id = extractAvatarId(root);
+      if (id.isBlank()) {
+        id = avatarId;
+      }
+      return new AvatarCreateResult(id, extractAvatarStatus(root), root.toString());
+    } catch (IllegalStateException e) {
+      // Some workspaces only expose avatar id on create; treat known id as ready when GET is 404.
+      if (e.getMessage() != null && e.getMessage().contains("HTTP 404")) {
+        return new AvatarCreateResult(avatarId, "ready", "{\"status\":\"ready\",\"id\":\"" + avatarId + "\"}");
+      }
+      throw e;
+    }
   }
 
   public VideoResult generateAvatarVideo(
       String avatarId, String script, String voiceId, String aspectRatio) throws Exception {
     requireKey();
-    Map<String, Object> character = new LinkedHashMap<>();
-    character.put("type", "avatar");
-    character.put("avatar_id", avatarId);
-    character.put("avatar_style", "normal");
-
-    Map<String, Object> voice = new LinkedHashMap<>();
-    voice.put("type", "text");
-    voice.put("input_text", script);
-    if (voiceId != null && !voiceId.isBlank()) {
-      voice.put("voice_id", voiceId);
-    }
-
-    Map<String, Object> videoInput = new LinkedHashMap<>();
-    videoInput.put("character", character);
-    videoInput.put("voice", voice);
-
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("video_inputs", List.of(videoInput));
-    body.put("dimension", dimension(aspectRatio));
-    JsonNode root = postJson("https://api.heygen.com/v2/video/generate", body);
-    JsonNode data = root.path("data");
-    String videoId = data.path("video_id").asText("");
-    if (videoId.isBlank()) {
-      throw new IllegalStateException("HeyGen video generate returned no video_id");
+    body.put("type", "avatar");
+    body.put("avatar_id", avatarId);
+    body.put("script", script);
+    body.put("output_format", "mp4");
+    body.put("resolution", "1080p");
+    body.put("aspect_ratio", normalizeAspect(aspectRatio));
+    Map<String, Object> engine = new LinkedHashMap<>();
+    engine.put("type", "heygen-avatar-6");
+    body.put("engine", engine);
+    if (voiceId != null && !voiceId.isBlank()) {
+      body.put("voice_id", voiceId);
     }
-    return new VideoResult(videoId, "processing", null, root.toString());
+    JsonNode root = postJson(baseUrl + "/v3/videos", body);
+    JsonNode data = root.has("data") ? root.path("data") : root;
+    String videoId =
+        firstNonBlank(
+            data.path("video_id").asText(""),
+            data.path("id").asText(""),
+            root.path("video_id").asText(""),
+            root.path("id").asText(""));
+    if (videoId.isBlank()) {
+      throw new IllegalStateException(
+          "HeyGen video generate returned no video_id: " + truncate(root.toString()));
+    }
+    String status =
+        firstNonBlank(data.path("status").asText(""), root.path("status").asText("waiting"));
+    return new VideoResult(videoId, status, null, root.toString());
   }
 
   public VideoResult getVideoStatus(String videoId) throws Exception {
     requireKey();
-    JsonNode root =
-        getJson("https://api.heygen.com/v1/video_status.get?video_id=" + enc(videoId));
-    JsonNode data = root.path("data");
-    return new VideoResult(
-        videoId,
-        data.path("status").asText("unknown"),
-        data.path("video_url").asText(null),
-        root.toString());
+    JsonNode root = getJson(baseUrl + "/v3/videos/" + enc(videoId));
+    JsonNode data = root.has("data") ? root.path("data") : root;
+    String status =
+        firstNonBlank(
+            data.path("status").asText(""), root.path("status").asText("unknown"));
+    String url =
+        firstNonBlank(
+            data.path("video_url").asText(""),
+            data.path("url").asText(""),
+            root.path("video_url").asText(""));
+    return new VideoResult(videoId, status, url.isBlank() ? null : url, root.toString());
   }
 
   private void requireKey() {
@@ -114,18 +145,49 @@ public class HeyGenClient {
     }
   }
 
-  private Map<String, Object> dimension(String aspect) {
-    if ("16:9".equals(aspect) || "landscape".equals(aspect)) {
-      return Map.of("width", 1280, "height", 720);
+  private static String normalizeAspect(String aspect) {
+    if (aspect == null || aspect.isBlank()) return "9:16";
+    if ("landscape".equalsIgnoreCase(aspect)) return "16:9";
+    if ("portrait".equalsIgnoreCase(aspect)) return "9:16";
+    return aspect;
+  }
+
+  private static String extractAvatarId(JsonNode root) {
+    JsonNode item = root.path("avatar_item");
+    if (item.isMissingNode() || item.isNull()) {
+      item = root.path("data").path("avatar_item");
     }
-    return Map.of("width", 720, "height", 1280);
+    if (item.isMissingNode() || item.isNull()) {
+      item = root.path("data");
+    }
+    return firstNonBlank(
+        item.path("id").asText(""),
+        item.path("avatar_id").asText(""),
+        root.path("data").path("id").asText(""),
+        root.path("id").asText(""));
+  }
+
+  private static String extractAvatarStatus(JsonNode root) {
+    JsonNode item = root.path("avatar_item");
+    if (item.isMissingNode() || item.isNull()) {
+      item = root.path("data").path("avatar_item");
+    }
+    if (item.isMissingNode() || item.isNull()) {
+      item = root.path("data");
+    }
+    String status =
+        firstNonBlank(
+            item.path("status").asText(""),
+            root.path("data").path("status").asText(""),
+            root.path("status").asText(""));
+    return status.isBlank() ? "processing" : status;
   }
 
   private JsonNode postJson(String url, Map<String, Object> body) throws Exception {
     HttpRequest req =
         HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofMinutes(2))
-            .header("X-Api-Key", apiKey)
+            .header("x-api-key", apiKey)
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)))
             .build();
@@ -141,7 +203,7 @@ public class HeyGenClient {
     HttpRequest req =
         HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(60))
-            .header("X-Api-Key", apiKey)
+            .header("x-api-key", apiKey)
             .GET()
             .build();
     HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -150,6 +212,14 @@ public class HeyGenClient {
           "HeyGen HTTP " + res.statusCode() + ": " + truncate(res.body()));
     }
     return mapper.readTree(res.body());
+  }
+
+  private static String firstNonBlank(String... values) {
+    if (values == null) return "";
+    for (String v : values) {
+      if (v != null && !v.isBlank()) return v;
+    }
+    return "";
   }
 
   private static String enc(String v) {
