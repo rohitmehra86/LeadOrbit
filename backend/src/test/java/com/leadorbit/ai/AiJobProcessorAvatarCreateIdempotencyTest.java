@@ -45,6 +45,7 @@ class AiJobProcessorAvatarCreateIdempotencyTest {
   @Mock CreativeAssetStore creatives;
   @Mock AiCreatorStore creators;
   @Mock AiUsageStore usage;
+  @Mock VideoComposeWorker composeWorker;
 
   ObjectMapper mapper = new ObjectMapper();
   AiJobProcessor processor;
@@ -54,7 +55,17 @@ class AiJobProcessorAvatarCreateIdempotencyTest {
   void setUp() {
     processor =
         new AiJobProcessor(
-            jobs, gateway, geminiVideo, heygen, composer, storage, creatives, creators, usage, mapper);
+            jobs,
+            gateway,
+            geminiVideo,
+            heygen,
+            composer,
+            storage,
+            creatives,
+            creators,
+            usage,
+            composeWorker,
+            mapper);
     partialJson.set(null);
     org.mockito.Mockito.lenient()
         .doAnswer(
