@@ -18,6 +18,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * In-memory rate limits for public lead capture and sensitive AI/credential/media write paths.
  * Per-instance only — pair with edge limits in production.
+ *
+ * <p>GET job-status polls ({@code /creative-studio/.../jobs/{id}}) are intentionally excluded so
+ * Studio polling is not failed by this filter. Edge (Cloudflare) challenges on those paths must be
+ * handled with backoff in the UI / a narrow Cloudflare Skip rule — not by failing the AI job.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 20)
@@ -32,6 +36,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     String path = request.getRequestURI();
     if (path == null) return true;
     if (path.startsWith("/api/v1/public/")) return false;
+    // Do not rate-limit authenticated job status GETs (Studio polls).
     if (!"POST".equalsIgnoreCase(request.getMethod())
         && !"PUT".equalsIgnoreCase(request.getMethod())) {
       return true;

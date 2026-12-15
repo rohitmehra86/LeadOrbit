@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { startJobPoller } from "@/lib/jobPoll";
 import type { Campaign, Property } from "@/lib/types";
 import type { AiJob } from "./types";
 import { VIDEO_TYPES } from "./types";
@@ -43,34 +44,42 @@ export function VideosWorkspace({
   useEffect(() => {
     if (!job || !token) return;
     if (job.status === "completed" || job.status === "failed") return;
-    const t = setInterval(() => {
-      api<AiJob>(`/api/v1/orgs/${orgId}/creative-studio/videos/jobs/${job.id}`, { token })
-        .then((j) => {
-          setJob(j);
-          if (j.status === "completed") {
-            try {
-              const result = JSON.parse(j.resultJson || "{}") as {
-                url?: string;
-                estimatedCostUsd?: number;
-              };
-              if (result.url) setPreviewUrl(result.url);
-              setNote(
-                result.estimatedCostUsd != null
-                  ? `Video ready · est. $${result.estimatedCostUsd.toFixed(3)}`
-                  : "Video ready",
-              );
-              onAssetCreated?.();
-            } catch {
-              setNote("Video job completed");
-            }
+    const stop = startJobPoller<AiJob>({
+      path: `/api/v1/orgs/${orgId}/creative-studio/videos/jobs/${job.id}`,
+      token,
+      baseMs: 4000,
+      maxMs: 45_000,
+      onJob: (j) => {
+        setJob(j);
+        if (j.status === "completed") {
+          try {
+            const result = JSON.parse(j.resultJson || "{}") as {
+              url?: string;
+              estimatedCostUsd?: number;
+            };
+            if (result.url) setPreviewUrl(result.url);
+            setNote(
+              result.estimatedCostUsd != null
+                ? `Video ready · est. $${result.estimatedCostUsd.toFixed(3)}`
+                : "Video ready",
+            );
+            onAssetCreated?.();
+          } catch {
+            setNote("Video job completed");
           }
-          if (j.status === "failed") {
-            setError(j.errorMessage || "Video generation failed");
-          }
-        })
-        .catch(() => undefined);
-    }, 3000);
-    return () => clearInterval(t);
+        }
+        if (j.status === "failed") {
+          setError(j.errorMessage || "Video generation failed");
+        }
+      },
+      onTransientError: (err) => {
+        // Edge 429 / Cloudflare HTML must not mark the Gemini job failed.
+        if (err.cloudflareChallenge || err.status === 429) {
+          setNote("Waiting on edge rate limit — generation still running; retrying…");
+        }
+      },
+    });
+    return stop;
   }, [job, token, orgId, onAssetCreated]);
 
   async function draftScript() {

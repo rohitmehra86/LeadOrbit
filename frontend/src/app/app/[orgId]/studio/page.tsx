@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Campaign, Property } from "@/lib/types";
+import { startJobPoller } from "@/lib/jobPoll";
 import { parseStudioWorkspace, studioWorkspaceHref } from "@/lib/studioWorkspace";
 import { ErrorBanner, PageHeader } from "@/components/ui";
 import { StudioHome } from "@/components/studio/StudioHome";
@@ -130,14 +131,15 @@ export default function StudioPage() {
   useEffect(() => {
     if (!job || !token) return;
     if (job.status === "completed" || job.status === "failed") return;
-    const t = setInterval(() => {
-      api<AiJob & { assetId?: string }>(
-        `/api/v1/orgs/${orgId}/creative-studio/images/jobs/${job.id}`,
-        { token },
-      )
-        .then(async (j) => {
-          setJob(j);
-          if (j.status === "completed") {
+    const stop = startJobPoller<AiJob & { assetId?: string }>({
+      path: `/api/v1/orgs/${orgId}/creative-studio/images/jobs/${job.id}`,
+      token,
+      baseMs: 3500,
+      maxMs: 45_000,
+      onJob: (j) => {
+        setJob(j);
+        if (j.status === "completed") {
+          void (async () => {
             try {
               const result = JSON.parse(j.resultJson || "{}") as {
                 url?: string;
@@ -176,13 +178,18 @@ export default function StudioPage() {
             } catch {
               /* ignore */
             }
-          } else if (j.status === "failed") {
-            setError(j.errorMessage || "Image generation failed");
-          }
-        })
-        .catch(() => undefined);
-    }, 2500);
-    return () => clearInterval(t);
+          })();
+        } else if (j.status === "failed") {
+          setError(j.errorMessage || "Image generation failed");
+        }
+      },
+      onTransientError: (err) => {
+        if (err.cloudflareChallenge || err.status === 429) {
+          setNote("Waiting on edge rate limit — image job still running; retrying…");
+        }
+      },
+    });
+    return stop;
   }, [
     job,
     token,

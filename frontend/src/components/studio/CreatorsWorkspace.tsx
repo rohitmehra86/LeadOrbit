@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
+import { startJobPoller } from "@/lib/jobPoll";
 import type { Property } from "@/lib/types";
 import type { AiJob, Creator } from "./types";
 import { fileToBase64 } from "./types";
@@ -46,25 +47,32 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
   useEffect(() => {
     if (!job || !token) return;
     if (job.status === "completed" || job.status === "failed") return;
-    const t = setInterval(() => {
-      api<AiJob>(`/api/v1/orgs/${orgId}/creative-studio/videos/jobs/${job.id}`, { token })
-        .then((j) => {
-          setJob(j);
-          if (j.status === "completed") {
-            try {
-              const result = JSON.parse(j.resultJson || "{}") as { url?: string };
-              if (result.url) setPreviewUrl(result.url);
-            } catch {
-              /* ignore */
-            }
-            void reload();
-            setNote("Job completed");
+    const stop = startJobPoller<AiJob>({
+      path: `/api/v1/orgs/${orgId}/creative-studio/videos/jobs/${job.id}`,
+      token,
+      baseMs: 4000,
+      maxMs: 45_000,
+      onJob: (j) => {
+        setJob(j);
+        if (j.status === "completed") {
+          try {
+            const result = JSON.parse(j.resultJson || "{}") as { url?: string };
+            if (result.url) setPreviewUrl(result.url);
+          } catch {
+            /* ignore */
           }
-          if (j.status === "failed") setError(j.errorMessage || "Job failed");
-        })
-        .catch(() => undefined);
-    }, 3000);
-    return () => clearInterval(t);
+          void reload();
+          setNote("Job completed");
+        }
+        if (j.status === "failed") setError(j.errorMessage || "Job failed");
+      },
+      onTransientError: (err) => {
+        if (err.cloudflareChallenge || err.status === 429) {
+          setNote("Waiting on edge rate limit — job still running; retrying…");
+        }
+      },
+    });
+    return stop;
   }, [job, token, orgId, reload]);
 
   async function uploadReference(e: FormEvent<HTMLFormElement>) {
