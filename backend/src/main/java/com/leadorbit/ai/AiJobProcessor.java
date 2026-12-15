@@ -23,7 +23,7 @@ public class AiJobProcessor {
 
   private final AiJobStore jobs;
   private final ProviderAiGateway gateway;
-  private final FalAiClient fal;
+  private final GeminiVideoClient geminiVideo;
   private final HeyGenClient heygen;
   private final SupabaseStorageService storage;
   private final CreativeAssetStore creatives;
@@ -34,7 +34,7 @@ public class AiJobProcessor {
   public AiJobProcessor(
       AiJobStore jobs,
       ProviderAiGateway gateway,
-      FalAiClient fal,
+      GeminiVideoClient geminiVideo,
       HeyGenClient heygen,
       SupabaseStorageService storage,
       CreativeAssetStore creatives,
@@ -43,7 +43,7 @@ public class AiJobProcessor {
       ObjectMapper mapper) {
     this.jobs = jobs;
     this.gateway = gateway;
-    this.fal = fal;
+    this.geminiVideo = geminiVideo;
     this.heygen = heygen;
     this.storage = storage;
     this.creatives = creatives;
@@ -102,7 +102,6 @@ public class AiJobProcessor {
     JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
     String prompt = input.path("prompt").asText("");
     String size = input.path("size").asText("1024x1024");
-    String aspect = input.path("aspectRatio").asText("1:1");
     String editInstruction = input.path("editInstruction").asText("");
     String provider = job.provider() == null ? "openai" : job.provider();
 
@@ -115,63 +114,32 @@ public class AiJobProcessor {
     }
 
     jobs.markProgress(job.id(), 45);
-    String publicUrl;
+    // Images stay on OpenAI (or other BYOK providers via ProviderAiGateway) — not Gemini video.
+    ProviderAiGateway.ImageOutcome image =
+        gateway.generateImage(job.orgId(), job.userId(), provider, job.model(), prompt, size);
+    String usedProvider = image.provider();
+    String model = image.model();
+    double cost = 0.04;
+    String publicUrl = image.url();
     String storagePath = null;
-    String model;
-    String usedProvider;
-    double cost;
-
-    if ("fal".equalsIgnoreCase(provider)) {
-      var image =
-          fal.generateFluxImage(prompt, aspect)
-              .orElseThrow(() -> new IllegalStateException("fal returned no image"));
-      usedProvider = "fal";
-      model = image.model();
-      cost = 0.01;
-      publicUrl = null;
+    if (image.bytes() != null && image.bytes().length > 0) {
       if (storage.configured()) {
         var uploaded =
             storage.upload(
                 job.orgId(),
                 "ai-images",
                 "gen-" + job.id() + ".png",
-                image.contentType(),
+                image.contentType() == null ? "image/png" : image.contentType(),
                 image.bytes());
-        if (!uploaded.ok()) {
+        if (uploaded.ok()) {
+          publicUrl = uploaded.publicUrl();
+          storagePath = uploaded.path();
+        } else if (publicUrl == null || publicUrl.isBlank()) {
           throw new IllegalStateException("Storage upload failed: " + uploaded.error());
         }
-        publicUrl = uploaded.publicUrl();
-        storagePath = uploaded.path();
-      } else {
+      } else if (publicUrl == null || publicUrl.isBlank()) {
         throw new IllegalStateException(
             "Generated image bytes available but Supabase Storage is not configured");
-      }
-    } else {
-      ProviderAiGateway.ImageOutcome image =
-          gateway.generateImage(job.orgId(), job.userId(), provider, job.model(), prompt, size);
-      usedProvider = image.provider();
-      model = image.model();
-      cost = 0.04;
-      publicUrl = image.url();
-      if (image.bytes() != null && image.bytes().length > 0) {
-        if (storage.configured()) {
-          var uploaded =
-              storage.upload(
-                  job.orgId(),
-                  "ai-images",
-                  "gen-" + job.id() + ".png",
-                  image.contentType() == null ? "image/png" : image.contentType(),
-                  image.bytes());
-          if (uploaded.ok()) {
-            publicUrl = uploaded.publicUrl();
-            storagePath = uploaded.path();
-          } else if (publicUrl == null || publicUrl.isBlank()) {
-            throw new IllegalStateException("Storage upload failed: " + uploaded.error());
-          }
-        } else if (publicUrl == null || publicUrl.isBlank()) {
-          throw new IllegalStateException(
-              "Generated image bytes available but Supabase Storage is not configured");
-        }
       }
     }
 
@@ -223,22 +191,57 @@ public class AiJobProcessor {
   }
 
   private void processVideo(AiJob job) throws Exception {
-    jobs.markProgress(job.id(), 20);
+    jobs.markProgress(job.id(), 10);
     JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
     String prompt = input.path("prompt").asText("");
     if (prompt.isBlank()) {
       prompt = input.path("script").asText("");
     }
-    int duration = input.path("durationSec").asInt(15);
+    int duration = input.path("durationSec").asInt(8);
     String aspect = input.path("aspectRatio").asText("9:16");
     String propertyId = input.path("propertyId").asText(null);
     String campaignId = input.path("campaignId").asText(null);
     String headline = input.path("headline").asText("Property video");
     String primary = input.path("primaryText").asText("");
+    String referenceImageUrl = input.path("referenceImageUrl").asText("");
+    if (referenceImageUrl.isBlank()) {
+      referenceImageUrl = input.path("imageUrl").asText("");
+    }
 
-    jobs.markProgress(job.id(), 40);
-    var video = fal.generateKlingVideo(prompt, duration, aspect);
-    jobs.markProgress(job.id(), 75);
+    if (!geminiVideo.configured()) {
+      throw new IllegalStateException(
+          "GEMINI_API_KEY not configured — refusing to invent a completed video");
+    }
+    if (!storage.configured()) {
+      throw new IllegalStateException(
+          "Supabase Storage is required to persist Gemini videos — configure SUPABASE_SERVICE_ROLE_KEY");
+    }
+
+    jobs.markProgress(job.id(), 20);
+    var video =
+        geminiVideo.generateVideo(
+            prompt,
+            duration,
+            aspect,
+            referenceImageUrl.isBlank() ? null : referenceImageUrl,
+            pct -> jobs.markProgress(job.id(), pct));
+
+    jobs.markProgress(job.id(), 92);
+    var uploaded =
+        storage.upload(
+            job.orgId(),
+            "ai-videos",
+            "veo-" + job.id() + ".mp4",
+            video.contentType(),
+            video.bytes());
+    if (!uploaded.ok() || uploaded.publicUrl() == null || uploaded.publicUrl().isBlank()) {
+      throw new IllegalStateException(
+          "Supabase upload failed for Gemini video: " + uploaded.error());
+    }
+    String publicUrl =
+        uploaded.signedUrl() != null && !uploaded.signedUrl().isBlank()
+            ? uploaded.signedUrl()
+            : uploaded.publicUrl();
 
     var asset =
         creatives.createVideo(
@@ -252,23 +255,26 @@ public class AiJobProcessor {
             headline,
             "",
             "LEARN_MORE",
-            video.url(),
+            publicUrl,
             video.durationSec(),
-            "fal-kling");
+            "gemini-omni");
 
+    double estimatedCost = video.durationSec() * 0.07; // ~720p Omni Flash estimate
     Map<String, Object> result = new LinkedHashMap<>();
-    result.put("url", video.url());
+    result.put("url", publicUrl);
+    result.put("storagePath", uploaded.path());
     result.put("durationSec", video.durationSec());
-    result.put("provider", "fal");
+    result.put("provider", "gemini");
     result.put("model", video.model());
+    result.put("interactionId", video.interactionId());
     result.put("assetId", asset.id());
-    result.put("estimatedCostUsd", video.estimatedCostUsd());
+    result.put("estimatedCostUsd", estimatedCost);
     jobs.markCompleted(job.id(), mapper.writeValueAsString(result));
     usage.recordExtended(
         job.orgId(),
         job.userId(),
         job.jobType(),
-        "fal",
+        "gemini",
         video.model(),
         0,
         0,
@@ -276,7 +282,7 @@ public class AiJobProcessor {
         campaignId,
         true,
         prompt,
-        video.estimatedCostUsd());
+        estimatedCost);
   }
 
   private void processAvatarCreate(AiJob job) throws Exception {
