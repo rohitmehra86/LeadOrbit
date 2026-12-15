@@ -58,8 +58,33 @@ services:
         value: "false"
       - key: TOKEN_ENCRYPTION_KEY
         sync: false
+      # Creative Studio + Storage (names match application.yml / backend/.env.example).
+      # Do not set FAL_KEY — fal.ai was removed from Creative Studio.
       - key: OPENAI_API_KEY
         sync: false
+      - key: OPENAI_IMAGE_MODEL
+        value: gpt-image-2.5-sunburst
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_VIDEO_MODEL
+        value: gemini-omni-1.2-flash
+      - key: HEYGEN_API_KEY
+        sync: false
+      - key: HEYGEN_WEBHOOK_SECRET
+        sync: false
+      - key: FFMPEG_PATH
+        value: ffmpeg
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: leadorbit-media
+      - key: LEADORBIT_SUPABASE_PREFER_SIGNED_URLS
+        value: "true"
+      - key: LEADORBIT_MANAGED_AI_ENABLED
+        value: "false"
+      # Combined Docker: Next must call Spring via same-origin proxy (build ARG + runtime).
+      - key: NEXT_PUBLIC_API_BASE_URL
+        value: /api-proxy
       # Must exist at Docker build time (ARG in Dockerfile) — runtime-only is not enough for Next.
       - key: NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
         sync: false

@@ -44,3 +44,4 @@ database.db
 # misc
 agent-tools
 *.pem
+supabase/.temp/
