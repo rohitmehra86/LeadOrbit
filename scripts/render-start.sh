@@ -2,6 +2,8 @@
 set -eu
 
 # Spring listens privately; Next owns the public PORT and proxies API/health.
+# Start Next immediately so Render sees an open PORT (avoids multi-minute 503
+# while Spring Boot warms Hikari/Supabase — previously Next waited on /livez).
 SPRING_PORT="${SPRING_PORT:-8081}"
 PUBLIC_PORT="${PORT:-8080}"
 
@@ -13,31 +15,38 @@ echo "Starting Spring Boot on ${SPRING_PORT}"
 java $JAVA_TOOL_OPTIONS -jar /app/app.jar --server.port="${SPRING_PORT}" &
 SPRING_PID=$!
 
-i=0
-while [ "$i" -lt 90 ]; do
-  if curl -fsS "http://127.0.0.1:${SPRING_PORT}/livez" >/dev/null 2>&1; then
-    echo "Spring is live"
-    break
-  fi
-  i=$((i + 1))
-  sleep 1
-done
-
-# Warm Hikari → Supabase so the first browser login is not a 15–20s cold connect.
-j=0
-while [ "$j" -lt 30 ]; do
-  if curl -fsS "http://127.0.0.1:${SPRING_PORT}/readyz" >/dev/null 2>&1; then
-    echo "Database pool warmed"
-    break
-  fi
-  j=$((j + 1))
-  sleep 1
-done
-
 echo "Starting Next.js on ${PUBLIC_PORT} (API proxy → ${API_PROXY_TARGET})"
 cd /app/frontend
 HOSTNAME=0.0.0.0 PORT="${PUBLIC_PORT}" node server.js &
 NEXT_PID=$!
+
+# Warm / log Spring readiness without blocking the public port.
+(
+  i=0
+  while [ "$i" -lt 120 ]; do
+    if ! kill -0 "$SPRING_PID" 2>/dev/null; then
+      echo "Spring process exited before becoming live" >&2
+      exit 0
+    fi
+    if curl -fsS "http://127.0.0.1:${SPRING_PORT}/livez" >/dev/null 2>&1; then
+      echo "Spring is live"
+      j=0
+      while [ "$j" -lt 30 ]; do
+        if curl -fsS "http://127.0.0.1:${SPRING_PORT}/readyz" >/dev/null 2>&1; then
+          echo "Database pool warmed"
+          exit 0
+        fi
+        j=$((j + 1))
+        sleep 1
+      done
+      echo "Spring live but readyz not ready within wait window"
+      exit 0
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  echo "Spring did not become live within wait window" >&2
+) &
 
 term() {
   kill "$NEXT_PID" "$SPRING_PID" 2>/dev/null || true
