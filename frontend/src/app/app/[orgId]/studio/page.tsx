@@ -7,79 +7,40 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Campaign, Property } from "@/lib/types";
 import { ErrorBanner, PageHeader } from "@/components/ui";
+import { StudioHome } from "@/components/studio/StudioHome";
+import { VideosWorkspace } from "@/components/studio/VideosWorkspace";
+import { CreatorsWorkspace } from "@/components/studio/CreatorsWorkspace";
+import { LibraryWorkspace } from "@/components/studio/LibraryWorkspace";
+import {
+  PLACEMENTS,
+  fileToBase64,
+  type Asset,
+  type AiJob,
+  type CopyItem,
+  type StudioOverview,
+  type StudioWorkspace,
+  type UsageReport,
+  type Version,
+} from "@/components/studio/types";
 import clsx from "clsx";
 
-type CopyItem = {
-  id: string;
-  concept?: string;
-  primaryText: string;
-  headline: string;
-  description: string;
-  callToAction: string;
-  placement?: string;
-  source?: string;
-};
-
-type Asset = {
-  id: string;
-  name: string;
-  placement: string;
-  primaryText?: string;
-  headline?: string;
-  description?: string;
-  callToAction?: string;
-  imageUrl?: string;
-  status: string;
-  campaignId?: string;
-  propertyId?: string;
-};
-
-type Version = {
-  id: string;
-  versionNum: number;
-  headline?: string;
-  primaryText?: string;
-  imageUrl?: string;
-  createdAt: string;
-};
-
-type AiJob = {
-  id: string;
-  status: string;
-  progress: number;
-  errorMessage?: string;
-  resultJson?: string;
-};
-
-type UsageReport = {
-  requestsThisMonth: number;
-  imagesThisMonth: number;
-  estimatedCostUsdThisMonth: number;
-  costNote: string;
-  alert?: boolean;
-  limits: { monthlyRequestLimit: number; monthlyImageLimit: number };
-};
-
-const PLACEMENTS = [
-  { id: "facebook_feed", label: "Facebook Feed", w: 320, h: 400 },
-  { id: "instagram_feed", label: "Instagram Feed", w: 320, h: 400 },
-  { id: "instagram_stories", label: "Stories", w: 220, h: 390 },
-  { id: "instagram_reels", label: "Reels", w: 220, h: 390 },
-] as const;
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("Could not read file"));
-    reader.readAsDataURL(file);
-  });
-}
+const WORKSPACES: { id: StudioWorkspace; label: string }[] = [
+  { id: "home", label: "Home" },
+  { id: "images", label: "Images" },
+  { id: "videos", label: "Videos" },
+  { id: "creators", label: "AI Creator" },
+  { id: "library", label: "Creative Library" },
+];
 
 export default function StudioPage() {
   const { orgId } = useParams<{ orgId: string }>();
   const { token } = useAuth();
+  const [workspace, setWorkspace] = useState<StudioWorkspace>("home");
   const [aiReady, setAiReady] = useState<boolean | null>(null);
+  const [falConfigured, setFalConfigured] = useState<boolean | null>(null);
+  const [heygenConfigured, setHeygenConfigured] = useState<boolean | null>(null);
+  const [overview, setOverview] = useState<StudioOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [properties, setProperties] = useState<Property[]>([]);
@@ -110,6 +71,27 @@ export default function StudioPage() {
     setAssets(res.items || []);
   }, [orgId, token]);
 
+  const reloadOverview = useCallback(async () => {
+    if (!token) return;
+    setOverviewLoading(true);
+    try {
+      const ov = await api<StudioOverview>(`/api/v1/orgs/${orgId}/creative-studio/overview`, {
+        token,
+      });
+      setOverview(ov);
+      setFalConfigured(ov.providers?.falConfigured ?? null);
+      setHeygenConfigured(ov.providers?.heygenConfigured ?? null);
+      if (ov.usage) setUsage(ov.usage);
+      if (typeof ov.providers?.openaiConfigured === "boolean") {
+        setAiReady(ov.providers.openaiConfigured);
+      }
+    } catch {
+      setOverview(null);
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, [orgId, token]);
+
   useEffect(() => {
     if (!token) return;
     api<{ configured: boolean }>(`/api/v1/orgs/${orgId}/ai/status`, { token })
@@ -125,7 +107,8 @@ export default function StudioPage() {
       .then(setUsage)
       .catch(() => setUsage(null));
     void reloadAssets();
-  }, [orgId, token, reloadAssets]);
+    void reloadOverview();
+  }, [orgId, token, reloadAssets, reloadOverview]);
 
   useEffect(() => {
     if (!job || !token) return;
@@ -137,13 +120,11 @@ export default function StudioPage() {
           if (j.status === "completed") {
             try {
               const result = JSON.parse(j.resultJson || "{}") as { url?: string };
-              if (result.url && selected) {
-                setSelected({ ...selected });
-              }
               if (result.url && activeAsset) {
                 setActiveAsset({ ...activeAsset, imageUrl: result.url });
               }
               void reloadAssets();
+              void reloadOverview();
             } catch {
               /* ignore */
             }
@@ -152,7 +133,7 @@ export default function StudioPage() {
         .catch(() => undefined);
     }, 2500);
     return () => clearInterval(t);
-  }, [job, token, orgId, selected, activeAsset, reloadAssets]);
+  }, [job, token, orgId, activeAsset, reloadAssets, reloadOverview]);
 
   async function refineCopy(instruction: string) {
     if (!token || !selected) return;
@@ -195,7 +176,9 @@ export default function StudioPage() {
         description: res.item.description || selected.description,
         callToAction: res.item.callToAction || selected.callToAction,
       });
-      setNote(res.predictionNote || res.item.changeSummary || "Copy refined — review facts before publish.");
+      setNote(
+        res.predictionNote || res.item.changeSummary || "Copy refined — review facts before publish.",
+      );
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Refine failed");
     } finally {
@@ -271,6 +254,7 @@ export default function StudioPage() {
       });
       setActiveAsset(asset);
       await reloadAssets();
+      await reloadOverview();
       setNote("Creative saved as draft version 1");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Save failed");
@@ -297,7 +281,12 @@ export default function StudioPage() {
           referenceImageUrl: uploadUrl || activeAsset?.imageUrl || "",
           assetId: activeAsset?.id,
           idempotencyKey: `${orgId}-${Date.now()}-${edit ? "edit" : "gen"}`,
-          size: placement.includes("stories") || placement.includes("reels") ? "1024x1792" : "1024x1024",
+          size:
+            placement.includes("stories") || placement.includes("reels") || placement.includes("landscape")
+              ? placement.includes("landscape")
+                ? "1792x1024"
+                : "1024x1792"
+              : "1024x1024",
         },
       });
       setJob(j);
@@ -428,11 +417,34 @@ export default function StudioPage() {
   return (
     <div className="animate-rise space-y-5">
       <PageHeader
-        title="AI Creative Studio"
-        subtitle="Generate copy and images with your org’s BYOK providers. Versions are saved; originals stay intact."
+        title="Creative Studio"
+        subtitle="Images, videos, AI creators, and an approval-ready library for Meta campaigns."
       />
 
-      {aiReady === false ? (
+      <nav className="flex flex-wrap gap-1 rounded-xl border border-ink/10 bg-white p-1 shadow-sm">
+        {WORKSPACES.map((w) => (
+          <button
+            key={w.id}
+            type="button"
+            className={clsx(
+              "rounded-lg px-3 py-2 text-sm font-semibold transition",
+              workspace === w.id
+                ? "bg-[#0878F9] text-white"
+                : "text-ink-mute hover:bg-mist hover:text-ink",
+            )}
+            onClick={() => {
+              setError("");
+              setNote("");
+              setWorkspace(w.id);
+              if (w.id === "home") void reloadOverview();
+            }}
+          >
+            {w.label}
+          </button>
+        ))}
+      </nav>
+
+      {aiReady === false && (workspace === "images" || workspace === "home") ? (
         <div className="panel space-y-3 p-5">
           <p className="font-display text-xl font-semibold">AI configuration required</p>
           <p className="text-sm text-ink-mute">
@@ -445,350 +457,426 @@ export default function StudioPage() {
         </div>
       ) : null}
 
-      {error ? <ErrorBanner message={error} /> : null}
-      {note ? <p className="rounded-xl bg-mist/80 px-4 py-2 text-sm font-semibold text-signal-dim">{note}</p> : null}
-
-      {usage ? (
-        <div className="panel flex flex-wrap gap-4 p-4 text-sm">
-          <div>
-            <p className="label">Requests this month</p>
-            <p className="font-semibold">
-              {usage.requestsThisMonth} / {usage.limits.monthlyRequestLimit}
-            </p>
-          </div>
-          <div>
-            <p className="label">Image ops</p>
-            <p className="font-semibold">
-              {usage.imagesThisMonth} / {usage.limits.monthlyImageLimit}
-            </p>
-          </div>
-          <div>
-            <p className="label">Est. cost (not invoice)</p>
-            <p className="font-semibold">${usage.estimatedCostUsdThisMonth.toFixed(4)}</p>
-          </div>
-          {usage.alert ? <p className="text-amber-800 font-semibold">Approaching monthly limit</p> : null}
-        </div>
+      {error && workspace === "images" ? <ErrorBanner message={error} /> : null}
+      {note && workspace === "images" ? (
+        <p className="rounded-xl bg-mist/80 px-4 py-2 text-sm font-semibold text-signal-dim">{note}</p>
       ) : null}
 
-      <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_300px]">
-        {/* Left: brief */}
-        <aside className="panel min-w-0 space-y-4 p-4">
-          <p className="label">Property & campaign</p>
-          <div>
-            <label className="label" htmlFor="prop">
-              Property
-            </label>
-            <select
-              id="prop"
-              className="field"
-              value={propertyId}
-              onChange={(e) => setPropertyId(e.target.value)}
-            >
-              <option value="">Select property</option>
-              {properties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="label" htmlFor="camp">
-              Campaign (optional)
-            </label>
-            <select
-              id="camp"
-              className="field"
-              value={campaignId}
-              onChange={(e) => setCampaignId(e.target.value)}
-            >
-              <option value="">None</option>
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name || c.id}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <p className="label">Tone</p>
-            <div className="flex flex-wrap gap-1">
-              {["professional", "premium", "modern", "family-oriented", "investment-focused"].map(
-                (t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={clsx(
-                      "rounded-full border px-2 py-1 text-xs font-semibold",
-                      tone === t ? "border-signal bg-signal-dim text-white" : "border-ink/20",
-                    )}
-                    onClick={() => setTone(t)}
-                  >
-                    {t}
-                  </button>
-                ),
-              )}
-            </div>
-          </div>
-          <div>
-            <p className="label">Placement</p>
-            <select className="field" value={placement} onChange={(e) => setPlacement(e.target.value)}>
-              {PLACEMENTS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            className="btn-signal w-full"
-            disabled={busy || aiReady === false}
-            onClick={() => void generateCopy()}
-          >
-            {busy ? "Working…" : "Generate 3–5 concepts"}
-          </button>
-          <form className="space-y-2 border-t border-ink/10 pt-3" onSubmit={uploadPhoto}>
-            <p className="label">Upload property photo</p>
-            <input name="file" type="file" accept="image/jpeg,image/png,image/webp" className="text-xs" />
-            <button type="submit" className="btn-ghost w-full" disabled={busy}>
-              Upload original
-            </button>
-          </form>
-          {selectedProperty ? (
-            <div className="rounded-lg bg-mist/70 p-3 text-xs">
-              <p className="font-semibold">{selectedProperty.name}</p>
-              <p className="text-ink-mute">{selectedProperty.location}</p>
-              <p className="text-ink-mute">{selectedProperty.priceLabel}</p>
+      {workspace === "home" && token ? (
+        <StudioHome
+          orgId={orgId}
+          overview={overview}
+          properties={properties}
+          campaigns={campaigns}
+          loading={overviewLoading}
+          onNavigate={setWorkspace}
+        />
+      ) : null}
+
+      {workspace === "videos" && token ? (
+        <VideosWorkspace
+          orgId={orgId}
+          token={token}
+          properties={properties}
+          campaigns={campaigns}
+          falConfigured={falConfigured}
+          onAssetCreated={() => {
+            void reloadAssets();
+            void reloadOverview();
+          }}
+        />
+      ) : null}
+
+      {workspace === "creators" && token ? (
+        <CreatorsWorkspace
+          orgId={orgId}
+          token={token}
+          properties={properties}
+          heygenConfigured={heygenConfigured}
+        />
+      ) : null}
+
+      {workspace === "library" && token ? (
+        <LibraryWorkspace
+          orgId={orgId}
+          token={token}
+          properties={properties}
+          campaigns={campaigns}
+        />
+      ) : null}
+
+      {workspace === "images" ? (
+        <>
+          {usage ? (
+            <div className="panel flex flex-wrap gap-4 p-4 text-sm">
+              <div>
+                <p className="label">Requests this month</p>
+                <p className="font-semibold">
+                  {usage.requestsThisMonth} / {usage.limits.monthlyRequestLimit}
+                </p>
+              </div>
+              <div>
+                <p className="label">Image ops</p>
+                <p className="font-semibold">
+                  {usage.imagesThisMonth} / {usage.limits.monthlyImageLimit}
+                </p>
+              </div>
+              <div>
+                <p className="label">Est. cost (not invoice)</p>
+                <p className="font-semibold">${usage.estimatedCostUsdThisMonth.toFixed(4)}</p>
+              </div>
+              {usage.alert ? (
+                <p className="font-semibold text-amber-800">Approaching monthly limit</p>
+              ) : null}
             </div>
           ) : null}
-        </aside>
 
-        {/* Center: preview */}
-        <section className="min-w-0 space-y-4">
-          <div className="panel overflow-hidden">
-            <div className="border-b border-ink/10 px-4 py-3 flex flex-wrap gap-2">
-              {PLACEMENTS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={clsx(
-                    "rounded-full px-3 py-1 text-xs font-semibold",
-                    placement === p.id ? "bg-signal-dim text-white" : "bg-mist",
-                  )}
-                  onClick={() => setPlacement(p.id)}
+          <div className="grid gap-4 md:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_300px]">
+            <aside className="panel min-w-0 space-y-4 p-4">
+              <p className="label">Creative brief</p>
+              <div>
+                <label className="label" htmlFor="prop">
+                  Property
+                </label>
+                <select
+                  id="prop"
+                  className="field"
+                  value={propertyId}
+                  onChange={(e) => setPropertyId(e.target.value)}
                 >
-                  {p.label}
-                </button>
-              ))}
-              <span className="ml-auto text-[11px] text-ink-mute">Simulated placement preview</span>
-            </div>
-            <div className="flex justify-center bg-[#0f172a]/5 p-3 sm:p-6">
-              <div
-                className="overflow-hidden rounded-xl border border-ink/10 bg-white shadow-sm"
-                style={{
-                  width: PLACEMENTS.find((p) => p.id === placement)?.w || 320,
-                  maxWidth: "100%",
-                  minHeight: PLACEMENTS.find((p) => p.id === placement)?.h || 400,
-                }}
-              >
-                {imageSrc ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={imageSrc} alt="Creative" className="h-40 w-full object-cover" />
-                ) : (
-                  <div className="flex h-40 items-center justify-center bg-gradient-to-br from-slate-700 to-slate-900 text-xs text-white">
-                    Image preview
-                  </div>
-                )}
-                <div className="space-y-2 p-3 text-sm">
-                  <p className="font-bold leading-snug">{preview.headline}</p>
-                  <p className="text-ink-mute leading-relaxed">{preview.primaryText}</p>
-                  <span className="inline-block rounded-full bg-signal-dim px-3 py-1 text-xs font-bold text-white">
-                    {preview.callToAction}
-                  </span>
+                  <option value="">Select property</option>
+                  {properties.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label" htmlFor="camp">
+                  Campaign (optional)
+                </label>
+                <select
+                  id="camp"
+                  className="field"
+                  value={campaignId}
+                  onChange={(e) => setCampaignId(e.target.value)}
+                >
+                  <option value="">None</option>
+                  {campaigns.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name || c.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <p className="label">Tone</p>
+                <div className="flex flex-wrap gap-1">
+                  {["professional", "premium", "modern", "family-oriented", "investment-focused"].map(
+                    (t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        className={clsx(
+                          "rounded-full border px-2 py-1 text-xs font-semibold",
+                          tone === t ? "border-signal bg-signal-dim text-white" : "border-ink/20",
+                        )}
+                        onClick={() => setTone(t)}
+                      >
+                        {t}
+                      </button>
+                    ),
+                  )}
                 </div>
               </div>
-            </div>
-          </div>
-
-          {concepts.length ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {concepts.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setSelected(c)}
-                  className={clsx(
-                    "panel p-4 text-left text-sm",
-                    selected?.id === c.id ? "ring-2 ring-signal" : "",
-                  )}
+              <div>
+                <p className="label">Placement / format</p>
+                <select
+                  className="field"
+                  value={placement}
+                  onChange={(e) => setPlacement(e.target.value)}
                 >
-                  <p className="text-xs font-bold uppercase text-ink-mute">{c.concept || c.id}</p>
-                  <p className="mt-1 font-semibold">{c.headline}</p>
-                  <p className="mt-1 line-clamp-3 text-ink-mute">{c.primaryText}</p>
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </section>
-
-        {/* Right: edit + image jobs */}
-        <aside className="panel min-w-0 space-y-4 p-4 md:col-span-2 xl:col-span-1">
-          <p className="label">Copy editor</p>
-          {selected ? (
-            <>
-              <input
-                className="field"
-                value={selected.headline}
-                onChange={(e) => setSelected({ ...selected, headline: e.target.value })}
-              />
-              <textarea
-                className="field min-h-[90px]"
-                value={selected.primaryText}
-                onChange={(e) => setSelected({ ...selected, primaryText: e.target.value })}
-              />
-              <textarea
-                className="field min-h-[60px]"
-                value={selected.description}
-                onChange={(e) => setSelected({ ...selected, description: e.target.value })}
-              />
-              <input
-                className="field"
-                value={selected.callToAction}
-                onChange={(e) => setSelected({ ...selected, callToAction: e.target.value })}
-              />
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  "Make this more luxurious",
-                  "Highlight the property price",
-                  "Change the headline",
-                  "Make the design more premium",
-                  "Generate another variation",
-                ].map((instruction) => (
-                  <button
-                    key={instruction}
-                    type="button"
-                    className="btn-ghost px-2 py-1 text-[11px]"
-                    disabled={busy || aiReady === false}
-                    onClick={() => void refineCopy(instruction)}
-                  >
-                    {instruction}
-                  </button>
-                ))}
+                  {PLACEMENTS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <button type="button" className="btn-signal w-full" disabled={busy} onClick={() => void saveSelected()}>
-                Save version
+              <button
+                type="button"
+                className="btn-signal w-full"
+                disabled={busy || aiReady === false}
+                onClick={() => void generateCopy()}
+              >
+                {busy ? "Working…" : "Generate 3–5 concepts"}
               </button>
-            </>
-          ) : (
-            <p className="text-sm text-ink-mute">Generate concepts to edit copy.</p>
-          )}
+              <form className="space-y-2 border-t border-ink/10 pt-3" onSubmit={uploadPhoto}>
+                <p className="label">Reference / property photo</p>
+                <input
+                  name="file"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="text-xs"
+                />
+                <button type="submit" className="btn-ghost w-full" disabled={busy}>
+                  Upload original
+                </button>
+              </form>
+              {selectedProperty ? (
+                <div className="rounded-lg bg-mist/70 p-3 text-xs">
+                  <p className="font-semibold">{selectedProperty.name}</p>
+                  <p className="text-ink-mute">{selectedProperty.location}</p>
+                  <p className="text-ink-mute">{selectedProperty.priceLabel}</p>
+                </div>
+              ) : null}
+            </aside>
 
-          <div className="border-t border-ink/10 pt-3 space-y-2">
-            <p className="label">Image generation (background job)</p>
-            <textarea
-              className="field min-h-[70px] text-xs"
-              placeholder="Image brief — do not invent amenities"
-              value={imagePrompt}
-              onChange={(e) => setImagePrompt(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-ghost w-full"
-              disabled={busy || aiReady === false}
-              onClick={() => void enqueueImage(false)}
-            >
-              Generate image
-            </button>
-            <input
-              className="field text-xs"
-              placeholder="Edit with AI instruction"
-              value={editInstruction}
-              onChange={(e) => setEditInstruction(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-ghost w-full"
-              disabled={busy || aiReady === false || !editInstruction}
-              onClick={() => void enqueueImage(true)}
-            >
-              Edit image with AI
-            </button>
-            {job ? (
-              <div className="rounded-lg bg-mist/80 p-3 text-xs">
-                <p className="font-semibold">
-                  Job {job.status} · {job.progress}%
-                </p>
-                {job.errorMessage ? <p className="text-danger">{job.errorMessage}</p> : null}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="border-t border-ink/10 pt-3 space-y-2">
-            <p className="label">Library</p>
-            <ul className="max-h-40 space-y-1 overflow-y-auto text-xs">
-              {assets.map((a) => (
-                <li key={a.id}>
-                  <button
-                    type="button"
-                    className="w-full rounded-lg border border-ink/10 px-2 py-1.5 text-left hover:border-signal"
-                    onClick={() => {
-                      setActiveAsset(a);
-                      setSelected({
-                        id: a.id,
-                        primaryText: a.primaryText || "",
-                        headline: a.headline || "",
-                        description: a.description || "",
-                        callToAction: a.callToAction || "LEARN_MORE",
-                      });
-                      void loadVersions(a.id);
+            <section className="min-w-0 space-y-4">
+              <div className="panel overflow-hidden">
+                <div className="flex flex-wrap gap-2 border-b border-ink/10 px-4 py-3">
+                  {PLACEMENTS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={clsx(
+                        "rounded-full px-3 py-1 text-xs font-semibold",
+                        placement === p.id ? "bg-signal-dim text-white" : "bg-mist",
+                      )}
+                      onClick={() => setPlacement(p.id)}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                  <span className="ml-auto text-[11px] text-ink-mute">Placement preview</span>
+                </div>
+                <div className="flex justify-center bg-[#0f172a]/5 p-3 sm:p-6">
+                  <div
+                    className="overflow-hidden rounded-xl border border-ink/10 bg-white shadow-sm"
+                    style={{
+                      width: PLACEMENTS.find((p) => p.id === placement)?.w || 320,
+                      maxWidth: "100%",
+                      minHeight: PLACEMENTS.find((p) => p.id === placement)?.h || 400,
                     }}
                   >
-                    <span className="font-semibold">{a.name}</span>
-                    <span className="block text-ink-mute">{a.status}</span>
+                    {imageSrc ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={imageSrc} alt="Creative" className="h-40 w-full object-cover" />
+                    ) : (
+                      <div className="flex h-40 items-center justify-center bg-slate-800 text-xs text-white">
+                        Image preview
+                      </div>
+                    )}
+                    <div className="space-y-2 p-3 text-sm">
+                      <p className="font-bold leading-snug">{preview.headline}</p>
+                      <p className="leading-relaxed text-ink-mute">{preview.primaryText}</p>
+                      <span className="inline-block rounded-full bg-signal-dim px-3 py-1 text-xs font-bold text-white">
+                        {preview.callToAction}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {concepts.length ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {concepts.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelected(c)}
+                      className={clsx(
+                        "panel p-4 text-left text-sm",
+                        selected?.id === c.id ? "ring-2 ring-signal" : "",
+                      )}
+                    >
+                      <p className="text-xs font-bold uppercase text-ink-mute">
+                        {c.concept || c.id}
+                      </p>
+                      <p className="mt-1 font-semibold">{c.headline}</p>
+                      <p className="mt-1 line-clamp-3 text-ink-mute">{c.primaryText}</p>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="panel p-6 text-sm text-ink-mute">
+                  Generate concepts to compare headlines, captions, and CTAs. Prices and logos stay in
+                  the deterministic preview layer — not baked into AI image pixels.
+                </div>
+              )}
+            </section>
+
+            <aside className="panel min-w-0 space-y-4 p-4 md:col-span-2 xl:col-span-1">
+              <p className="label">Copy editor</p>
+              {selected ? (
+                <>
+                  <input
+                    className="field"
+                    value={selected.headline}
+                    onChange={(e) => setSelected({ ...selected, headline: e.target.value })}
+                  />
+                  <textarea
+                    className="field min-h-[90px]"
+                    value={selected.primaryText}
+                    onChange={(e) => setSelected({ ...selected, primaryText: e.target.value })}
+                  />
+                  <textarea
+                    className="field min-h-[60px]"
+                    value={selected.description}
+                    onChange={(e) => setSelected({ ...selected, description: e.target.value })}
+                  />
+                  <input
+                    className="field"
+                    value={selected.callToAction}
+                    onChange={(e) => setSelected({ ...selected, callToAction: e.target.value })}
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      "Make this more luxurious",
+                      "Highlight the property price",
+                      "Change the headline",
+                      "Make the design more premium",
+                      "Generate another variation",
+                    ].map((instruction) => (
+                      <button
+                        key={instruction}
+                        type="button"
+                        className="btn-ghost px-2 py-1 text-[11px]"
+                        disabled={busy || aiReady === false}
+                        onClick={() => void refineCopy(instruction)}
+                      >
+                        {instruction}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-signal w-full"
+                    disabled={busy}
+                    onClick={() => void saveSelected()}
+                  >
+                    Save to library
                   </button>
-                </li>
-              ))}
-            </ul>
-            {activeAsset ? (
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn-signal" disabled={busy} onClick={() => void approveAsset()}>
-                  Approve
-                </button>
+                </>
+              ) : (
+                <p className="text-sm text-ink-mute">Generate concepts to edit copy.</p>
+              )}
+
+              <div className="space-y-2 border-t border-ink/10 pt-3">
+                <p className="label">Image generation (background job)</p>
+                <textarea
+                  className="field min-h-[70px] text-xs"
+                  placeholder="Image brief — do not invent amenities"
+                  value={imagePrompt}
+                  onChange={(e) => setImagePrompt(e.target.value)}
+                />
                 <button
                   type="button"
-                  className="btn-ghost"
-                  disabled={busy || !campaignId}
-                  onClick={() => void attachToCampaign()}
+                  className="btn-ghost w-full"
+                  disabled={busy || aiReady === false}
+                  onClick={() => void enqueueImage(false)}
                 >
-                  Save to campaign
+                  Generate image
                 </button>
+                <input
+                  className="field text-xs"
+                  placeholder="Edit with AI instruction"
+                  value={editInstruction}
+                  onChange={(e) => setEditInstruction(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn-ghost w-full"
+                  disabled={busy || aiReady === false || !editInstruction}
+                  onClick={() => void enqueueImage(true)}
+                >
+                  Edit image with AI
+                </button>
+                {job ? (
+                  <div className="rounded-lg bg-mist/80 p-3 text-xs">
+                    <p className="font-semibold">
+                      Job {job.status} · {job.progress}%
+                    </p>
+                    {job.errorMessage ? <p className="text-danger">{job.errorMessage}</p> : null}
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-            {versions.length ? (
-              <div>
-                <p className="label">Versions</p>
-                <ul className="space-y-1 text-xs">
-                  {versions.map((v) => (
-                    <li key={v.id} className="flex justify-between gap-2">
-                      <span>
-                        v{v.versionNum} · {v.headline}
-                      </span>
-                      <button
-                        type="button"
-                        className="font-semibold text-signal-dim"
-                        onClick={() => void restoreVersion(v.id)}
-                      >
-                        Restore
-                      </button>
-                    </li>
-                  ))}
+
+              <div className="space-y-2 border-t border-ink/10 pt-3">
+                <p className="label">Recent image assets</p>
+                <ul className="max-h-40 space-y-1 overflow-y-auto text-xs">
+                  {assets
+                    .filter((a) => !a.mediaKind || a.mediaKind === "image")
+                    .map((a) => (
+                      <li key={a.id}>
+                        <button
+                          type="button"
+                          className="w-full rounded-lg border border-ink/10 px-2 py-1.5 text-left hover:border-signal"
+                          onClick={() => {
+                            setActiveAsset(a);
+                            setSelected({
+                              id: a.id,
+                              primaryText: a.primaryText || "",
+                              headline: a.headline || "",
+                              description: a.description || "",
+                              callToAction: a.callToAction || "LEARN_MORE",
+                            });
+                            void loadVersions(a.id);
+                          }}
+                        >
+                          <span className="font-semibold">{a.name}</span>
+                          <span className="block text-ink-mute">{a.status}</span>
+                        </button>
+                      </li>
+                    ))}
                 </ul>
+                {activeAsset ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn-signal"
+                      disabled={busy}
+                      onClick={() => void approveAsset()}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={busy || !campaignId}
+                      onClick={() => void attachToCampaign()}
+                    >
+                      Save to campaign
+                    </button>
+                  </div>
+                ) : null}
+                {versions.length ? (
+                  <div>
+                    <p className="label">Versions</p>
+                    <ul className="space-y-1 text-xs">
+                      {versions.map((v) => (
+                        <li key={v.id} className="flex justify-between gap-2">
+                          <span>
+                            v{v.versionNum} · {v.headline}
+                          </span>
+                          <button
+                            type="button"
+                            className="font-semibold text-signal-dim"
+                            onClick={() => void restoreVersion(v.id)}
+                          >
+                            Restore
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
+            </aside>
           </div>
-        </aside>
-      </div>
+        </>
+      ) : null}
 
       <p className="text-xs text-ink-mute">
         Wizard shortcut:{" "}
@@ -797,7 +885,7 @@ export default function StudioPage() {
         </Link>{" "}
         · Usage & keys:{" "}
         <Link className="font-semibold text-signal-dim" href={`/app/${orgId}/settings/ai`}>
-          AI Providers
+          AI settings
         </Link>
       </p>
     </div>
