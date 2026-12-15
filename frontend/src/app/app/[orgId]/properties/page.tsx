@@ -120,7 +120,7 @@ export default function PropertiesPage() {
         subtitle="Inventory for campaigns, creatives and CRM attribution. Only enter verified facts — never invent RERA or amenities."
         actions={
           <Link className="btn-ghost" href={`/app/${orgId}/studio`}>
-            Open AI Studio
+            Open Creative Studio
           </Link>
         }
       />
