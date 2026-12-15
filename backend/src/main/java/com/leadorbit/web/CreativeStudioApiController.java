@@ -2,9 +2,12 @@ package com.leadorbit.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.ai.AiConfigResolver;
+import com.leadorbit.ai.FalAiClient;
+import com.leadorbit.ai.HeyGenClient;
 import com.leadorbit.ai.ProviderAiGateway;
 import com.leadorbit.billing.QuotaService;
 import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.store.AiCreatorStore;
 import com.leadorbit.store.AiJobStore;
 import com.leadorbit.store.AiUsageStore;
 import com.leadorbit.store.CreativeAssetStore;
@@ -23,7 +26,10 @@ public class CreativeStudioApiController {
   private final OrgAccessService access;
   private final AiConfigResolver aiConfig;
   private final ProviderAiGateway gateway;
+  private final FalAiClient fal;
+  private final HeyGenClient heygen;
   private final CreativeAssetStore assets;
+  private final AiCreatorStore creators;
   private final AiJobStore jobs;
   private final AiUsageStore usage;
   private final QuotaService quotas;
@@ -33,7 +39,10 @@ public class CreativeStudioApiController {
       OrgAccessService access,
       AiConfigResolver aiConfig,
       ProviderAiGateway gateway,
+      FalAiClient fal,
+      HeyGenClient heygen,
       CreativeAssetStore assets,
+      AiCreatorStore creators,
       AiJobStore jobs,
       AiUsageStore usage,
       QuotaService quotas,
@@ -41,17 +50,44 @@ public class CreativeStudioApiController {
     this.access = access;
     this.aiConfig = aiConfig;
     this.gateway = gateway;
+    this.fal = fal;
+    this.heygen = heygen;
     this.assets = assets;
+    this.creators = creators;
     this.jobs = jobs;
     this.usage = usage;
     this.quotas = quotas;
     this.mapper = mapper;
   }
 
+  @GetMapping("/overview")
+  public Map<String, Object> overview(@PathVariable String orgId) {
+    String userId = access.requireMembership(orgId);
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("recentAssets", assets.list(orgId, 8));
+    out.put("pendingApprovals", assets.listFiltered(orgId, null, null, null, "draft", 8));
+    out.put("recentJobs", jobs.listForOrg(orgId, 8).stream().map(this::toJobMap).toList());
+    out.put("creators", creators.list(orgId, 8));
+    out.put(
+        "providers",
+        Map.of(
+            "openaiConfigured", aiConfig.hasAnyConfiguration(orgId, userId),
+            "falConfigured", fal.configured(),
+            "heygenConfigured", heygen.configured()));
+    out.put("usage", usage.orgReport(orgId));
+    return out;
+  }
+
   @GetMapping("/assets")
-  public Map<String, Object> listAssets(@PathVariable String orgId) {
+  public Map<String, Object> listAssets(
+      @PathVariable String orgId,
+      @RequestParam(required = false) String mediaKind,
+      @RequestParam(required = false) String propertyId,
+      @RequestParam(required = false) String campaignId,
+      @RequestParam(required = false) String status) {
     access.requireMembership(orgId);
-    return Map.of("items", assets.list(orgId, 50));
+    return Map.of(
+        "items", assets.listFiltered(orgId, mediaKind, propertyId, campaignId, status, 50));
   }
 
   @PostMapping("/copy")
@@ -300,6 +336,170 @@ public class CreativeStudioApiController {
   public Map<String, Object> listJobs(@PathVariable String orgId) {
     access.requireMembership(orgId);
     return Map.of("items", jobs.listForOrg(orgId, 30).stream().map(this::toJobMap).toList());
+  }
+
+  @PostMapping("/videos/jobs")
+  public Map<String, Object> enqueueVideo(
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
+    usage.assertWithinLimits(orgId);
+    if (!fal.configured()) {
+      throw new ResponseStatusException(
+          HttpStatus.FAILED_DEPENDENCY, "FAL_KEY required for AI video generation");
+    }
+    String script = str(body, "script", str(body, "prompt", ""));
+    if (script.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "script or prompt is required");
+    }
+    int duration = intVal(body.get("durationSec"), 15);
+    if (duration < 10 || duration > 20) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "durationSec must be between 10 and 20 for shorts");
+    }
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("script", script);
+    input.put("prompt", script);
+    input.put("durationSec", duration);
+    input.put("aspectRatio", str(body, "aspectRatio", "9:16"));
+    input.put("propertyId", str(body, "propertyId", null));
+    input.put("campaignId", str(body, "campaignId", null));
+    input.put("headline", str(body, "headline", "Property short"));
+    input.put("primaryText", str(body, "primaryText", ""));
+    var job =
+        jobs.enqueue(
+            orgId,
+            userId,
+            "video_generate",
+            "fal",
+            "kling",
+            str(body, "idempotencyKey", null),
+            mapper.writeValueAsString(input),
+            null);
+    return toJobMap(job);
+  }
+
+  @GetMapping("/videos/jobs/{jobId}")
+  public Map<String, Object> getVideoJob(@PathVariable String orgId, @PathVariable String jobId) {
+    return getJob(orgId, jobId);
+  }
+
+  @GetMapping("/creators")
+  public Map<String, Object> listCreators(@PathVariable String orgId) {
+    access.requireMembership(orgId);
+    return Map.of("items", creators.list(orgId, 50), "heygenConfigured", heygen.configured());
+  }
+
+  @PostMapping("/creators")
+  public Map<String, Object> createCreator(
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String userId = access.requireMembership(orgId);
+    boolean consent = Boolean.TRUE.equals(body.get("consentAccepted")) || isTruthy(body.get("consentAccepted"));
+    if (!consent) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Explicit likeness consent is required");
+    }
+    String name = str(body, "displayName", "");
+    if (name.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "displayName is required");
+    }
+    var creator =
+        creators.create(
+            orgId,
+            userId,
+            name,
+            str(body, "profilePhotoUrl", null),
+            str(body, "referenceMediaUrl", null),
+            str(body, "referenceMediaPath", null),
+            str(body, "voiceId", null),
+            str(body, "language", "en"),
+            str(body, "description", null),
+            true,
+            str(
+                body,
+                "consentText",
+                "I confirm I own or have permission to use this likeness for AI avatar generation."));
+    if (heygen.configured()
+        && (creator.referenceMediaUrl() != null || creator.profilePhotoUrl() != null)) {
+      Map<String, Object> input = Map.of("creatorId", creator.id());
+      var job =
+          jobs.enqueue(
+              orgId,
+              userId,
+              "avatar_create",
+              "heygen",
+              "photo_avatar",
+              null,
+              mapper.writeValueAsString(input),
+              null);
+      return Map.of("creator", creator, "job", toJobMap(job));
+    }
+    return Map.of(
+        "creator",
+        creator,
+        "note",
+        heygen.configured()
+            ? "Creator saved — add a reference photo to provision the avatar"
+            : "Creator saved locally — set HEYGEN_API_KEY to provision avatars");
+  }
+
+  @PostMapping("/creators/{creatorId}/revoke")
+  public Map<String, Object> revokeCreator(
+      @PathVariable String orgId, @PathVariable String creatorId) {
+    access.requireMembership(orgId);
+    creators.revoke(orgId, creatorId);
+    return Map.of("status", "revoked", "id", creatorId);
+  }
+
+  @PostMapping("/creators/{creatorId}/videos/jobs")
+  public Map<String, Object> enqueueAvatarVideo(
+      @PathVariable String orgId,
+      @PathVariable String creatorId,
+      @RequestBody Map<String, Object> body)
+      throws Exception {
+    String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
+    usage.assertWithinLimits(orgId);
+    if (!heygen.configured()) {
+      throw new ResponseStatusException(HttpStatus.FAILED_DEPENDENCY, "HEYGEN_API_KEY required");
+    }
+    var creator =
+        creators
+            .find(orgId, creatorId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Creator not found"));
+    if (!"ready".equals(creator.status())
+        && (creator.providerAvatarId() == null || creator.providerAvatarId().isBlank())) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "Creator avatar is not ready (status=" + creator.status() + ")");
+    }
+    String script = str(body, "script", "");
+    if (script.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "script is required");
+    }
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("creatorId", creatorId);
+    input.put("script", script);
+    input.put("aspectRatio", str(body, "aspectRatio", "9:16"));
+    input.put("propertyId", str(body, "propertyId", null));
+    input.put("campaignId", str(body, "campaignId", null));
+    var job =
+        jobs.enqueue(
+            orgId,
+            userId,
+            "avatar_video",
+            "heygen",
+            "avatar_video",
+            str(body, "idempotencyKey", null),
+            mapper.writeValueAsString(input),
+            null);
+    return toJobMap(job);
+  }
+
+  private static boolean isTruthy(Object v) {
+    if (v instanceof Boolean b) return b;
+    if (v == null) return false;
+    String s = String.valueOf(v).trim().toLowerCase();
+    return s.equals("true") || s.equals("1") || s.equals("yes");
   }
 
   private Map<String, Object> toJobMap(AiJobStore.AiJob job) {
