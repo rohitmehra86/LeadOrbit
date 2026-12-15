@@ -1,5 +1,12 @@
 # LeadOrbit monorepo — dual Render services
 # Backend keeps existing service name when connected to this blueprint.
+#
+# VIDEO COMPOSE HOSTING NOTE:
+# Free web plans hibernate and cannot run a separate Render Background Worker.
+# FFmpeg runs in-process via VideoComposeWorker (AI_COMPOSE_CONCURRENCY=1) with
+# durable raw checkpoints. For production-grade isolation, upgrade off free and
+# add a paid `type: worker` service — see docs/creative-studio-video-compose-worker.md.
+# Do not uncomment a worker service on plan: free; Render will reject or mislead.
 services:
   - type: web
     name: leadorbit
@@ -74,6 +81,12 @@ services:
         sync: false
       - key: FFMPEG_PATH
         value: ffmpeg
+      - key: AI_COMPOSE_CONCURRENCY
+        value: "1"
+      - key: AI_COMPOSE_POLL_MS
+        value: "4000"
+      - key: AI_COMPOSE_HEARTBEAT_MS
+        value: "10000"
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
