@@ -3,6 +3,7 @@ package com.leadorbit.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.media.SupabaseStorageService;
+import com.leadorbit.store.AiCreatorStore;
 import com.leadorbit.store.AiJobStore;
 import com.leadorbit.store.AiJobStore.AiJob;
 import com.leadorbit.store.AiUsageStore;
@@ -22,22 +23,31 @@ public class AiJobProcessor {
 
   private final AiJobStore jobs;
   private final ProviderAiGateway gateway;
+  private final FalAiClient fal;
+  private final HeyGenClient heygen;
   private final SupabaseStorageService storage;
   private final CreativeAssetStore creatives;
+  private final AiCreatorStore creators;
   private final AiUsageStore usage;
   private final ObjectMapper mapper;
 
   public AiJobProcessor(
       AiJobStore jobs,
       ProviderAiGateway gateway,
+      FalAiClient fal,
+      HeyGenClient heygen,
       SupabaseStorageService storage,
       CreativeAssetStore creatives,
+      AiCreatorStore creators,
       AiUsageStore usage,
       ObjectMapper mapper) {
     this.jobs = jobs;
     this.gateway = gateway;
+    this.fal = fal;
+    this.heygen = heygen;
     this.storage = storage;
     this.creatives = creatives;
+    this.creators = creators;
     this.usage = usage;
     this.mapper = mapper;
   }
@@ -48,7 +58,6 @@ public class AiJobProcessor {
     try {
       batch = jobs.claimQueued(3);
     } catch (Exception e) {
-      // Schema may be absent in unit-test H2 profiles — fail soft, retry next tick.
       log.debug("AI job poll skipped: {}", e.getMessage());
       return;
     }
@@ -79,11 +88,23 @@ public class AiJobProcessor {
   }
 
   private void process(AiJob job) throws Exception {
+    String type = job.jobType() == null ? "" : job.jobType();
+    switch (type) {
+      case "video_generate" -> processVideo(job);
+      case "avatar_create" -> processAvatarCreate(job);
+      case "avatar_video" -> processAvatarVideo(job);
+      default -> processImage(job);
+    }
+  }
+
+  private void processImage(AiJob job) throws Exception {
     jobs.markProgress(job.id(), 25);
     JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
     String prompt = input.path("prompt").asText("");
     String size = input.path("size").asText("1024x1024");
+    String aspect = input.path("aspectRatio").asText("1:1");
     String editInstruction = input.path("editInstruction").asText("");
+    String provider = job.provider() == null ? "openai" : job.provider();
 
     if ("image_edit".equals(job.jobType()) && !editInstruction.isBlank()) {
       prompt =
@@ -94,32 +115,67 @@ public class AiJobProcessor {
     }
 
     jobs.markProgress(job.id(), 45);
-    ProviderAiGateway.ImageOutcome image =
-        gateway.generateImage(job.orgId(), job.userId(), job.provider(), job.model(), prompt, size);
-    jobs.markProgress(job.id(), 70);
-
-    String publicUrl = image.url();
+    String publicUrl;
     String storagePath = null;
-    if (image.bytes() != null && image.bytes().length > 0) {
+    String model;
+    String usedProvider;
+    double cost;
+
+    if ("fal".equalsIgnoreCase(provider)) {
+      var image =
+          fal.generateFluxImage(prompt, aspect)
+              .orElseThrow(() -> new IllegalStateException("fal returned no image"));
+      usedProvider = "fal";
+      model = image.model();
+      cost = 0.01;
+      publicUrl = null;
       if (storage.configured()) {
         var uploaded =
             storage.upload(
                 job.orgId(),
                 "ai-images",
                 "gen-" + job.id() + ".png",
-                image.contentType() == null ? "image/png" : image.contentType(),
+                image.contentType(),
                 image.bytes());
-        if (uploaded.ok()) {
-          publicUrl = uploaded.publicUrl();
-          storagePath = uploaded.path();
-        } else if (publicUrl == null || publicUrl.isBlank()) {
+        if (!uploaded.ok()) {
           throw new IllegalStateException("Storage upload failed: " + uploaded.error());
         }
-      } else if (publicUrl == null || publicUrl.isBlank()) {
+        publicUrl = uploaded.publicUrl();
+        storagePath = uploaded.path();
+      } else {
         throw new IllegalStateException(
             "Generated image bytes available but Supabase Storage is not configured");
       }
+    } else {
+      ProviderAiGateway.ImageOutcome image =
+          gateway.generateImage(job.orgId(), job.userId(), provider, job.model(), prompt, size);
+      usedProvider = image.provider();
+      model = image.model();
+      cost = 0.04;
+      publicUrl = image.url();
+      if (image.bytes() != null && image.bytes().length > 0) {
+        if (storage.configured()) {
+          var uploaded =
+              storage.upload(
+                  job.orgId(),
+                  "ai-images",
+                  "gen-" + job.id() + ".png",
+                  image.contentType() == null ? "image/png" : image.contentType(),
+                  image.bytes());
+          if (uploaded.ok()) {
+            publicUrl = uploaded.publicUrl();
+            storagePath = uploaded.path();
+          } else if (publicUrl == null || publicUrl.isBlank()) {
+            throw new IllegalStateException("Storage upload failed: " + uploaded.error());
+          }
+        } else if (publicUrl == null || publicUrl.isBlank()) {
+          throw new IllegalStateException(
+              "Generated image bytes available but Supabase Storage is not configured");
+        }
+      }
     }
+
+    jobs.markProgress(job.id(), 70);
     if (publicUrl == null || publicUrl.isBlank()) {
       throw new IllegalStateException("No image URL after generation");
     }
@@ -127,14 +183,10 @@ public class AiJobProcessor {
     String assetId = job.assetId();
     if (assetId != null && !assetId.isBlank()) {
       var existing = creatives.find(job.orgId(), assetId);
-      // Tenant check: find() already scopes by org_id — refuse cross-org asset ids.
       if (existing.isEmpty()) {
         throw new IllegalStateException("Asset not found for job organization");
       }
       var a = existing.get();
-      if (!job.orgId().equals(a.orgId())) {
-        throw new IllegalStateException("Cross-tenant asset update blocked");
-      }
       creatives.updateFields(
           job.orgId(),
           assetId,
@@ -151,23 +203,193 @@ public class AiJobProcessor {
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("url", publicUrl);
     result.put("storagePath", storagePath);
-    result.put("revisedPrompt", image.revisedPrompt());
-    result.put("provider", image.provider());
-    result.put("model", image.model());
+    result.put("provider", usedProvider);
+    result.put("model", model);
     result.put("assetId", assetId);
     jobs.markCompleted(job.id(), mapper.writeValueAsString(result));
     usage.recordExtended(
         job.orgId(),
         job.userId(),
         job.jobType(),
-        image.provider(),
-        image.model(),
+        usedProvider,
+        model,
         0,
         0,
         1,
         null,
         true,
         prompt,
-        0.04);
+        cost);
+  }
+
+  private void processVideo(AiJob job) throws Exception {
+    jobs.markProgress(job.id(), 20);
+    JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
+    String prompt = input.path("prompt").asText("");
+    if (prompt.isBlank()) {
+      prompt = input.path("script").asText("");
+    }
+    int duration = input.path("durationSec").asInt(15);
+    String aspect = input.path("aspectRatio").asText("9:16");
+    String propertyId = input.path("propertyId").asText(null);
+    String campaignId = input.path("campaignId").asText(null);
+    String headline = input.path("headline").asText("Property video");
+    String primary = input.path("primaryText").asText("");
+
+    jobs.markProgress(job.id(), 40);
+    var video = fal.generateKlingVideo(prompt, duration, aspect);
+    jobs.markProgress(job.id(), 75);
+
+    var asset =
+        creatives.createVideo(
+            job.orgId(),
+            job.userId(),
+            campaignId,
+            propertyId,
+            headline,
+            "instagram_reels",
+            primary,
+            headline,
+            "",
+            "LEARN_MORE",
+            video.url(),
+            video.durationSec(),
+            "fal-kling");
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("url", video.url());
+    result.put("durationSec", video.durationSec());
+    result.put("provider", "fal");
+    result.put("model", video.model());
+    result.put("assetId", asset.id());
+    result.put("estimatedCostUsd", video.estimatedCostUsd());
+    jobs.markCompleted(job.id(), mapper.writeValueAsString(result));
+    usage.recordExtended(
+        job.orgId(),
+        job.userId(),
+        job.jobType(),
+        "fal",
+        video.model(),
+        0,
+        0,
+        0,
+        campaignId,
+        true,
+        prompt,
+        video.estimatedCostUsd());
+  }
+
+  private void processAvatarCreate(AiJob job) throws Exception {
+    jobs.markProgress(job.id(), 20);
+    JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
+    String creatorId = input.path("creatorId").asText("");
+    var creator =
+        creators
+            .find(job.orgId(), creatorId)
+            .orElseThrow(() -> new IllegalStateException("Creator not found"));
+    if (!creator.consentAccepted()) {
+      throw new IllegalStateException("Creator consent missing");
+    }
+    String imageUrl = creator.referenceMediaUrl();
+    if (imageUrl == null || imageUrl.isBlank()) {
+      imageUrl = creator.profilePhotoUrl();
+    }
+    if (imageUrl == null || imageUrl.isBlank()) {
+      throw new IllegalStateException("Creator reference photo/video URL required for HeyGen");
+    }
+    jobs.markProgress(job.id(), 50);
+    var created = heygen.createPhotoAvatar(creator.displayName(), imageUrl);
+    creators.markProvider(
+        job.orgId(), creatorId, created.avatarId(), mapAvatarStatus(created.status()), null);
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("creatorId", creatorId);
+    result.put("providerAvatarId", created.avatarId());
+    result.put("status", created.status());
+    jobs.markCompleted(job.id(), mapper.writeValueAsString(result));
+  }
+
+  private void processAvatarVideo(AiJob job) throws Exception {
+    jobs.markProgress(job.id(), 15);
+    JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
+    String creatorId = input.path("creatorId").asText("");
+    String script = input.path("script").asText("");
+    String aspect = input.path("aspectRatio").asText("9:16");
+    String propertyId = input.path("propertyId").asText(null);
+    String campaignId = input.path("campaignId").asText(null);
+    var creator =
+        creators
+            .find(job.orgId(), creatorId)
+            .orElseThrow(() -> new IllegalStateException("Creator not found"));
+    if (creator.providerAvatarId() == null || creator.providerAvatarId().isBlank()) {
+      throw new IllegalStateException("Creator avatar is not ready yet");
+    }
+    if (script.isBlank()) {
+      throw new IllegalStateException("Script is required for avatar video");
+    }
+    jobs.markProgress(job.id(), 35);
+    var started =
+        heygen.generateAvatarVideo(
+            creator.providerAvatarId(), script, creator.voiceId(), aspect);
+    // Poll briefly for completion (HeyGen is async).
+    HeyGenClient.VideoResult latest = started;
+    for (int i = 0; i < 40; i++) {
+      jobs.markProgress(job.id(), Math.min(90, 40 + i));
+      Thread.sleep(3000);
+      latest = heygen.getVideoStatus(started.videoId());
+      String st = latest.status() == null ? "" : latest.status().toLowerCase();
+      if ("completed".equals(st) || "success".equals(st)) {
+        break;
+      }
+      if ("failed".equals(st) || "error".equals(st)) {
+        throw new IllegalStateException("HeyGen video failed: " + latest.status());
+      }
+    }
+    if (latest.videoUrl() == null || latest.videoUrl().isBlank()) {
+      throw new IllegalStateException(
+          "HeyGen video still processing — retry later with videoId " + started.videoId());
+    }
+    var asset =
+        creatives.createVideo(
+            job.orgId(),
+            job.userId(),
+            campaignId,
+            propertyId,
+            creator.displayName() + " presenter",
+            "instagram_reels",
+            script,
+            creator.displayName(),
+            "",
+            "LEARN_MORE",
+            latest.videoUrl(),
+            null,
+            "heygen-avatar",
+            "presenter_video");
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("url", latest.videoUrl());
+    result.put("videoId", started.videoId());
+    result.put("assetId", asset.id());
+    result.put("provider", "heygen");
+    jobs.markCompleted(job.id(), mapper.writeValueAsString(result));
+    usage.recordExtended(
+        job.orgId(),
+        job.userId(),
+        job.jobType(),
+        "heygen",
+        "avatar_video",
+        0,
+        0,
+        0,
+        campaignId,
+        true,
+        script,
+        0.5);
+  }
+
+  private static String mapAvatarStatus(String status) {
+    if (status == null) return "processing";
+    String s = status.toLowerCase();
+    if (s.contains("complete") || s.contains("ready") || s.equals("active")) return "ready";
+    if (s.contains("fail") || s.contains("error")) return "failed";
+    return "processing";
   }
 }
