@@ -313,6 +313,8 @@ ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS processing_started_a
 ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS succeeded_at TIMESTAMP;
 ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 ALTER TABLE lo_meta_webhook_events ADD COLUMN IF NOT EXISTS payload_json CLOB;
+-- Lead page thank-you screen: "Chat on WhatsApp" button (digits with country code, e.g. 919876543210).
+ALTER TABLE lo_landing_pages ADD COLUMN IF NOT EXISTS whatsapp_number VARCHAR(32);
 
 CREATE TABLE IF NOT EXISTS lo_media_assets (
   id VARCHAR(64) PRIMARY KEY,

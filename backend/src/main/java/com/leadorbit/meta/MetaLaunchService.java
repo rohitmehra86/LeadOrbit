@@ -125,6 +125,8 @@ public class MetaLaunchService {
     String localCampaignId = UUID.randomUUID().toString();
     LeadStore.LandingPage page =
         leads.upsertLandingPage(orgId, localCampaignId, slug, name, headline, primary);
+    // Thank-you screen "Chat on WhatsApp" button (cleared when no valid number was given).
+    leads.setLandingWhatsApp(orgId, page.slug(), str(input.get("whatsappNumber"), null));
     String landingUrl = app.appUrl() + "/p/" + orgId + "/" + page.slug();
 
     Map<String, Object> plan = new LinkedHashMap<>();
@@ -166,6 +168,20 @@ public class MetaLaunchService {
       if ("video".equals(creativeMediaType) && "reels".equals(str(input.get("placementMode"), ""))) {
         plan.put("placementMode", "reels");
       }
+    }
+    // Where leads go: our landing page (website lead ads) or a WhatsApp chat (click-to-WhatsApp).
+    if (MetaInstantForms.DESTINATION.equals(str(input.get("leadDestination"), ""))) {
+      plan.put("leadDestination", MetaInstantForms.DESTINATION);
+      plan.put("formLanguage", str(input.get("language"), "English"));
+      String wa = LeadStore.normalizeWhatsApp(str(input.get("whatsappNumber"), null));
+      if (wa != null) {
+        plan.put("whatsappNumber", wa);
+      }
+    }
+    if (MetaWhatsAppAds.DESTINATION.equals(str(input.get("leadDestination"), ""))) {
+      plan.put("leadDestination", MetaWhatsAppAds.DESTINATION);
+      plan.put("whatsappGreeting", MetaWhatsAppAds.greeting(str(input.get("whatsappGreeting"), null), name));
+      plan.put("whatsappQuestions", MetaWhatsAppAds.questions(input.get("whatsappQuestions")));
     }
     plan.put("landingPageUrl", landingUrl);
     plan.put("localCampaignId", localCampaignId);
@@ -251,7 +267,10 @@ public class MetaLaunchService {
     if (conn.adAccountId() == null || conn.pageId() == null) {
       throw new IllegalStateException("Select ad account and Page in Connect Meta");
     }
-    if (conn.pixelId() == null || conn.pixelId().isBlank()) {
+    boolean whatsapp = MetaWhatsAppAds.DESTINATION.equals(str(plan.get("leadDestination"), ""));
+    boolean instantForm = MetaInstantForms.DESTINATION.equals(str(plan.get("leadDestination"), ""));
+    // WhatsApp and Instant Form ads count chats / form submissions on Meta, so they need no Pixel.
+    if (!whatsapp && !instantForm && (conn.pixelId() == null || conn.pixelId().isBlank())) {
       throw new IllegalStateException("Save a Pixel in Connect Meta for website lead ads");
     }
     // Validate the schedule before anything is created in the ad account.
@@ -370,6 +389,13 @@ public class MetaLaunchService {
       }
     }
 
+    // Instant Form ads: create the form before the campaign, so a refusal (e.g. Lead Ads terms not
+    // accepted for the Page) leaves nothing behind in the ad account.
+    String leadFormId = null;
+    if (instantForm) {
+      leadFormId = createInstantForm(orgId, conn, plan, name, landing);
+    }
+
     // Real-estate campaigns must declare Housing Special Ad Category (Meta policy).
     boolean housingCategory =
         !"false".equalsIgnoreCase(str(plan.get("housingSpecialAdCategory"), "true"));
@@ -383,17 +409,22 @@ public class MetaLaunchService {
     campaignBody.put("is_adset_budget_sharing_enabled", "false");
     String campaignId = graph.createObject(act + "/campaigns", conn.accessToken(), campaignBody);
 
+    String baseTargeting = buildTargetingJson(plan, country, housingCategory);
+    // WhatsApp ads: let Meta pick placements that support a WhatsApp button (naming whole
+    // platforms could include positions Meta rejects for this destination). Reels only still applies.
     String targetingJson =
-        withPlacements(
-            buildTargetingJson(plan, country, housingCategory),
-            conn.igUserId(),
-            reelsOnly);
+        whatsapp && !reelsOnly
+            ? baseTargeting
+            : withPlacements(baseTargeting, conn.igUserId(), reelsOnly);
 
     Map<String, Object> adsetBody = new LinkedHashMap<>();
     adsetBody.put("name", name + " - " + geo);
     adsetBody.put("campaign_id", campaignId);
     adsetBody.put("billing_event", "IMPRESSIONS");
-    adsetBody.put("optimization_goal", "OFFSITE_CONVERSIONS");
+    // Meta: OUTCOME_LEADS + destination WHATSAPP allows only the CONVERSATIONS goal.
+    adsetBody.put(
+        "optimization_goal",
+        whatsapp ? "CONVERSATIONS" : instantForm ? "LEAD_GENERATION" : "OFFSITE_CONVERSIONS");
     adsetBody.put("bid_strategy", "LOWEST_COST_WITHOUT_CAP");
     // Meta: lifetime budgets need end_time; the amount is spread across the schedule.
     adsetBody.put(schedule.lifetime() ? "lifetime_budget" : "daily_budget", String.valueOf(budgetMinor));
@@ -404,13 +435,15 @@ public class MetaLaunchService {
       adsetBody.put("end_time", schedule.endTime());
     }
     adsetBody.put("status", "PAUSED");
-    adsetBody.put("destination_type", "WEBSITE");
+    adsetBody.put("destination_type", whatsapp ? "WHATSAPP" : instantForm ? "ON_AD" : "WEBSITE");
     adsetBody.put("targeting", targetingJson);
     adsetBody.put(
         "promoted_object",
-        "{\"pixel_id\":\""
-            + escapeJson(conn.pixelId())
-            + "\",\"custom_event_type\":\"LEAD\"}");
+        whatsapp || instantForm
+            ? "{\"page_id\":\"" + escapeJson(conn.pageId()) + "\"}"
+            : "{\"pixel_id\":\""
+                + escapeJson(conn.pixelId())
+                + "\",\"custom_event_type\":\"LEAD\"}");
     String adsetId;
     String imageHash = null;
     String adId;
@@ -425,16 +458,33 @@ public class MetaLaunchService {
 
     Map<String, Object> creativeBody = new LinkedHashMap<>();
     creativeBody.put("name", name + " creative");
+    String welcome =
+        whatsapp
+            ? MetaWhatsAppAds.welcomeMessage(
+                str(plan.get("whatsappGreeting"), ""),
+                MetaWhatsAppAds.questions(plan.get("whatsappQuestions")))
+            : null;
     if (videoId != null) {
       String videoData =
-          buildVideoData(
-              landing, primary, headline, description, cta, videoId, videoThumbHash, videoThumbUrl);
+          whatsapp
+              ? MetaWhatsAppAds.videoData(
+                  primary, headline, description, videoId, videoThumbHash, videoThumbUrl, welcome)
+              : instantForm
+                  ? MetaInstantForms.videoData(
+                      primary, headline, description, cta, videoId, videoThumbHash, videoThumbUrl, leadFormId)
+                  : buildVideoData(
+                  landing, primary, headline, description, cta, videoId, videoThumbHash, videoThumbUrl);
       creativeBody.put(
           "object_story_spec",
           objectStorySpec(conn.pageId(), conn.igUserId(), "video_data", videoData));
     } else {
       String linkData =
-          buildLinkData(landing, primary, headline, description, cta, imageHash, imageUrl);
+          whatsapp
+              ? MetaWhatsAppAds.linkData(primary, headline, description, imageHash, imageUrl, welcome)
+              : instantForm
+                  ? MetaInstantForms.linkData(
+                      primary, headline, description, cta, imageHash, imageUrl, leadFormId)
+                  : buildLinkData(landing, primary, headline, description, cta, imageHash, imageUrl);
       creativeBody.put(
           "object_story_spec",
           objectStorySpec(conn.pageId(), conn.igUserId(), "link_data", linkData));
@@ -466,6 +516,10 @@ public class MetaLaunchService {
                 "status",
                 "PAUSED"));
     } catch (Exception e) {
+      if (whatsapp) {
+        // The usual cause: the Page has no WhatsApp number linked. Say where to fix it.
+        e = new IllegalStateException(MetaWhatsAppAds.explainFailure(e.getMessage()), e);
+      }
       if (!graph.deleteObject(campaignId, conn.accessToken())) {
         throw new IllegalStateException(
             e.getMessage()
@@ -485,6 +539,7 @@ public class MetaLaunchService {
     saved.put("metaAdId", adId);
     saved.put("metaImageHash", imageHash);
     saved.put("metaVideoId", videoId);
+    saved.put("metaLeadFormId", leadFormId);
     saved.put("status", "created_paused");
     leads.saveLaunchPlan(saved);
 
@@ -514,9 +569,17 @@ public class MetaLaunchService {
     result.put("name", name);
     result.put(
         "placements",
-        conn.igUserId() != null && !conn.igUserId().isBlank()
-            ? "Facebook + Instagram"
-            : "Automatic (Meta chooses)");
+        whatsapp && !reelsOnly
+            ? "Automatic (Meta chooses)"
+            : conn.igUserId() != null && !conn.igUserId().isBlank()
+                ? "Facebook + Instagram"
+                : "Automatic (Meta chooses)");
+    result.put(
+        "leadDestination",
+        whatsapp ? MetaWhatsAppAds.DESTINATION : instantForm ? MetaInstantForms.DESTINATION : "website");
+    if (leadFormId != null) {
+      result.put("metaLeadFormId", leadFormId);
+    }
     result.put("instagram", conn.igUsername() == null ? conn.igUserId() : conn.igUsername());
     String actNumber = act.replaceFirst("^act_", "");
     result.put(
@@ -604,6 +667,35 @@ public class MetaLaunchService {
             ? "Campaign activated after explicit approval"
             : "Campaign paused");
     return out;
+  }
+
+  /** Creates this campaign's Instant Form on the customer's Page and returns its id. */
+  private String createInstantForm(
+      String orgId, MetaConnectionStore.Connection conn, Map<String, Object> plan, String name, String landing)
+      throws Exception {
+    String pageToken = connections.findPageAccessToken(orgId).orElse(null);
+    if (pageToken == null || pageToken.isBlank()) {
+      pageToken = graph.resolvePageAccessToken(conn.accessToken(), conn.pageId()).orElse(null);
+    }
+    if (pageToken == null || pageToken.isBlank()) {
+      throw new IllegalStateException(
+          "Instant Forms need Page access. Open Integrations → Meta and reconnect, then publish again");
+    }
+    String formName =
+        name + " form " + java.time.LocalDate.now(IST) + " " + UUID.randomUUID().toString().substring(0, 4);
+    Map<String, Object> body =
+        MetaInstantForms.formBody(
+            formName,
+            name,
+            str(plan.get("formLanguage"), "English"),
+            app.appUrl() + "/privacy",
+            str(plan.get("whatsappNumber"), null),
+            landing);
+    try {
+      return graph.createObject(conn.pageId() + "/leadgen_forms", pageToken, body);
+    } catch (Exception e) {
+      throw new IllegalStateException(MetaInstantForms.explainFailure(e.getMessage()), e);
+    }
   }
 
   record CreativeAssets(MediaAsset image, MediaAsset video, MediaAsset thumbnail) {}

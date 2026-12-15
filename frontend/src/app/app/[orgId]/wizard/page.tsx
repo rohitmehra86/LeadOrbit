@@ -11,6 +11,8 @@ import { adopt, initialNav, onUrl, wizardView } from "@/lib/wizardNav";
 import { AdPreview, type PreviewMedia } from "@/components/creative/AdPreview";
 import { CreativeUploader } from "@/components/creative/CreativeUploader";
 import { VideoPlacementChoice } from "@/components/creative/VideoPlacementChoice";
+import { LeadDestinationChoice } from "@/components/campaign/LeadDestinationChoice";
+import { normalizeWhatsApp } from "@/lib/whatsapp";
 import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
 import { StudioAssetPicker } from "@/components/studio/StudioAssetPicker";
 import {
@@ -774,7 +776,7 @@ function WizardEditor({
     pageName: brief.developer || brief.project || "Your Page",
     primaryText: preview.primaryText,
     headline: preview.headline,
-    callToAction: preview.callToAction,
+    callToAction: brief.leadDestination === "whatsapp" ? "Send WhatsApp message" : preview.callToAction,
     media: previewMedia,
     subtitle: [desc.unit, brief.city].filter(Boolean).join(" · "),
     emptyTitle: !creative.media
@@ -861,6 +863,8 @@ function WizardEditor({
     Boolean(desc.rangeError) && "a valid range",
   ].filter((x): x is string => Boolean(x));
 
+  // A typed number must work as a wa.me link (blank = no WhatsApp button on the lead page).
+  const waPhoneInvalid = brief.waPhone.trim() !== "" && normalizeWhatsApp(brief.waPhone) === null;
   const canContinue =
     step === 1
       ? isBriefReady(brief)
@@ -869,7 +873,7 @@ function WizardEditor({
         : step === 3
           ? regions.length > 0
           : step === 4
-            ? brief.budget >= 500 && !schedule.error
+            ? brief.budget >= 500 && !schedule.error && !waPhoneInvalid
             : true;
 
   /** Entering step 3 with no regions starts at the selected property's location, if any. */
@@ -962,7 +966,8 @@ function WizardEditor({
         lacking = [
           !conn?.adAccountId && "Ad Account",
           !conn?.pageId && "Page",
-          !conn?.pixelId && "Pixel",
+          // Only lead-page ads count Pixel events; Instant Form and WhatsApp ads publish without one.
+          !conn?.pixelId && brief.leadDestination === "website" && "Pixel",
         ].filter((x): x is string => Boolean(x));
         if (res.item.tokenUnreadable || conn?.tokenUnreadable) next = "unreadable";
         else if (!connected) next = "missing";
@@ -1214,6 +1219,16 @@ function WizardEditor({
       {
         label: "Schedule",
         value: formatDisplayRange(brief.startDate, brief.endDate, brief.startTime, brief.endTime),
+        step: 4,
+      },
+      {
+        label: "Leads go to",
+        value:
+          brief.leadDestination === "whatsapp"
+            ? "WhatsApp chat with the number linked to your Facebook Page"
+            : brief.leadDestination === "instant_form"
+              ? "Instant form on Facebook and Instagram (leads appear in LeadOrbit)"
+              : "Your lead form page (leads appear in LeadOrbit)",
         step: 4,
       },
     ];
@@ -2061,17 +2076,43 @@ function WizardEditor({
                   onChange={(e) => set("campaignName", e.target.value)}
                 />
               </div>
+              <LeadDestinationChoice
+                value={brief.leadDestination}
+                onChange={(d) => set("leadDestination", d)}
+                greeting={brief.waGreeting}
+                onGreeting={(g) => set("waGreeting", g)}
+                questions={brief.waQuestions}
+                onQuestions={(q) => set("waQuestions", q)}
+                project={brief.project}
+              />
               <div>
                 <label className="label" htmlFor="wa">
-                  Lead alerts (WhatsApp)
+                  Your WhatsApp number
                 </label>
                 <input
                   id="wa"
                   className="field max-w-md"
-                  placeholder="+91 …"
+                  placeholder="+91 98765 43210"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  aria-describedby="wa-help"
+                  aria-invalid={waPhoneInvalid || undefined}
                   value={brief.waPhone}
                   onChange={(e) => set("waPhone", e.target.value)}
                 />
+                {waPhoneInvalid ? (
+                  <p id="wa-help" role="alert" className="mt-1 text-sm font-semibold text-danger">
+                    Enter a mobile number with country code, e.g. +91 98765 43210.
+                  </p>
+                ) : (
+                  <p id="wa-help" className="mt-1 text-xs text-ink-mute">
+                    {brief.leadDestination === "whatsapp"
+                      ? "Use the number linked to your Facebook Page."
+                      : brief.leadDestination === "instant_form"
+                        ? "After someone sends the form, its thank-you screen shows a “Chat on WhatsApp” button for this number. The lead is saved in LeadOrbit either way."
+                        : "After someone fills in the lead form, they see a “Chat with us on WhatsApp” button for this number. The lead is saved in LeadOrbit either way."}
+                  </p>
+                )}
               </div>
               <div>
                 <p className="label">Calling hours</p>

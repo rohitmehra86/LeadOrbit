@@ -98,7 +98,9 @@ public class LeadApiController {
             "title", page.title(),
             "headline", page.headline() == null ? "" : page.headline(),
             "bodyText", page.bodyText() == null ? "" : page.bodyText(),
-            "status", page.status()));
+            "status", page.status(),
+            // Business WhatsApp (digits with country code) for the thank-you "Chat on WhatsApp" button.
+            "whatsappNumber", leads.findLandingWhatsApp(orgId, page.id()).orElse("")));
   }
 
   @PostMapping("/api/v1/public/forms/{orgId}/submit")
@@ -108,8 +110,16 @@ public class LeadApiController {
     String fullName = str(body.get("fullName"));
     String email = str(body.get("email"));
     String phone = str(body.get("phone"));
-    if (fullName == null || email == null) {
-      throw new IllegalArgumentException("fullName and email are required");
+    // Property buyers share a phone far more readily than an email; sales calls need the phone.
+    if (fullName == null) {
+      throw new IllegalArgumentException("Please enter your name");
+    }
+    String phoneDigits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+    if (phoneDigits.length() < 10 || phoneDigits.length() > 15) {
+      throw new IllegalArgumentException("Please enter a valid mobile number");
+    }
+    if (email != null && !email.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) {
+      throw new IllegalArgumentException("Please enter a valid email, or leave it blank");
     }
     String campaignId = str(body.get("campaignId"));
     String pageId = str(body.get("pageId"));

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_WA_QUESTIONS,
   DESCRIPTION_MAX,
   GOALS,
   HEADLINE_MAX,
   PROPERTY_TYPES,
   buildPack,
   defaultBrief,
+  defaultWaGreeting,
   fitText,
   formatDisplayRange,
   formatTime12,
@@ -125,5 +127,23 @@ describe("ad copy", () => {
   it("fitText falls back, then cuts at a whole word", () => {
     expect(fitText(["a long headline that will not fit", "short"], 10)).toBe("short");
     expect(fitText(["Premium flats near the airport road"], 20)).toBe("Premium flats near");
+  });
+});
+
+describe("WhatsApp lead destination", () => {
+  it("defaults to the lead form page with three ready questions", () => {
+    const b = defaultBrief();
+    expect(b.leadDestination).toBe("website");
+    expect(b.waGreeting).toBe("");
+    expect(b.waQuestions).toEqual(DEFAULT_WA_QUESTIONS);
+    // A copy, so editing one draft's questions never changes the defaults.
+    expect(b.waQuestions).not.toBe(DEFAULT_WA_QUESTIONS);
+  });
+
+  it("default greeting names the project, matching the server", () => {
+    expect(defaultWaGreeting(" Gilco Flats ")).toBe(
+      "Hi! Thanks for your interest in Gilco Flats. How can we help you?",
+    );
+    expect(defaultWaGreeting("")).toContain("our project");
   });
 });
