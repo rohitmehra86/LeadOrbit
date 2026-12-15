@@ -102,6 +102,7 @@ public class CampaignOverviewService {
     String image = textOrNull(ad.path("creative").path("image_url"));
     s.put("thumbnailUrl", image != null ? image : textOrNull(ad.path("creative").path("thumbnail_url")));
     s.put("placements", platforms(targeting));
+    s.put("reelsOnly", MetaCampaignEditService.reelsOnly(targeting));
     s.put("startTime", iso(textOrNull(adset.path("start_time"))));
     s.put("endTime", iso(endRaw));
     long lifetime = adset.path("lifetime_budget").asLong(0);

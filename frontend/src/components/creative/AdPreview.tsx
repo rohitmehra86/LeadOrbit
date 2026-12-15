@@ -2,7 +2,9 @@
 
 import clsx from "clsx";
 import { useState } from "react";
+import { Heart, MessageCircle, Send, Volume2, VolumeX } from "lucide-react";
 import { PLACEMENTS, type MediaKind, type Placement } from "@/lib/creativeMedia";
+import { META_REELS } from "@/lib/metaReels";
 
 export type PreviewMedia = { kind: MediaKind; url: string; posterUrl?: string } | null;
 
@@ -43,6 +45,10 @@ export function AdPreview({
   const ratio = PLACEMENTS.find((p) => p.id === placement)?.ratio ?? 1;
   const initial = (pageName.trim()[0] || "L").toUpperCase();
   const [expanded, setExpanded] = useState(false);
+  const [soundOn, setSoundOn] = useState(false);
+  const [showSafeZone, setShowSafeZone] = useState(false);
+  // A video in the full-screen frame previews as a Reel (side actions, tap for sound).
+  const reel = story && media?.kind === "video" && Boolean(media.url);
   // Facebook cuts captions after a few lines; we do the same but let you read the rest.
   const longText = primaryText.split("\n").length > 4 || primaryText.length > 180;
 
@@ -88,16 +94,41 @@ export function AdPreview({
               emptyHint={emptyHint}
               subtitle={subtitle}
               busyLabel={busyLabel}
+              muted={!soundOn}
               dark
             />
+            {reel ? (
+              <>
+                <div className="pointer-events-none absolute bottom-28 right-2 flex flex-col items-center gap-4 text-white drop-shadow">
+                  <Heart className="h-6 w-6" aria-hidden />
+                  <MessageCircle className="h-6 w-6" aria-hidden />
+                  <Send className="h-6 w-6" aria-hidden />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSoundOn((v) => !v)}
+                  aria-pressed={soundOn}
+                  aria-label={soundOn ? "Mute preview" : "Play preview with sound"}
+                  className="absolute right-3 top-14 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-white"
+                >
+                  {soundOn ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
+                </button>
+              </>
+            ) : null}
+            {showSafeZone ? <SafeZoneOverlay /> : null}
             <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 bg-gradient-to-b from-black/60 to-transparent p-3 text-white">
               <Avatar initial={initial} />
               <div className="min-w-0 leading-tight">
                 <p className="truncate text-sm font-semibold">{pageName}</p>
-                <p className="text-[11px] opacity-80">Sponsored</p>
+                <p className="text-[11px] opacity-80">{reel ? "Sponsored · Reel" : "Sponsored"}</p>
               </div>
             </div>
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 space-y-3 bg-gradient-to-t from-black/75 via-black/40 to-transparent p-4 pt-10 text-white">
+            <div
+              className={clsx(
+                "pointer-events-none absolute inset-x-0 bottom-0 space-y-3 bg-gradient-to-t from-black/75 via-black/40 to-transparent p-4 pt-10 text-white",
+                reel && "pr-12",
+              )}
+            >
               <p className="line-clamp-3 text-sm leading-snug">{primaryText}</p>
               <div className="rounded-full bg-white py-2 text-center text-sm font-bold text-ink">
                 {callToAction}
@@ -149,6 +180,38 @@ export function AdPreview({
           </>
         )}
       </div>
+      {story ? (
+        <label className="mx-auto flex w-full max-w-[300px] cursor-pointer items-center gap-2 text-sm text-ink-mute">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-signal-dim"
+            checked={showSafeZone}
+            onChange={(e) => setShowSafeZone(e.target.checked)}
+          />
+          Show Meta&apos;s safe zone (keep text and logos inside)
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
+/** Meta's Reels/Stories safe zone: edges covered by the profile, caption and buttons. */
+function SafeZoneOverlay() {
+  const { top, bottom, side } = META_REELS.safeZone;
+  const pct = (n: number) => `${n * 100}%`;
+  const shade = "absolute bg-red-500/35";
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10" aria-label="Safe zone overlay">
+      <div className={clsx(shade, "inset-x-0 top-0")} style={{ height: pct(top) }} />
+      <div className={clsx(shade, "inset-x-0 bottom-0")} style={{ height: pct(bottom) }} />
+      <div className={clsx(shade, "left-0")} style={{ top: pct(top), bottom: pct(bottom), width: pct(side) }} />
+      <div className={clsx(shade, "right-0")} style={{ top: pct(top), bottom: pct(bottom), width: pct(side) }} />
+      <div
+        className="absolute flex items-start justify-center border-2 border-dashed border-white/90"
+        style={{ top: pct(top), bottom: pct(bottom), left: pct(side), right: pct(side) }}
+      >
+        <span className="mt-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-white">Safe area</span>
+      </div>
     </div>
   );
 }
@@ -167,9 +230,11 @@ function MediaBox({
   emptyHint,
   subtitle,
   busyLabel,
+  muted = true,
   dark,
 }: {
   media: PreviewMedia;
+  muted?: boolean;
   emptyTitle: string;
   emptyHint: string;
   subtitle?: string;
@@ -185,7 +250,7 @@ function MediaBox({
             className="absolute inset-0 h-full w-full object-cover"
             src={media.url}
             poster={media.posterUrl}
-            muted
+            muted={muted}
             loop
             autoPlay
             playsInline

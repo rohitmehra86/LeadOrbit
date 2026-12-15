@@ -11,6 +11,8 @@ export type CampaignSummary = {
   reviewMessages?: string[];
   thumbnailUrl?: string | null;
   placements?: string[];
+  /** Ad set targets Reels positions only (wizard "Reels only"). */
+  reelsOnly?: boolean;
   startTime?: string | null;
   endTime?: string | null;
   budgetType?: "daily" | "lifetime";
@@ -92,12 +94,12 @@ export function primaryAction(phase: CampaignPhase): { label: string; style: "si
 }
 
 /** "Facebook + Instagram" from Meta publisher platforms (empty = automatic placements). */
-export function placementLabel(placements?: string[] | null): string {
+export function placementLabel(placements?: string[] | null, reelsOnly?: boolean): string {
   if (!placements || placements.length === 0) return "Automatic placements";
   const names = placements.map((p) =>
     p === "facebook" ? "Facebook" : p === "instagram" ? "Instagram" : p.replace(/_/g, " "),
   );
-  return names.join(" + ");
+  return names.join(" + ") + (reelsOnly ? " Reels" : "");
 }
 
 export function formatMoney(amount: number | null | undefined, currency = "INR"): string {

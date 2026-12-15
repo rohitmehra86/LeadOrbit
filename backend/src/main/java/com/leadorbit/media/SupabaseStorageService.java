@@ -178,6 +178,123 @@ public class SupabaseStorageService {
     return "storage_http_" + httpStatus;
   }
 
+  /** Builds the object path the app owns: {@code <org>/<folder>/<uuid>-<name>}. */
+  public static String objectPath(String orgId, String folder, String safeName) {
+    return orgId + "/" + folder + "/" + UUID.randomUUID() + "-" + safeName;
+  }
+
+  /**
+   * One-time signed upload link (valid 2 h) so the browser PUTs a large video straight to
+   * Storage, skipping the Next proxy and the Render instance. Bucket size and MIME limits still
+   * apply. Empty when Storage refuses.
+   */
+  public java.util.Optional<String> createSignedUploadUrl(String path) {
+    if (!configured() || path == null || path.isBlank()) {
+      return java.util.Optional.empty();
+    }
+    try {
+      HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(URI.create(supabaseUrl + "/storage/v1/object/upload/sign/" + bucket + "/" + path))
+              .timeout(Duration.ofSeconds(20))
+              .headers(authHeaders())
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString("{}"))
+              .build();
+      HttpResponse<String> response =
+          HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() >= 300) {
+        return java.util.Optional.empty();
+      }
+      String url = mapper.readTree(response.body()).path("url").asText("");
+      return url.isBlank() ? java.util.Optional.empty() : java.util.Optional.of(absoluteStorageUrl(url));
+    } catch (Exception e) {
+      return java.util.Optional.empty();
+    }
+  }
+
+  /** Storage returns links relative to {@code /storage/v1}. */
+  String absoluteStorageUrl(String url) {
+    if (url.startsWith("http")) return url;
+    return supabaseUrl + "/storage/v1" + (url.startsWith("/") ? url : "/" + url);
+  }
+
+  /** First bytes of an object (for magic-byte checks) and its total size. */
+  public record ObjectHead(byte[] head, long sizeBytes) {}
+
+  /**
+   * Reads only the first {@code n} bytes of an object with a Range request. Empty when the object
+   * does not exist (e.g. the browser never finished the upload).
+   */
+  public java.util.Optional<ObjectHead> readHead(String path, int n)
+      throws java.io.IOException, InterruptedException {
+    if (!configured()) {
+      throw new IllegalStateException("Supabase Storage not configured");
+    }
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(supabaseUrl + "/storage/v1/object/" + bucket + "/" + path))
+            .timeout(Duration.ofSeconds(30))
+            .headers(authHeaders())
+            .header("Range", "bytes=0-" + (n - 1))
+            .GET()
+            .build();
+    HttpResponse<java.io.InputStream> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofInputStream());
+    try (java.io.InputStream in = response.body()) {
+      if (response.statusCode() == 400 || response.statusCode() == 404) {
+        return java.util.Optional.empty();
+      }
+      if (response.statusCode() >= 300) {
+        throw new IllegalStateException("Storage read failed (HTTP " + response.statusCode() + ")");
+      }
+      // If Storage ignores Range (200), read just the head and drop the connection.
+      byte[] head = in.readNBytes(n);
+      long size =
+          totalSize(
+              response.headers().firstValue("Content-Range").orElse(null),
+              response.headers().firstValueAsLong("Content-Length").orElse(-1));
+      return java.util.Optional.of(new ObjectHead(head, size));
+    }
+  }
+
+  /** Total size from {@code Content-Range: bytes 0-15/12345}, else Content-Length (200 reply). */
+  static long totalSize(String contentRange, long contentLength) {
+    if (contentRange != null) {
+      int slash = contentRange.lastIndexOf('/');
+      if (slash >= 0) {
+        try {
+          return Long.parseLong(contentRange.substring(slash + 1).trim());
+        } catch (NumberFormatException ignored) {
+          // "*" (unknown) falls through
+        }
+      }
+      return -1;
+    }
+    return contentLength;
+  }
+
+  /** Best-effort delete (rejected or abandoned uploads). */
+  public boolean delete(String path) {
+    if (!configured() || path == null || path.isBlank()) {
+      return false;
+    }
+    try {
+      HttpRequest request =
+          HttpRequest.newBuilder()
+              .uri(URI.create(supabaseUrl + "/storage/v1/object/" + bucket + "/" + path))
+              .timeout(Duration.ofSeconds(20))
+              .headers(authHeaders())
+              .DELETE()
+              .build();
+      return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding())
+              .statusCode()
+          < 300;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   /** Reads an object back (service role), e.g. to hand photo bytes to Meta adimages. */
   public byte[] download(String path) throws java.io.IOException, InterruptedException {
     if (!configured()) {

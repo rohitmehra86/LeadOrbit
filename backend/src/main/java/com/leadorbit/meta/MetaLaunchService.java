@@ -56,7 +56,7 @@ public class MetaLaunchService {
   private final NotificationStore notifications;
 
   /** How long launch waits for Meta to finish processing an uploaded ad video. */
-  static final long VIDEO_READY_TIMEOUT_MS = 150_000L;
+  static final long VIDEO_READY_TIMEOUT_MS = 240_000L;
 
   private static final long VIDEO_POLL_MS = 4_000L;
 
@@ -163,6 +163,9 @@ public class MetaLaunchService {
       plan.put("creativeMediaType", creativeMediaType);
       plan.put("creativeMediaId", str(input.get("creativeMediaId"), null));
       plan.put("creativeThumbnailId", str(input.get("creativeThumbnailId"), null));
+      if ("video".equals(creativeMediaType) && "reels".equals(str(input.get("placementMode"), ""))) {
+        plan.put("placementMode", "reels");
+      }
     }
     plan.put("landingPageUrl", landingUrl);
     plan.put("localCampaignId", localCampaignId);
@@ -317,6 +320,8 @@ public class MetaLaunchService {
     // Upload customer media FIRST: if Meta rejects or can't process it, nothing has been created
     // in the ad account yet (no orphan PAUSED campaigns).
     CreativeAssets assets = resolveCreativeAssets(orgId, plan);
+    // "Reels only" (wizard, videos only): Facebook + Instagram Reels; Meta's Reels rules enforced.
+    boolean reelsOnly = "reels".equals(str(plan.get("placementMode"), "")) && assets.video() != null;
     String videoId = null;
     String videoThumbHash = null;
     String videoThumbUrl = null;
@@ -341,6 +346,18 @@ public class MetaLaunchService {
                 assets.thumbnail().fileName());
       }
       waitForVideoReady(videoId, conn.accessToken());
+      if (reelsOnly) {
+        // Meta's Reels rules, on Meta's own measurement (the browser's can be missing or forged).
+        // Nothing exists in the ad account yet apart from this library video.
+        String videoForCheck = videoId;
+        graph
+            .getVideoShape(videoForCheck, conn.accessToken())
+            .flatMap(s -> MetaReelsRules.videoProblem(s.width(), s.height(), s.lengthSec()))
+            .ifPresent(
+                msg -> {
+                  throw new IllegalArgumentException(msg);
+                });
+      }
       if (videoThumbHash == null) {
         videoThumbUrl =
             graph
@@ -367,7 +384,10 @@ public class MetaLaunchService {
     String campaignId = graph.createObject(act + "/campaigns", conn.accessToken(), campaignBody);
 
     String targetingJson =
-        withPlacements(buildTargetingJson(plan, country, housingCategory), conn.igUserId());
+        withPlacements(
+            buildTargetingJson(plan, country, housingCategory),
+            conn.igUserId(),
+            reelsOnly);
 
     Map<String, Object> adsetBody = new LinkedHashMap<>();
     adsetBody.put("name", name + " - " + geo);
@@ -624,7 +644,7 @@ public class MetaLaunchService {
       }
       if ("error".equalsIgnoreCase(status)) {
         throw new IllegalStateException(
-            "Meta could not process this video. Try an MP4 (H.264) under 15 MB.");
+            "Meta could not process this video. Export it again as MP4 (H.264) and re-upload it.");
       }
       if (System.currentTimeMillis() >= deadline) {
         throw new IllegalStateException(
@@ -701,11 +721,29 @@ public class MetaLaunchService {
    * left as-is so Meta's automatic placements decide — the previous behaviour.
    */
   public static String withPlacements(String targetingJson, String igUserId) {
-    if (igUserId == null || igUserId.isBlank() || !targetingJson.endsWith("}")) {
+    return withPlacements(targetingJson, igUserId, false);
+  }
+
+  /**
+   * As above; {@code reelsOnly} limits delivery to Facebook Reels (+ Instagram Reels when an
+   * Instagram account is linked). Reels exist only in the mobile apps, so mobile devices only.
+   */
+  public static String withPlacements(String targetingJson, String igUserId, boolean reelsOnly) {
+    boolean ig = igUserId != null && !igUserId.isBlank();
+    if (!targetingJson.endsWith("}") || (!ig && !reelsOnly)) {
       return targetingJson;
     }
-    return targetingJson.substring(0, targetingJson.length() - 1)
-        + ",\"publisher_platforms\":[\"facebook\",\"instagram\"]}";
+    String head = targetingJson.substring(0, targetingJson.length() - 1);
+    if (!reelsOnly) {
+      return head + ",\"publisher_platforms\":[\"facebook\",\"instagram\"]}";
+    }
+    return head
+        + (ig
+            ? ",\"publisher_platforms\":[\"facebook\",\"instagram\"]"
+                + ",\"facebook_positions\":[\"facebook_reels\"]"
+                + ",\"instagram_positions\":[\"reels\"]"
+            : ",\"publisher_platforms\":[\"facebook\"],\"facebook_positions\":[\"facebook_reels\"]")
+        + ",\"device_platforms\":[\"mobile\"]}";
   }
 
   /**

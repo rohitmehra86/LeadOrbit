@@ -15,9 +15,11 @@ spring:
     cache: false
   servlet:
     multipart:
-      # Wizard creative uploads: video ≤ 15 MB, image ≤ 15 MB (CreativeMediaService enforces per-kind limits).
-      max-file-size: 16MB
-      max-request-size: 17MB
+      # Wizard creative uploads (CreativeMediaService enforces per-kind limits: image 15 MB,
+      # video leadorbit.media.video-max-mb). With Supabase, videos skip this path entirely
+      # (browser → Storage direct upload); this cap only matters for the local disk fallback.
+      max-file-size: 51MB
+      max-request-size: 52MB
       file-size-threshold: 1MB
 
 leadorbit:
@@ -64,6 +66,10 @@ leadorbit:
     storage-bucket: ${SUPABASE_STORAGE_BUCKET:leadorbit-media}
     project-ref: ${SUPABASE_PROJECT_REF:kqmuxocbmtydkxdvmypy}
     prefer-signed-urls: ${LEADORBIT_SUPABASE_PREFER_SIGNED_URLS:true}
+  media:
+    # Max ad video size. Keep ≤ the leadorbit-media bucket file_size_limit and the Supabase
+    # plan cap (Free: 50 MB; Pro allows more — raise the bucket limit too).
+    video-max-mb: ${LEADORBIT_VIDEO_MAX_MB:50}
   meta:
     app-id: ${META_ADS_APP_ID:}
     app-secret: ${META_ADS_APP_SECRET:}

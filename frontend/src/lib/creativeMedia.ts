@@ -8,6 +8,8 @@ import { ApiError, apiBase } from "@/lib/api";
 export type MediaKind = "image" | "video";
 export type Placement = "feed_1_1" | "feed_4_5" | "feed_1_91" | "story_9_16";
 export type CreativeMode = "upload" | "ai" | "template";
+/** Where a video ad runs: everywhere (feeds, Stories, Reels) or Reels only. */
+export type PlacementMode = "all" | "reels";
 
 export type CreativeMedia = {
   kind: MediaKind;
@@ -27,6 +29,8 @@ export type CreativeChoice = {
   mediaKind: MediaKind;
   media: CreativeMedia | null;
   placement: Placement;
+  /** Video only; photos always run everywhere. */
+  placementMode: PlacementMode;
 };
 
 export const PLACEMENTS: { id: Placement; label: string; ratio: number }[] = [
@@ -50,22 +54,22 @@ export function suggestPlacement(width?: number, height?: number): Placement {
 }
 
 export const IMAGE_MAX_BYTES = 15 * 1024 * 1024;
-/** Matches the Supabase bucket: 15 MB per file, MP4 only. */
-export const VIDEO_MAX_BYTES = 15 * 1024 * 1024;
+/** Server default (leadorbit.media.video-max-mb); the Supabase Free plan caps files at 50 MB. */
+export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 export const IMAGE_MIN_WIDTH = 600;
 export const IMAGE_RECOMMENDED_WIDTH = 1080;
 export const VIDEO_RECOMMENDED_MAX_SEC = 60;
 export const VIDEO_MAX_SEC = 240 * 60;
 
 export const IMAGE_TYPES = ["image/jpeg", "image/png"];
-export const VIDEO_TYPES = ["video/mp4"];
+export const VIDEO_TYPES = ["video/mp4", "video/quicktime"];
 export const ACCEPT: Record<MediaKind, string> = {
   image: ".jpg,.jpeg,.png,image/jpeg,image/png",
-  video: ".mp4,video/mp4",
+  video: ".mp4,.mov,video/mp4,video/quicktime",
 };
 
 export function defaultCreativeChoice(): CreativeChoice {
-  return { mode: "upload", mediaKind: "image", media: null, placement: "feed_1_1" };
+  return { mode: "upload", mediaKind: "image", media: null, placement: "feed_1_1", placementMode: "all" };
 }
 
 /** Restores a choice from draft JSON, tolerating older drafts and partial data. */
@@ -90,7 +94,8 @@ export function parseCreativeChoice(raw: unknown): CreativeChoice {
           thumbnailId: m.thumbnailId,
         } satisfies CreativeMedia)
       : null;
-  return { mode: "upload", mediaKind: media ? media.kind : mediaKind, media, placement };
+  const placementMode: PlacementMode = r.placementMode === "reels" ? "reels" : "all";
+  return { mode: "upload", mediaKind: media ? media.kind : mediaKind, media, placement, placementMode };
 }
 
 export function formatBytes(n: number): string {
@@ -104,7 +109,7 @@ export function formatDuration(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function typeOf(file: Pick<File, "type" | "name">): string {
+export function typeOf(file: Pick<File, "type" | "name">): string {
   if (file.type) return file.type.toLowerCase();
   const ext = file.name.toLowerCase().split(".").pop() || "";
   return (
@@ -120,8 +125,9 @@ export function validateFileBasic(file: Pick<File, "type" | "name" | "size">, ki
     if (!IMAGE_TYPES.includes(t)) return "Upload a JPG or PNG image.";
     if (file.size > IMAGE_MAX_BYTES) return `Image is ${formatBytes(file.size)}. The limit is 15 MB.`;
   } else {
-    if (!VIDEO_TYPES.includes(t)) return "Upload an MP4 video. For MOV (iPhone) videos, export or convert to MP4 first.";
-    if (file.size > VIDEO_MAX_BYTES) return `Video is ${formatBytes(file.size)}. The limit is 15 MB — compress it first.`;
+    if (!VIDEO_TYPES.includes(t)) return "Upload an MP4 or MOV video.";
+    if (file.size > VIDEO_MAX_BYTES)
+      return `Video is ${formatBytes(file.size)}. The limit is ${formatBytes(VIDEO_MAX_BYTES)} — export it at 1080p or trim it first.`;
   }
   if (file.size === 0) return "This file is empty.";
   return null;
@@ -138,8 +144,11 @@ export function validateProbed(kind: MediaKind, p: { width: number; height: numb
   return null;
 }
 
-/** Non-blocking advice shown under the upload. */
-export function mediaWarnings(m: Pick<CreativeMedia, "kind" | "width" | "height" | "durationSec">, placement: Placement): string[] {
+/** Non-blocking advice shown under the upload (Reels rules: see metaReels.ts). */
+export function mediaWarnings(
+  m: Pick<CreativeMedia, "kind" | "width" | "height" | "durationSec">,
+  placement: Placement,
+): string[] {
   const out: string[] = [];
   const w = m.width || 0;
   const h = m.height || 0;
@@ -288,4 +297,97 @@ export function uploadCreativeMedia(opts: {
     opts.signal?.addEventListener("abort", () => xhr.abort());
     xhr.send(form);
   });
+}
+
+type UploadOpts = {
+  orgId: string;
+  token: string;
+  file: Blob;
+  fileName: string;
+  kind: "image" | "video" | "thumbnail";
+  propertyId?: string;
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+};
+
+async function postJson(url: string, token: string, body: unknown, signal?: AbortSignal) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  }).catch((e) => {
+    if (signal?.aborted) throw new ApiError(499, "Cancelled", "Upload cancelled.");
+    throw e;
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      String(data.title || "Upload failed"),
+      String(data.detail || data.message || "Upload failed. Try again."),
+    );
+  }
+  return data;
+}
+
+/** PUT with upload progress (fetch has none). */
+function putWithProgress(url: string, file: Blob, contentType: string, opts: UploadOpts): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.timeout = 30 * 60 * 1000;
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) opts.onProgress?.(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      const body = xhr.responseText.toLowerCase();
+      const detail =
+        xhr.status === 413 || body.includes("maximum allowed size")
+          ? "This file is larger than storage allows. Compress it and try again."
+          : body.includes("mime")
+            ? "Storage doesn't accept this file type yet. Export it as MP4 and try again."
+            : "Upload to storage failed. Try again.";
+      reject(new ApiError(xhr.status, "Upload failed", detail));
+    };
+    xhr.onerror = () => reject(new ApiError(0, "Network error", "Upload failed — check your connection."));
+    xhr.ontimeout = () => reject(new ApiError(408, "Timeout", "Upload timed out. Try a smaller file."));
+    xhr.onabort = () => reject(new ApiError(499, "Cancelled", "Upload cancelled."));
+    opts.signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(file);
+  });
+}
+
+/**
+ * Videos go straight from the browser to Supabase Storage (one-time signed link), so they skip
+ * the Next proxy (10–16 MB body limit) and the API server. Falls back to the regular upload when
+ * the server has no Storage (local development) or for photos.
+ */
+export async function uploadCreativeMediaDirect(opts: UploadOpts): Promise<UploadedMedia> {
+  if (opts.kind !== "video") return uploadCreativeMedia(opts);
+  const base = `${apiBase()}/api/v1/orgs/${opts.orgId}/creative-media/direct-uploads`;
+  const contentType = typeOf({ type: opts.file.type, name: opts.fileName }) || "video/mp4";
+  let start: Record<string, unknown>;
+  try {
+    start = await postJson(
+      base,
+      opts.token,
+      {
+        kind: opts.kind,
+        fileName: opts.fileName,
+        contentType,
+        sizeBytes: opts.file.size,
+        propertyId: opts.propertyId || undefined,
+      },
+      opts.signal,
+    );
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) return uploadCreativeMedia(opts);
+    throw e;
+  }
+  await putWithProgress(String(start.uploadUrl), opts.file, String(start.contentType || contentType), opts);
+  const done = await postJson(`${base}/complete`, opts.token, { ticket: start.ticket }, opts.signal);
+  return { ...(done as UploadedMedia), url: resolveMediaUrl(String(done.url || "")) };
 }

@@ -10,6 +10,8 @@ import { DraftsHome } from "@/components/CampaignDrafts";
 import { adopt, initialNav, onUrl, wizardView } from "@/lib/wizardNav";
 import { AdPreview, type PreviewMedia } from "@/components/creative/AdPreview";
 import { CreativeUploader } from "@/components/creative/CreativeUploader";
+import { VideoPlacementChoice } from "@/components/creative/VideoPlacementChoice";
+import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
 import {
   type CreativeChoice,
   type CreativeMode,
@@ -746,6 +748,11 @@ function WizardEditor({
     creative.media && mediaUrls?.id === creative.media.mediaId && mediaUrls.url
       ? { kind: creative.media.kind, url: mediaUrls.url, posterUrl: mediaUrls.posterUrl }
       : null;
+  // Reels-only ads must meet Meta's Reels rules before they can be published.
+  const reelsBlocks =
+    creative.media?.kind === "video" && creative.placementMode === "reels"
+      ? blockingReelsIssues(reelsIssues(creative.media, "reels", preview.primaryText))
+      : [];
   const adPreviewProps = {
     pageName: brief.developer || brief.project || "Your Page",
     primaryText: preview.primaryText,
@@ -955,7 +962,7 @@ function WizardEditor({
   }
 
   useEffect(() => {
-    if (phase === "review" || step === 6) void refreshMetaReady();
+    if (phase === "review" || step >= 5) void refreshMetaReady();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, step, orgId, token]);
 
@@ -1004,11 +1011,12 @@ function WizardEditor({
                 mediaType: creative.media.kind,
                 mediaId: creative.media.mediaId,
                 thumbnailId: creative.media.thumbnailId,
+                placementMode: creative.media.kind === "video" ? creative.placementMode : "all",
               }
             : undefined,
         },
-        // Video launches wait for Meta to finish processing the upload (server waits ≤150 s).
-        timeoutMs: creative.media?.kind === "video" ? 240000 : 60000,
+        // Video launches wait for Meta to finish processing the upload (server waits ≤240 s).
+        timeoutMs: creative.media?.kind === "video" ? 320000 : 60000,
       });
       draftSaveSeq.current++;
       const launchedId = draftIdRef.current;
@@ -1163,6 +1171,7 @@ function WizardEditor({
     const polyCount = regions.filter((r) => r.regionType === "polygon").length;
     const metaBlocked = metaReady === "missing" || metaReady === "incomplete" || metaReady === "unreadable";
     const briefBlocked = step1Missing.length > 0;
+    const reelsOnly = creative.media?.kind === "video" && creative.placementMode === "reels";
     const editStep = (n: number) => {
       setLaunchProblem(null);
       setPhase("questions");
@@ -1266,9 +1275,11 @@ function WizardEditor({
         ) : metaReady === "ready" ? (
           metaInstagram ? (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
-              <p className="font-semibold">Your ad will run on Facebook and Instagram</p>
+              <p className="font-semibold">
+                {reelsOnly ? "Your ad will run as a Reel on Facebook and Instagram" : "Your ad will run on Facebook and Instagram"}
+              </p>
               <p className="mt-1">
-                Feeds, Stories and Reels on both. On Instagram it appears from{" "}
+                {reelsOnly ? "Reels only, on phones." : "Feeds, Stories and Reels on both."} On Instagram it appears from{" "}
                 <span className="font-semibold">@{metaInstagram.replace(/^@/, "")}</span>.
               </p>
             </div>
@@ -1310,14 +1321,14 @@ function WizardEditor({
             />
             {creative.media?.kind === "video" ? (
               <p className="rounded-xl bg-mist/70 p-3 text-sm text-ink-mute">
-                Publishing a video takes 2–3 minutes while Meta processes it. Keep this page open.
+                Publishing a video takes 2–4 minutes while Meta processes it. Keep this page open.
               </p>
             ) : null}
             <div className="panel space-y-3 p-4">
               <button
                 type="button"
                 className="btn-signal w-full justify-center"
-                disabled={busy || metaBlocked || briefBlocked}
+                disabled={busy || metaBlocked || briefBlocked || reelsBlocks.length > 0}
                 onClick={approveLaunch}
               >
                 {busy
@@ -1326,6 +1337,8 @@ function WizardEditor({
                     : "Creating…"
                   : briefBlocked
                     ? "Complete property details"
+                    : reelsBlocks.length
+                      ? "Fix the video for Reels"
                     : metaReady === "incomplete"
                       ? `Select ${metaMissing.join(", ")} to publish`
                       : metaBlocked
@@ -1382,7 +1395,7 @@ function WizardEditor({
                     <p className="text-sm font-semibold">
                       {creative.media
                         ? creative.media.kind === "video"
-                          ? `Your video${creative.media.durationSec ? ` · ${formatDuration(creative.media.durationSec)}` : ""}`
+                          ? `Your video${creative.media.durationSec ? ` · ${formatDuration(creative.media.durationSec)}` : ""}${reelsOnly ? " · Reels only" : ""}`
                           : "Your photo"
                         : "No photo or video yet"}
                     </p>
@@ -2129,6 +2142,7 @@ function WizardEditor({
                     mediaUrl={mediaUrls?.id === creative.media?.mediaId ? mediaUrls?.url : undefined}
                     posterUrl={mediaUrls?.id === creative.media?.mediaId ? mediaUrls?.posterUrl : undefined}
                     placement={creative.placement}
+                    placementMode={creative.placementMode}
                     onKindChange={(k) => setCreative((c) => ({ ...c, mediaKind: k }))}
                     onUploaded={(m, url, posterUrl) => {
                       setMediaUrls({ id: m.mediaId, url, posterUrl });
@@ -2146,6 +2160,24 @@ function WizardEditor({
                     }}
                     onBusyChange={setMediaBusy}
                   />
+
+                  {creative.media?.kind === "video" ? (
+                    <VideoPlacementChoice
+                      value={creative.placementMode}
+                      media={creative.media}
+                      primaryText={preview.primaryText}
+                      instagram={metaInstagram}
+                      disabled={Boolean(mediaBusy)}
+                      onChange={(m) =>
+                        setCreative((c) => ({
+                          ...c,
+                          placementMode: m,
+                          // Show the full-screen Reel frame when choosing Reels.
+                          placement: m === "reels" ? "story_9_16" : c.placement,
+                        }))
+                      }
+                    />
+                  ) : null}
 
                   <div>
                     <p className="label">Tone of the copy</p>
@@ -2213,7 +2245,8 @@ function WizardEditor({
                 <button
                   type="button"
                   className="btn-signal"
-                  disabled={!!mediaBusy}
+                  disabled={!!mediaBusy || reelsBlocks.length > 0}
+                  title={reelsBlocks[0]?.text}
                   onClick={() => {
                     void persistDraft(true);
                     setPhase("review");

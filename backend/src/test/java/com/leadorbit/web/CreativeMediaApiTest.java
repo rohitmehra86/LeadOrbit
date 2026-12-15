@@ -101,16 +101,25 @@ class CreativeMediaApiTest {
     json(upload(s, "image", "a.jpg", "image/jpeg", JPEG).andExpect(status().isOk()));
     JsonNode mp4 = json(upload(s, "video", "tour.mp4", "video/mp4", MP4).andExpect(status().isOk()));
     assertThat(mp4.path("contentType").asText()).isEqualTo("video/mp4");
-    // MOV is detected by content (even renamed to .mp4) and refused: the storage bucket allows MP4 only.
-    upload(s, "video", "tour.mov", "video/quicktime", MOV)
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("MP4")));
-    upload(s, "video", "renamed.mp4", "video/mp4", MOV).andExpect(status().isBadRequest());
-    // Over the 15 MB video limit.
-    byte[] big = Arrays.copyOf(MP4, 15 * 1024 * 1024 + 1);
+    // iPhone MOV is accepted (Meta takes MOV ad videos); content decides the type and extension.
+    JsonNode mov =
+        json(upload(s, "video", "tour.mov", "video/quicktime", MOV).andExpect(status().isOk()));
+    assertThat(mov.path("contentType").asText()).isEqualTo("video/quicktime");
+    JsonNode renamed =
+        json(upload(s, "video", "renamed.mp4", "video/mp4", MOV).andExpect(status().isOk()));
+    assertThat(renamed.path("fileName").asText()).endsWith(".mov");
+    // Over the 50 MB video limit.
+    byte[] big = Arrays.copyOf(MP4, 50 * 1024 * 1024 + 1);
     upload(s, "video", "big.mp4", "video/mp4", big)
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("15 MB")));
+        .andExpect(status().isPayloadTooLarge())
+        .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("50 MB")));
+    // Without Supabase, the browser must use the regular upload.
+    mvc.perform(
+            post("/api/v1/orgs/" + s.orgId() + "/creative-media/direct-uploads")
+                .header("Authorization", "Bearer " + s.token())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"kind\":\"video\",\"fileName\":\"a.mp4\",\"contentType\":\"video/mp4\",\"sizeBytes\":10}"))
+        .andExpect(status().isConflict());
     upload(s, "thumbnail", "cover.jpg", "image/jpeg", JPEG).andExpect(status().isOk());
   }
 

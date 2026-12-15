@@ -15,6 +15,13 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
   // Standalone output for the combined Render image (Next + Spring).
   output: "standalone",
+  experimental: {
+    // The API is reached through the rewrites below. Defaults would cut it short:
+    // - 30 s proxy timeout: publishing a video waits up to 4 min for Meta to process it.
+    // - 10 MB proxied body: photos may be up to 15 MB (videos upload straight to Storage).
+    proxyTimeout: 330_000,
+    proxyClientMaxBodySize: "16mb",
+  },
   async rewrites() {
     return [
       {

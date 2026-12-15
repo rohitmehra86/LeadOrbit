@@ -8,15 +8,19 @@ import {
   type CreativeMedia,
   type MediaKind,
   type Placement,
+  type PlacementMode,
+  VIDEO_MAX_BYTES,
   formatBytes,
   formatDuration,
   mediaWarnings,
   probeImage,
   probeVideo,
   uploadCreativeMedia,
+  uploadCreativeMediaDirect,
   validateFileBasic,
   validateProbed,
 } from "@/lib/creativeMedia";
+import { reelsIssues } from "@/lib/metaReels";
 
 type Props = {
   orgId: string;
@@ -28,6 +32,7 @@ type Props = {
   mediaUrl?: string;
   posterUrl?: string;
   placement: Placement;
+  placementMode?: PlacementMode;
   onKindChange: (k: MediaKind) => void;
   onUploaded: (m: CreativeMedia, url: string, posterUrl?: string) => void;
   onRemove: () => void;
@@ -38,12 +43,14 @@ type Props = {
 const TIPS: Record<MediaKind, string[]> = {
   image: [
     "Recommended at least 1080 px wide, JPG or PNG, up to 15 MB.",
+    "For Reels and Stories use 9:16 (1080×1920). Keep text out of the top 14% and bottom 35%.",
     "Use a real photo of the project, or the layout map for plots.",
     "Keep text on the image short. Put the details in the copy.",
   ],
   video: [
-    "MP4 up to 15 MB. 15–60 seconds works best.",
-    "Vertical (9:16) fits Stories and Reels; square fits the feed.",
+    `MP4 or MOV (iPhone) up to ${formatBytes(VIDEO_MAX_BYTES)}. 15–60 seconds works best.`,
+    "Reels: 9:16 vertical, 1080×1920 or Meta's recommended 1440×2560, up to 15 minutes.",
+    "Use original or royalty-free audio — Meta doesn't allow licensed music in Reels ads.",
     "Show the site in the first 3 seconds — most people watch muted.",
   ],
 };
@@ -57,6 +64,7 @@ export function CreativeUploader({
   mediaUrl,
   posterUrl,
   placement,
+  placementMode = "all",
   onKindChange,
   onUploaded,
   onRemove,
@@ -111,7 +119,7 @@ export function CreativeUploader({
         return;
       }
 
-      const up = await uploadCreativeMedia({
+      const up = await uploadCreativeMediaDirect({
         orgId,
         token,
         file,
@@ -174,7 +182,14 @@ export function CreativeUploader({
     }
   }
 
-  const warnings = media ? mediaWarnings(media, placement) : [];
+  // Reels-only videos get Meta's Reels checks in the placement chooser; everything else gets
+  // them here as advice (the ad still runs in feeds if it misses a Reels rule).
+  const warnings = media
+    ? [
+        ...mediaWarnings(media, placement),
+        ...(placementMode === "reels" && media.kind === "video" ? [] : reelsIssues(media, "all").map((i) => i.text)),
+      ]
+    : [];
   const noun = kind === "image" ? "photo" : "video";
 
   return (
@@ -292,7 +307,9 @@ export function CreativeUploader({
               {kind === "image" ? "Drop one project photo or floor plan" : "Drop one project video"}
             </p>
             <p className="text-sm text-ink-mute">
-              {kind === "image" ? "JPG or PNG. A real site photo works best." : "MP4, up to 15 MB."}
+              {kind === "image"
+                ? "JPG or PNG. A real site photo works best."
+                : `MP4 or MOV, up to ${formatBytes(VIDEO_MAX_BYTES)}. Vertical reels work best.`}
             </p>
             <p className="mt-1 text-sm font-semibold text-signal-dim">
               {busy ? stage : "No file attached yet"}

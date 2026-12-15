@@ -27,6 +27,28 @@ class MetaPlacementsTest {
   }
 
   @Test
+  void reelsOnlyTargetsFacebookAndInstagramReelsOnMobile() throws Exception {
+    String base = MetaLaunchService.buildTargetingJson(Map.of(), "IN", true);
+    JsonNode t = mapper.readTree(MetaLaunchService.withPlacements(base, "1784", true));
+    assertThat(t.path("publisher_platforms").toString()).isEqualTo("[\"facebook\",\"instagram\"]");
+    assertThat(t.path("facebook_positions").toString()).isEqualTo("[\"facebook_reels\"]");
+    assertThat(t.path("instagram_positions").toString()).isEqualTo("[\"reels\"]");
+    assertThat(t.path("device_platforms").toString()).isEqualTo("[\"mobile\"]");
+    assertThat(MetaCampaignEditService.reelsOnly(t)).isTrue();
+    assertThat(MetaCampaignEditService.describePlacements(t))
+        .isEqualTo("Facebook + Instagram · Reels only");
+
+    JsonNode fbOnly = mapper.readTree(MetaLaunchService.withPlacements(base, null, true));
+    assertThat(fbOnly.path("publisher_platforms").toString()).isEqualTo("[\"facebook\"]");
+    assertThat(fbOnly.has("instagram_positions")).isFalse();
+    assertThat(MetaCampaignEditService.describePlacements(fbOnly)).isEqualTo("Facebook · Reels only");
+
+    JsonNode all = mapper.readTree(MetaLaunchService.withPlacements(base, "1784", false));
+    assertThat(MetaCampaignEditService.reelsOnly(all)).isFalse();
+    assertThat(MetaCampaignEditService.describePlacements(all)).isEqualTo("Facebook + Instagram");
+  }
+
+  @Test
   void storySpecCarriesInstagramUserWhenLinked() throws Exception {
     JsonNode spec =
         mapper.readTree(

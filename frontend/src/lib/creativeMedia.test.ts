@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defaultCreativeChoice,
+  uploadCreativeMediaDirect,
   formatBytes,
   formatDuration,
   mediaWarnings,
@@ -25,18 +26,17 @@ describe("validateFileBasic", () => {
     expect(validateFileBasic({ name: "a.jpg", type: "image/jpeg", size: 0 }, "image")).toMatch(/empty/);
   });
 
-  it("accepts MP4 video within 15 MB (matches the storage bucket) and infers type from extension", () => {
-    expect(validateFileBasic({ name: "tour.mp4", type: "video/mp4", size: 15 * MB }, "video")).toBeNull();
+  it("accepts MP4 and iPhone MOV videos up to 50 MB and infers type from extension", () => {
+    expect(validateFileBasic({ name: "tour.mp4", type: "video/mp4", size: 50 * MB }, "video")).toBeNull();
     expect(validateFileBasic({ name: "tour.MP4", type: "", size: 10 * MB }, "video")).toBeNull();
-    expect(validateFileBasic({ name: "tour.mp4", type: "video/mp4", size: 16 * MB }, "video")).toMatch(/15 MB/);
+    expect(validateFileBasic({ name: "IMG_0001.MOV", type: "video/quicktime", size: 40 * MB }, "video")).toBeNull();
+    expect(validateFileBasic({ name: "reel.mov", type: "", size: MB }, "video")).toBeNull();
+    expect(validateFileBasic({ name: "tour.mp4", type: "video/mp4", size: 51 * MB }, "video")).toMatch(/50 MB/);
   });
 
-  it("rejects MOV and other video formats with a convert-to-MP4 hint", () => {
-    expect(validateFileBasic({ name: "IMG_0001.MOV", type: "video/quicktime", size: MB }, "video")).toMatch(
-      /convert to MP4/,
-    );
-    expect(validateFileBasic({ name: "tour.mov", type: "", size: MB }, "video")).toMatch(/MP4/);
-    expect(validateFileBasic({ name: "tour.avi", type: "video/x-msvideo", size: MB }, "video")).toMatch(/MP4/);
+  it("rejects other video formats", () => {
+    expect(validateFileBasic({ name: "tour.avi", type: "video/x-msvideo", size: MB }, "video")).toMatch(/MP4 or MOV/);
+    expect(validateFileBasic({ name: "tour.webm", type: "video/webm", size: MB }, "video")).toMatch(/MP4 or MOV/);
   });
 });
 
@@ -80,6 +80,12 @@ describe("suggestPlacement", () => {
 });
 
 describe("parseCreativeChoice", () => {
+  it("keeps the Reels-only choice and defaults to everywhere", () => {
+    expect(defaultCreativeChoice().placementMode).toBe("all");
+    expect(parseCreativeChoice({ placementMode: "reels" }).placementMode).toBe("reels");
+    expect(parseCreativeChoice({ placementMode: "tv" }).placementMode).toBe("all");
+  });
+
   it("defaults for missing or legacy draft data", () => {
     expect(parseCreativeChoice(undefined)).toEqual(defaultCreativeChoice());
     expect(parseCreativeChoice({ tone: "premium" })).toEqual(defaultCreativeChoice());
@@ -108,5 +114,101 @@ describe("formatting", () => {
     expect(formatBytes(2.5 * MB)).toBe("2.5 MB");
     expect(formatBytes(42 * MB)).toBe("42 MB");
     expect(formatDuration(75)).toBe("1:15");
+  });
+});
+
+describe("uploadCreativeMediaDirect", () => {
+  type Sent = { method: string; url: string; headers: Record<string, string>; body: unknown };
+  const sent: Sent[] = [];
+
+  class FakeXhr {
+    status = 200;
+    responseText = "";
+    timeout = 0;
+    upload: { onprogress?: (e: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
+    onload?: () => void;
+    onerror?: () => void;
+    ontimeout?: () => void;
+    onabort?: () => void;
+    private req: Sent = { method: "", url: "", headers: {}, body: null };
+    open(method: string, url: string) {
+      this.req = { method, url, headers: {}, body: null };
+    }
+    setRequestHeader(k: string, v: string) {
+      this.req.headers[k] = v;
+    }
+    abort() {}
+    send(body: unknown) {
+      this.req.body = body;
+      sent.push(this.req);
+      this.upload.onprogress?.({ lengthComputable: true, loaded: 5, total: 10 });
+      this.onload?.();
+    }
+  }
+
+  afterEach(() => {
+    sent.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  function json(status: number, body: unknown) {
+    return Promise.resolve(new Response(JSON.stringify(body), { status }));
+  }
+
+  it("uploads videos straight to storage, then completes with the ticket", async () => {
+    const fetchMock = vi.fn((url: string, init: RequestInit) => {
+      sent.push({ method: "POST", url, headers: {}, body: JSON.parse(String(init.body)) });
+      return url.endsWith("/complete")
+        ? json(200, { id: "v1", kind: "video", contentType: "video/quicktime", sizeBytes: 3, fileName: "IMG.mov", url: "https://cdn/v1" })
+        : json(200, { uploadUrl: "https://p.supabase.co/storage/v1/object/upload/sign/b/x?token=t", contentType: "video/quicktime", ticket: "tk" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+    const progress: number[] = [];
+    const file = new Blob(["abc"], { type: "" });
+
+    const up = await uploadCreativeMediaDirect({
+      orgId: "o1",
+      token: "jwt",
+      file,
+      fileName: "IMG.MOV",
+      kind: "video",
+      propertyId: "p1",
+      onProgress: (f) => progress.push(f),
+    });
+
+    expect(up.id).toBe("v1");
+    expect(sent[0].url).toMatch(/\/api\/v1\/orgs\/o1\/creative-media\/direct-uploads$/);
+    expect(sent[0].body).toEqual({ kind: "video", fileName: "IMG.MOV", contentType: "video/quicktime", sizeBytes: 3, propertyId: "p1" });
+    expect(sent[1]).toMatchObject({ method: "PUT", url: "https://p.supabase.co/storage/v1/object/upload/sign/b/x?token=t" });
+    expect(sent[1].headers["Content-Type"]).toBe("video/quicktime");
+    expect(sent[1].body).toBe(file);
+    expect(sent[2].body).toEqual({ ticket: "tk" });
+    expect(progress).toEqual([0.5]);
+  });
+
+  it("falls back to the regular upload when the server has no storage (409)", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => json(409, { detail: "Direct upload needs Supabase Storage" })));
+    class MultipartXhr extends FakeXhr {
+      responseText = JSON.stringify({ id: "v2", kind: "video", url: "/api/v1/public/media/v2?exp=1&sig=s" });
+    }
+    vi.stubGlobal("XMLHttpRequest", MultipartXhr);
+    const up = await uploadCreativeMediaDirect({ orgId: "o1", token: "jwt", file: new Blob(["a"]), fileName: "a.mp4", kind: "video" });
+    expect(up.id).toBe("v2");
+    expect(sent[0].method).toBe("POST");
+    expect(sent[0].url).toMatch(/\/creative-media$/);
+    expect(sent[0].body).toBeInstanceOf(FormData);
+  });
+
+  it("surfaces storage size rejections in plain words", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => json(200, { uploadUrl: "https://s/x", contentType: "video/mp4", ticket: "t" })));
+    class TooBig extends FakeXhr {
+      status = 400;
+      responseText = '{"statusCode":"413","message":"The object exceeded the maximum allowed size"}';
+    }
+    vi.stubGlobal("XMLHttpRequest", TooBig);
+    await expect(
+      uploadCreativeMediaDirect({ orgId: "o1", token: "jwt", file: new Blob(["a"]), fileName: "a.mp4", kind: "video" }),
+    ).rejects.toMatchObject({ message: expect.stringMatching(/larger than storage allows/) });
   });
 });

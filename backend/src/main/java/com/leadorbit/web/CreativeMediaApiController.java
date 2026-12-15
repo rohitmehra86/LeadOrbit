@@ -18,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -57,6 +58,45 @@ public class CreativeMediaApiController {
       throws Exception {
     OrgAccess oa = access.requireOrgAccess(orgId);
     MediaAsset a = media.store(oa.orgId(), oa.userId(), kind, propertyId, file);
+    users.audit(oa.orgId(), oa.userId(), "creative.media.upload", a.kind() + ":" + a.id());
+    return toMap(a);
+  }
+
+  public record DirectUploadRequest(
+      String kind, String fileName, String contentType, Long sizeBytes, String propertyId) {}
+
+  public record CompleteUploadRequest(String ticket) {}
+
+  /**
+   * Step 1 of a large upload (videos): returns a one-time Storage link the browser PUTs the file
+   * to, so it never passes through the Next proxy or this server.
+   */
+  @PostMapping("/api/v1/orgs/{orgId}/creative-media/direct-uploads")
+  public Map<String, Object> startDirectUpload(
+      @PathVariable String orgId, @RequestBody DirectUploadRequest body) {
+    OrgAccess oa = access.requireOrgAccess(orgId);
+    CreativeMediaService.DirectUpload d =
+        media.startDirectUpload(
+            oa.orgId(),
+            body.kind(),
+            body.propertyId(),
+            body.fileName(),
+            body.contentType(),
+            body.sizeBytes() == null ? 0 : body.sizeBytes());
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("uploadUrl", d.uploadUrl());
+    out.put("contentType", d.contentType());
+    out.put("ticket", d.ticket());
+    out.put("maxBytes", d.maxBytes());
+    return out;
+  }
+
+  /** Step 2: verifies the stored file and records it; same response as a regular upload. */
+  @PostMapping("/api/v1/orgs/{orgId}/creative-media/direct-uploads/complete")
+  public Map<String, Object> completeDirectUpload(
+      @PathVariable String orgId, @RequestBody CompleteUploadRequest body) throws Exception {
+    OrgAccess oa = access.requireOrgAccess(orgId);
+    MediaAsset a = media.completeDirectUpload(oa.orgId(), oa.userId(), body.ticket());
     users.audit(oa.orgId(), oa.userId(), "creative.media.upload", a.kind() + ":" + a.id());
     return toMap(a);
   }

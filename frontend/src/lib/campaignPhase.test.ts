@@ -50,6 +50,7 @@ describe("campaign phases", () => {
   it("labels placements and schedules", () => {
     expect(placementLabel(["facebook", "instagram"])).toBe("Facebook + Instagram");
     expect(placementLabel([])).toBe("Automatic placements");
+    expect(placementLabel(["facebook", "instagram"], true)).toBe("Facebook + Instagram Reels");
     expect(scheduleLabel(null, null)).toBe("");
     expect(scheduleLabel("2026-12-15T08:00:00Z", null)).toMatch(/^From /);
   });

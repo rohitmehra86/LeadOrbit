@@ -401,6 +401,44 @@ public class MetaGraphClient {
     return s == null ? "processing" : s;
   }
 
+  /** Size and length of a processed ad video, as Meta measured it. */
+  public record VideoShape(int width, int height, double lengthSec) {}
+
+  /**
+   * Reads a processed video's real dimensions and length ({@code length}, {@code format}). The
+   * native encoding is preferred; else the widest one. Empty when Meta doesn't report them.
+   */
+  public Optional<VideoShape> getVideoShape(String videoId, String accessToken) {
+    try {
+      JsonNode root =
+          getAuthed(graphRoot() + "/" + enc(videoId) + "?fields=length,format", accessToken);
+      return videoShape(root);
+    } catch (Exception e) {
+      return Optional.empty();
+    }
+  }
+
+  static Optional<VideoShape> videoShape(JsonNode root) {
+    if (root == null || root.has("error")) {
+      return Optional.empty();
+    }
+    JsonNode best = null;
+    for (JsonNode f : root.path("format")) {
+      if (f.path("width").asInt(0) <= 0 || f.path("height").asInt(0) <= 0) continue;
+      if ("native".equals(f.path("filter").asText())) {
+        best = f;
+        break;
+      }
+      if (best == null || f.path("width").asInt() > best.path("width").asInt()) best = f;
+    }
+    if (best == null) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new VideoShape(
+            best.path("width").asInt(), best.path("height").asInt(), root.path("length").asDouble(0)));
+  }
+
   /** Preferred Meta-generated thumbnail URL for a processed video, if any. */
   public Optional<String> getPreferredVideoThumbnail(String videoId, String accessToken)
       throws Exception {

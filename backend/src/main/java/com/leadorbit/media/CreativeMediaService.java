@@ -41,11 +41,18 @@ public class CreativeMediaService {
   public static final String KIND_THUMBNAIL = "thumbnail";
 
   public static final long MAX_IMAGE_BYTES = 15L * 1024 * 1024;
-  /** Matches the leadorbit-media bucket limit (15 MB) and Supabase MIME allow-list (MP4 only). */
-  public static final long MAX_VIDEO_BYTES = 15L * 1024 * 1024;
+  /**
+   * Default video limit. Keep {@code leadorbit.media.video-max-mb} at or below the leadorbit-media
+   * bucket's file_size_limit and the Supabase plan cap (50 MB on Free).
+   */
+  public static final long DEFAULT_VIDEO_MAX_MB = 50;
+
+  /** How long a direct-upload ticket (and Storage's signed upload link) stays usable. */
+  static final long DIRECT_UPLOAD_TTL_SECONDS = 2 * 3600;
 
   private static final Set<String> IMAGE_TYPES = Set.of("image/jpeg", "image/png");
-  private static final Set<String> VIDEO_TYPES = Set.of("video/mp4");
+  /** MP4 and iPhone MOV; Meta accepts both for ad videos. */
+  private static final Set<String> VIDEO_TYPES = Set.of("video/mp4", "video/quicktime");
 
   public record MediaAsset(
       String id,
@@ -75,16 +82,23 @@ public class CreativeMediaService {
   private final SupabaseStorageService supabase;
   private final String localDir;
   private final byte[] urlSigningKey;
+  private final long videoMaxBytes;
 
   public CreativeMediaService(
       JdbcTemplate jdbc,
       SupabaseStorageService supabase,
       @Value("${leadorbit.media.local-dir:}") String localDir,
-      @Value("${leadorbit.jwt.secret}") String jwtSecret) {
+      @Value("${leadorbit.jwt.secret}") String jwtSecret,
+      @Value("${leadorbit.media.video-max-mb:50}") long videoMaxMb) {
     this.jdbc = jdbc;
     this.supabase = supabase;
     this.localDir = localDir == null ? "" : localDir.trim();
     this.urlSigningKey = sha256(("media-url:" + jwtSecret).getBytes(StandardCharsets.UTF_8));
+    this.videoMaxBytes = Math.max(1, videoMaxMb) * 1024 * 1024;
+  }
+
+  public long videoMaxBytes() {
+    return videoMaxBytes;
   }
 
   public boolean available() {
@@ -96,9 +110,11 @@ public class CreativeMediaService {
         "available", available(),
         "backend", supabase.configured() ? "supabase" : localDir.isEmpty() ? "none" : "local",
         "imageMaxBytes", MAX_IMAGE_BYTES,
-        "videoMaxBytes", MAX_VIDEO_BYTES,
+        "videoMaxBytes", videoMaxBytes,
         "imageTypes", List.copyOf(IMAGE_TYPES),
-        "videoTypes", List.copyOf(VIDEO_TYPES));
+        "videoTypes", List.copyOf(VIDEO_TYPES),
+        // Browser uploads straight to Storage (no proxy or server size limits in between).
+        "directUpload", supabase.configured());
   }
 
   public MediaAsset store(
@@ -120,20 +136,10 @@ public class CreativeMediaService {
               : "Media storage is not configured (set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY).");
     }
     boolean video = KIND_VIDEO.equals(k);
-    long max = video ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
-    if (file.getSize() > max) {
-      throw bad(
-          (video ? "Video" : "Image")
-              + " is larger than "
-              + (max / (1024 * 1024))
-              + " MB. Compress it and try again.");
-    }
+    checkSize(k, file.getSize());
     // Trust the bytes, not the browser-declared type.
     String sniffed = sniffContentType(file);
-    Set<String> allowed = video ? VIDEO_TYPES : IMAGE_TYPES;
-    if (sniffed == null || !allowed.contains(sniffed)) {
-      throw bad(video ? "Upload an MP4 video. MOV and other formats: export as MP4 first." : "Upload a JPG or PNG image.");
-    }
+    checkType(k, sniffed);
 
     String safeName = safeFileName(file.getOriginalFilename(), sniffed);
     String id = UUID.randomUUID().toString();
@@ -168,6 +174,13 @@ public class CreativeMediaService {
       backend = "local";
     }
 
+    return insert(
+        new MediaAsset(
+            id, orgId, blankToNull(propertyId), path, sniffed, k, file.getSize(), safeName, backend),
+        userId);
+  }
+
+  private MediaAsset insert(MediaAsset a, String userId) {
     jdbc.update(
         """
         INSERT INTO lo_media_assets
@@ -175,18 +188,170 @@ public class CreativeMediaService {
            kind, size_bytes, file_name, storage_backend)
         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
         """,
-        id,
-        orgId,
-        blankToNull(propertyId),
-        path,
-        sniffed,
+        a.id(),
+        a.orgId(),
+        a.propertyId(),
+        a.path(),
+        a.contentType(),
         userId,
-        k,
-        file.getSize(),
-        safeName,
-        backend);
-    return new MediaAsset(
-        id, orgId, blankToNull(propertyId), path, sniffed, k, file.getSize(), safeName, backend);
+        a.kind(),
+        a.sizeBytes(),
+        a.fileName(),
+        a.storageBackend());
+    return a;
+  }
+
+  private void checkSize(String kind, long size) {
+    boolean video = KIND_VIDEO.equals(kind);
+    long max = video ? videoMaxBytes : MAX_IMAGE_BYTES;
+    if (size > max) {
+      throw new ResponseStatusException(
+          HttpStatus.PAYLOAD_TOO_LARGE,
+          (video ? "Video" : "Image")
+              + " is larger than "
+              + (max / (1024 * 1024))
+              + " MB. Compress it and try again.");
+    }
+  }
+
+  private static void checkType(String kind, String contentType) {
+    boolean video = KIND_VIDEO.equals(kind);
+    Set<String> allowed = video ? VIDEO_TYPES : IMAGE_TYPES;
+    if (contentType == null || !allowed.contains(contentType)) {
+      throw bad(video ? "Upload an MP4 or MOV video." : "Upload a JPG or PNG image.");
+    }
+  }
+
+  /** Where the browser PUTs the file, and a signed ticket to finish the upload with. */
+  public record DirectUpload(String uploadUrl, String contentType, String ticket, long maxBytes) {}
+
+  /**
+   * Step 1 of a direct upload: validates the declared file and returns a one-time Storage upload
+   * link. Nothing is recorded until {@link #completeDirectUpload} has checked the real bytes.
+   */
+  public DirectUpload startDirectUpload(
+      String orgId, String kind, String propertyId, String fileName, String contentType, long size) {
+    String k = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
+    if (!Set.of(KIND_IMAGE, KIND_VIDEO, KIND_THUMBNAIL).contains(k)) {
+      throw bad("kind must be image, video or thumbnail");
+    }
+    if (!supabase.configured()) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "Direct upload needs Supabase Storage. Use the regular upload.");
+    }
+    if (size <= 0) {
+      throw bad("Choose a file to upload");
+    }
+    checkSize(k, size);
+    String ct = contentType == null ? "" : contentType.trim().toLowerCase(Locale.ROOT);
+    checkType(k, ct);
+    String pid = blankToNull(propertyId);
+    if (pid != null && !pid.matches("[A-Za-z0-9_-]{1,64}")) {
+      throw bad("Invalid property");
+    }
+    String safeName = safeFileName(fileName, ct);
+    String path = SupabaseStorageService.objectPath(orgId, "creatives/" + k, safeName);
+    String url =
+        supabase
+            .createSignedUploadUrl(path)
+            .orElseThrow(
+                () ->
+                    new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY, "Storage didn't accept the upload. Try again."));
+    long exp = Instant.now().getEpochSecond() + DIRECT_UPLOAD_TTL_SECONDS;
+    String payload =
+        String.join("\n", orgId, k, path, ct, safeName, pid == null ? "" : pid, Long.toString(exp));
+    String ticket =
+        Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(payload.getBytes(StandardCharsets.UTF_8))
+            + "."
+            + hmac("upload:" + payload);
+    return new DirectUpload(url, ct, ticket, KIND_VIDEO.equals(k) ? videoMaxBytes : MAX_IMAGE_BYTES);
+  }
+
+  /**
+   * Step 2, after the browser's PUT: checks the stored file's real type and size (deleting it if
+   * wrong) and records it like a regular upload. Completing the same ticket twice returns the same
+   * asset.
+   */
+  public MediaAsset completeDirectUpload(String orgId, String userId, String ticket)
+      throws IOException, InterruptedException {
+    String[] f = verifyTicket(orgId, ticket);
+    String k = f[1];
+    String path = f[2];
+    String declared = f[3];
+    String safeName = f[4];
+    String pid = blankToNull(f[5]);
+    Optional<MediaAsset> done =
+        jdbc
+            .query(
+                "SELECT id, org_id, property_id, path, content_type, kind, size_bytes, file_name,"
+                    + " storage_backend FROM lo_media_assets WHERE org_id = ? AND path = ?",
+                ASSET_ROW,
+                orgId,
+                path)
+            .stream()
+            .findFirst();
+    if (done.isPresent()) {
+      return done.get();
+    }
+    SupabaseStorageService.ObjectHead head =
+        supabase
+            .readHead(path, 12)
+            .orElseThrow(() -> bad("The upload didn't finish. Try again."));
+    String sniffed = sniff(head.head(), head.head().length);
+    try {
+      checkType(k, sniffed);
+      if (head.sizeBytes() > 0) checkSize(k, head.sizeBytes());
+    } catch (ResponseStatusException e) {
+      supabase.delete(path);
+      throw e;
+    }
+    // Bytes win over the declared type, except MP4 vs MOV (same container family).
+    String type =
+        sniffed.startsWith("video/") && declared.startsWith("video/") ? declared : sniffed;
+    return insert(
+        new MediaAsset(
+            UUID.randomUUID().toString(),
+            orgId,
+            pid,
+            path,
+            type,
+            k,
+            Math.max(0, head.sizeBytes()),
+            safeName,
+            "supabase"),
+        userId);
+  }
+
+  /** Returns [orgId, kind, path, contentType, fileName, propertyId, exp], or throws 400. */
+  private String[] verifyTicket(String orgId, String ticket) {
+    ResponseStatusException invalid = bad("Upload link expired. Upload the file again.");
+    if (ticket == null || ticket.lastIndexOf('.') < 1) throw invalid;
+    String enc = ticket.substring(0, ticket.lastIndexOf('.'));
+    String sig = ticket.substring(ticket.lastIndexOf('.') + 1);
+    String payload;
+    try {
+      payload = new String(Base64.getUrlDecoder().decode(enc), StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      throw invalid;
+    }
+    if (!MessageDigest.isEqual(
+        hmac("upload:" + payload).getBytes(StandardCharsets.UTF_8),
+        sig.getBytes(StandardCharsets.UTF_8))) {
+      throw invalid;
+    }
+    String[] f = payload.split("\n", -1);
+    if (f.length != 7 || !f[0].equals(orgId)) throw invalid;
+    long exp;
+    try {
+      exp = Long.parseLong(f[6]);
+    } catch (NumberFormatException e) {
+      throw invalid;
+    }
+    if (exp < Instant.now().getEpochSecond()) throw invalid;
+    return f;
   }
 
   /** Org-scoped lookup: an asset id from another org is indistinguishable from a missing one. */
@@ -311,10 +476,14 @@ public class CreativeMediaService {
   }
 
   private String sign(String id, long exp) {
+    return hmac(id + ":" + exp);
+  }
+
+  private String hmac(String data) {
     try {
       Mac mac = Mac.getInstance("HmacSHA256");
       mac.init(new SecretKeySpec(urlSigningKey, "HmacSHA256"));
-      byte[] out = mac.doFinal((id + ":" + exp).getBytes(StandardCharsets.UTF_8));
+      byte[] out = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
       return Base64.getUrlEncoder().withoutPadding().encodeToString(out);
     } catch (Exception e) {
       throw new IllegalStateException("HMAC unavailable", e);
@@ -400,7 +569,7 @@ public class CreativeMediaService {
       return new ResponseStatusException(
           HttpStatus.UNSUPPORTED_MEDIA_TYPE,
           video
-              ? "This video format isn't accepted by storage yet. Export it as MP4 and try again."
+              ? "This video format isn't accepted by storage. Export it as MP4 and try again."
               : "This file type isn't accepted by storage. Use JPG or PNG.");
     }
     return new ResponseStatusException(

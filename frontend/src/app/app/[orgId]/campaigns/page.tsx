@@ -232,7 +232,7 @@ export default function CampaignsPage() {
             ? `${resume.c.name} starts spending again: up to ${formatMoney(
                 resume.s?.budgetAmount ?? resume.c.budgetAmount,
                 resume.c.currency || "INR",
-              )}${resume.s?.budgetType === "lifetime" ? " in total" : " a day"} on ${placementLabel(resume.s?.placements)}.`
+              )}${resume.s?.budgetType === "lifetime" ? " in total" : " a day"} on ${placementLabel(resume.s?.placements, resume.s?.reelsOnly)}.`
             : ""
         }
         confirmLabel="Resume campaign"
@@ -297,10 +297,13 @@ function CampaignCard({
           <StatusPill tone={p.tone}>{demo ? `Demo · ${p.label}` : p.label}</StatusPill>
           {phase === "not_live" && s?.review === "pending" ? <StatusPill tone="info">Meta reviewing</StatusPill> : null}
           {loadingLive ? <span className="text-xs text-slate-mute">checking Meta…</span> : null}
-          <span className="ml-auto inline-flex items-center gap-1 text-slate-mute" title={placementLabel(placements)}>
+          <span className="ml-auto inline-flex items-center gap-1 text-slate-mute" title={placementLabel(placements, s?.reelsOnly)}>
             {onFb ? <Facebook size={15} className="text-[#1877F2]" aria-label="Facebook" /> : null}
             {onIg ? <Instagram size={15} className="text-[#E4405F]" aria-label="Instagram" /> : null}
             {onIg && instagram ? <span className="text-xs">@{instagram.replace(/^@/, "")}</span> : null}
+            {s?.reelsOnly ? (
+              <span className="rounded-full bg-ink/10 px-2 py-0.5 text-[10px] font-bold uppercase text-ink">Reels</span>
+            ) : null}
           </span>
         </div>
 

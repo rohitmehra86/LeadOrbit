@@ -534,7 +534,18 @@ public class MetaCampaignEditService {
       String s = p.asText();
       names.add(s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1).replace('_', ' '));
     }
-    return String.join(" + ", names);
+    return String.join(" + ", names) + (reelsOnly(targeting) ? " · Reels only" : "");
+  }
+
+  /** True when the ad set targets only Reels positions (wizard "Reels only"). */
+  static boolean reelsOnly(JsonNode targeting) {
+    JsonNode fb = targeting.path("facebook_positions");
+    JsonNode ig = targeting.path("instagram_positions");
+    boolean fbReels = fb.size() == 1 && "facebook_reels".equals(fb.get(0).asText());
+    boolean igReels = ig.size() == 1 && "reels".equals(ig.get(0).asText());
+    boolean fbOk = fb.isMissingNode() || fbReels;
+    boolean igOk = ig.isMissingNode() || igReels;
+    return (fbReels || igReels) && fbOk && igOk;
   }
 
   static List<String> reviewMessages(JsonNode feedback) {

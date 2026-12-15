@@ -768,6 +768,10 @@ public class CampaignWizardService {
         if (!thumb.isBlank()) {
           draft.put("creativeThumbnailId", thumb);
         }
+        // Reels-only placement is offered for videos only (Reels are full-screen video).
+        if ("video".equals(mediaType) && "reels".equals(str(creative.get("placementMode"), ""))) {
+          draft.put("placementMode", "reels");
+        }
       }
     }
     if (!targeting.isEmpty()) {
