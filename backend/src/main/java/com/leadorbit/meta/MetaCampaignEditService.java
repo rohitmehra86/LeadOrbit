@@ -39,7 +39,16 @@ public class MetaCampaignEditService {
     this.mapper = mapper;
   }
 
-  /** Validated edit request. Null fields are left unchanged. */
+  static final int AGE_MIN = 18;
+  static final int AGE_MAX = 65;
+  static final double RADIUS_MIN_KM = 1;
+  static final double RADIUS_MAX_KM = 80;
+  static final int MAX_LOCATIONS = 50;
+
+  /** One radius area (Meta custom_location), always in kilometres. */
+  public record Location(double latitude, double longitude, double radiusKm) {}
+
+  /** Validated edit request. Null fields are left unchanged; an empty location list = whole country. */
   public record Edit(
       String name,
       Double budgetAmount,
@@ -48,7 +57,11 @@ public class MetaCampaignEditService {
       String headline,
       String description,
       String callToAction,
-      String landingPageUrl) {
+      String landingPageUrl,
+      String startTime,
+      List<Location> locations,
+      Integer ageMin,
+      Integer ageMax) {
 
     boolean touchesCopy() {
       return primaryText != null
@@ -56,6 +69,23 @@ public class MetaCampaignEditService {
           || description != null
           || callToAction != null
           || landingPageUrl != null;
+    }
+
+    boolean touchesAge() {
+      return ageMin != null || ageMax != null;
+    }
+
+    boolean touchesTargeting() {
+      return locations != null || touchesAge();
+    }
+
+    boolean touchesAdSet() {
+      return budgetAmount != null || endTime != null || startTime != null || touchesTargeting();
+    }
+
+    /** Budget and schedule change what is spent and when (manager+). */
+    public boolean touchesSpend() {
+      return budgetAmount != null || endTime != null || startTime != null;
     }
   }
 
@@ -105,7 +135,132 @@ public class MetaCampaignEditService {
     if (link != null && !(link.startsWith("https://") || link.startsWith("http://"))) {
       throw new IllegalArgumentException("Website link must start with https://");
     }
-    return new Edit(name, budget, endTime, primary, headline, description, cta, link);
+    String startTime = trimmed(body.get("startTime"));
+    if (startTime != null && !startTime.isEmpty()) {
+      Instant start = parseInstant(startTime);
+      if (!start.isAfter(Instant.now().plusSeconds(600))) {
+        throw new IllegalArgumentException("Start must be at least 10 minutes in the future");
+      }
+      startTime = start.toString();
+    } else {
+      startTime = null;
+    }
+    if (startTime != null && endTime != null && !Instant.parse(endTime).isAfter(Instant.parse(startTime))) {
+      throw new IllegalArgumentException("End date must be after the start date");
+    }
+    List<Location> locations = parseLocations(body.get("locations"));
+    Integer ageMin = parseAge(body.get("ageMin"), "Minimum age");
+    Integer ageMax = parseAge(body.get("ageMax"), "Maximum age");
+    if (ageMin != null && ageMax != null && ageMin > ageMax) {
+      throw new IllegalArgumentException("Minimum age can't be above maximum age");
+    }
+    return new Edit(
+        name, budget, endTime, primary, headline, description, cta, link, startTime, locations,
+        ageMin, ageMax);
+  }
+
+  private static List<Location> parseLocations(Object raw) {
+    if (raw == null) return null;
+    if (!(raw instanceof List<?> list)) {
+      throw new IllegalArgumentException("locations must be a list");
+    }
+    if (list.size() > MAX_LOCATIONS) {
+      throw new IllegalArgumentException("At most " + MAX_LOCATIONS + " areas");
+    }
+    List<Location> out = new ArrayList<>();
+    for (Object item : list) {
+      if (!(item instanceof Map<?, ?> m)) {
+        throw new IllegalArgumentException("Each area needs latitude, longitude and radius");
+      }
+      double lat = number(m.get("latitude"), "latitude");
+      double lng = number(m.get("longitude"), "longitude");
+      double radius = number(m.get("radius"), "radius");
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        throw new IllegalArgumentException("Area location is not a valid map point");
+      }
+      if (radius < RADIUS_MIN_KM || radius > RADIUS_MAX_KM) {
+        throw new IllegalArgumentException(
+            "Radius must be between " + (int) RADIUS_MIN_KM + " and " + (int) RADIUS_MAX_KM + " km (Meta limit)");
+      }
+      out.add(new Location(lat, lng, Math.round(radius * 10) / 10.0));
+    }
+    return out;
+  }
+
+  private static Integer parseAge(Object raw, String label) {
+    if (raw == null || String.valueOf(raw).isBlank()) return null;
+    int age = (int) number(raw, label);
+    if (age < AGE_MIN || age > AGE_MAX) {
+      throw new IllegalArgumentException(label + " must be between " + AGE_MIN + " and " + AGE_MAX + " (65 means 65+)");
+    }
+    return age;
+  }
+
+  private static double number(Object raw, String label) {
+    try {
+      return Double.parseDouble(String.valueOf(raw).trim());
+    } catch (Exception e) {
+      throw new IllegalArgumentException(label + " must be a number");
+    }
+  }
+
+  /**
+   * Returns the ad set targeting with new areas and/or age, keeping every other key (placements,
+   * locales, automation) because Meta replaces the whole targeting spec on update.
+   */
+  static ObjectNode applyTargeting(ObjectNode targeting, Edit edit, String fallbackCountry) {
+    if (edit.locations() != null) {
+      ObjectNode geo =
+          targeting.get("geo_locations") instanceof ObjectNode g ? g : targeting.putObject("geo_locations");
+      // Meta rejects a country plus radius areas inside it (overlap), so it's one or the other.
+      geo.remove(List.of("custom_locations", "countries", "regions", "cities", "zips", "places"));
+      if (edit.locations().isEmpty()) {
+        geo.putArray("countries").add(fallbackCountry);
+      } else {
+        var arr = geo.putArray("custom_locations");
+        for (Location l : edit.locations()) {
+          ObjectNode o = arr.addObject();
+          o.put("latitude", l.latitude());
+          o.put("longitude", l.longitude());
+          o.put("radius", l.radiusKm());
+          o.put("distance_unit", "kilometer");
+        }
+      }
+    }
+    if (edit.ageMin() != null) targeting.put("age_min", edit.ageMin());
+    if (edit.ageMax() != null) targeting.put("age_max", edit.ageMax());
+    return targeting;
+  }
+
+  /** Areas and age as shown on the campaign page (radius converted to km). */
+  static Map<String, Object> readAudience(JsonNode targeting, boolean housing) {
+    Map<String, Object> a = new LinkedHashMap<>();
+    List<Map<String, Object>> locs = new ArrayList<>();
+    for (JsonNode l : targeting.path("geo_locations").path("custom_locations")) {
+      double r = l.path("radius").asDouble();
+      if ("mile".equalsIgnoreCase(l.path("distance_unit").asText())) r = r * 1.609344;
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("latitude", l.path("latitude").asDouble());
+      m.put("longitude", l.path("longitude").asDouble());
+      m.put("radius", Math.round(r * 10) / 10.0);
+      locs.add(m);
+    }
+    a.put("locations", locs);
+    List<String> countries = new ArrayList<>();
+    targeting.path("geo_locations").path("countries").forEach(c -> countries.add(c.asText()));
+    a.put("countries", countries);
+    a.put("ageMin", targeting.path("age_min").asInt(AGE_MIN));
+    a.put("ageMax", targeting.path("age_max").asInt(AGE_MAX));
+    a.put("housing", housing);
+    a.put("ageLocked", housing);
+    return a;
+  }
+
+  static boolean isHousing(JsonNode campaign) {
+    for (JsonNode c : campaign.path("special_ad_categories")) {
+      if ("HOUSING".equalsIgnoreCase(c.asText())) return true;
+    }
+    return false;
   }
 
   /** Live view of one published campaign. Falls back to our saved copy if Meta can't be read. */
@@ -123,7 +278,9 @@ public class MetaCampaignEditService {
     out.put("adsManagerUrl", adsManagerUrl(conn.adAccountId(), metaCampaignId));
     try {
       String token = conn.accessToken();
-      JsonNode campaign = graph.getObject(metaCampaignId, token, "name,status,effective_status");
+      JsonNode campaign =
+          graph.getObject(metaCampaignId, token, "name,status,effective_status,special_ad_categories");
+      boolean housing = isHousing(campaign);
       out.put("name", campaign.path("name").asText(String.valueOf(plan.get("name"))));
       out.put("status", campaign.path("status").asText(null));
       out.put("effectiveStatus", campaign.path("effective_status").asText(null));
@@ -140,9 +297,11 @@ public class MetaCampaignEditService {
         budget.put("amount", minor / 100.0);
         budget.put("currency", plan.get("currency"));
         out.put("budget", budget);
-        out.put("startTime", textOrNull(adset.path("start_time")));
-        out.put("endTime", textOrNull(adset.path("end_time")));
+        out.put("startTime", isoOrNull(adset.path("start_time")));
+        out.put("endTime", isoOrNull(adset.path("end_time")));
+        out.put("startEditable", startEditable(textOrNull(adset.path("start_time"))));
         out.put("placements", describePlacements(adset.path("targeting")));
+        out.put("audience", readAudience(adset.path("targeting"), housing));
       }
 
       String adId = str(plan.get("metaAdId"));
@@ -202,10 +361,42 @@ public class MetaCampaignEditService {
         reReview = true;
       }
       String adsetId = str(plan.get("metaAdsetId"));
-      if ((edit.budgetAmount() != null || edit.endTime() != null) && adsetId != null) {
-        JsonNode adset = graph.getObject(adsetId, token, "daily_budget,lifetime_budget");
+      if (edit.touchesAdSet() && adsetId == null) {
+        throw new IllegalStateException("This campaign has no ad set on Meta to edit");
+      }
+      if (edit.touchesAdSet()) {
+        JsonNode adset =
+            graph.getObject(adsetId, token, "daily_budget,lifetime_budget,start_time,end_time,targeting");
         boolean lifetime = adset.path("lifetime_budget").asLong(0) > 0;
         Map<String, Object> body = new LinkedHashMap<>();
+        if (edit.startTime() != null) {
+          if (!startEditable(textOrNull(adset.path("start_time")))) {
+            throw new IllegalArgumentException(
+                "This campaign has already started, so Meta doesn't allow changing its start date");
+          }
+          String end = edit.endTime() != null ? edit.endTime() : textOrNull(adset.path("end_time"));
+          if (end != null && !parseInstant(end).isAfter(Instant.parse(edit.startTime()))) {
+            throw new IllegalArgumentException("Start date must be before the end date");
+          }
+          body.put("start_time", edit.startTime());
+          changed.add("start date");
+        }
+        if (edit.touchesTargeting()) {
+          if (edit.touchesAge()) {
+            JsonNode campaign = graph.getObject(metaCampaignId, token, "special_ad_categories");
+            if (isHousing(campaign)) {
+              throw new IllegalArgumentException(
+                  "Age can't be changed: this is a Housing ad, and Meta fixes housing ads to ages 18–65+");
+            }
+          }
+          ObjectNode targeting =
+              adset.get("targeting") instanceof ObjectNode t ? t.deepCopy() : mapper.createObjectNode();
+          applyTargeting(
+              targeting, edit, MetaLaunchService.guessCountry(String.valueOf(plan.getOrDefault("geo", "IN"))));
+          body.put("targeting", mapper.writeValueAsString(targeting));
+          if (edit.locations() != null) changed.add("audience areas");
+          if (edit.touchesAge()) changed.add("age range");
+        }
         if (edit.budgetAmount() != null) {
           long minor = Math.max(100L, Math.round(edit.budgetAmount() * 100));
           body.put(lifetime ? "lifetime_budget" : "daily_budget", String.valueOf(minor));
@@ -215,13 +406,19 @@ public class MetaCampaignEditService {
           body.put("end_time", edit.endTime());
           changed.add("end date");
         }
-        graph.updateObject(adsetId, token, body);
+        if (!body.isEmpty()) {
+          graph.updateObject(adsetId, token, body);
+        }
       }
       if (edit.name() != null && !edit.name().equals(plan.get("name"))) {
         graph.updateObject(metaCampaignId, token, Map.of("name", edit.name()));
         changed.add("name");
       }
     } else {
+      if (edit.startTime() != null || edit.touchesTargeting()) {
+        throw new IllegalArgumentException(
+            "Start date, audience areas and age can only be changed on a real Meta campaign (this one is demo)");
+      }
       if (edit.touchesCopy()) changed.add("ad copy");
       if (edit.budgetAmount() != null) changed.add("budget");
       if (edit.name() != null) changed.add("name");
@@ -300,6 +497,16 @@ public class MetaCampaignEditService {
             plan.get("landingPageUrl")));
     copy.put("imageUrl", textOrNull(data.path(video ? "image_url" : "picture")));
     return copy;
+  }
+
+  /** Meta allows a new start time only while the ad set hasn't started yet. */
+  static boolean startEditable(String currentStart) {
+    if (currentStart == null) return true;
+    try {
+      return parseInstant(currentStart).isAfter(Instant.now());
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
   }
 
   static String describePlacements(JsonNode targeting) {
@@ -391,7 +598,11 @@ public class MetaCampaignEditService {
     return MetaDemoSupport.isDemoToken(conn.accessToken());
   }
 
-  private static Instant parseInstant(String value) {
+  /** Graph times look like 2026-12-20T10:00:00+0530 (offset without a colon). */
+  private static final java.time.format.DateTimeFormatter META_TIME =
+      java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXX");
+
+  static Instant parseInstant(String value) {
     try {
       return Instant.parse(value);
     } catch (Exception ignored) {
@@ -399,8 +610,24 @@ public class MetaCampaignEditService {
     }
     try {
       return OffsetDateTime.parse(value).toInstant();
+    } catch (Exception ignored) {
+      // fall through
+    }
+    try {
+      return OffsetDateTime.parse(value, META_TIME).toInstant();
     } catch (Exception e) {
-      throw new IllegalArgumentException("End date is not a valid date-time");
+      throw new IllegalArgumentException("Date is not a valid date-time: " + value);
+    }
+  }
+
+  /** Meta time → ISO-8601 instant for the browser (Safari can't parse "+0530"). */
+  private static String isoOrNull(JsonNode n) {
+    String t = textOrNull(n);
+    if (t == null) return null;
+    try {
+      return parseInstant(t).toString();
+    } catch (IllegalArgumentException e) {
+      return t;
     }
   }
 

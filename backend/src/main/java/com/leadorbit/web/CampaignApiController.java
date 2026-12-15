@@ -41,7 +41,7 @@ public class CampaignApiController {
     return Map.of("item", edits.details(orgId, metaCampaignId));
   }
 
-  /** Edits name, budget, end date and ad copy on Meta. Budget changes are manager+ (spend). */
+  /** Edits name, budget, schedule, audience areas, age and ad copy on Meta. Budget/schedule: manager+. */
   @PutMapping("/api/v1/orgs/{orgId}/campaigns/{metaCampaignId}")
   public Map<String, Object> update(
       @PathVariable String orgId,
@@ -50,7 +50,7 @@ public class CampaignApiController {
       throws Exception {
     MetaCampaignEditService.Edit edit = MetaCampaignEditService.parseEdit(body);
     String userId =
-        edit.budgetAmount() != null || edit.endTime() != null
+        edit.touchesSpend()
             ? access.requireAuthenticatedMinRole(orgId, OrgRole.MANAGER)
             : access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
     Map<String, Object> result = edits.update(orgId, metaCampaignId, edit);

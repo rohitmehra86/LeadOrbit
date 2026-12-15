@@ -7,6 +7,13 @@ import { ExternalLink, RefreshCw } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { AdPreview } from "@/components/creative/AdPreview";
+import {
+  AGE_MAX,
+  AGE_MIN,
+  AudienceEditor,
+  audienceProblem,
+  type AreaDraft,
+} from "@/components/campaign/AudienceEditor";
 import type { Placement } from "@/lib/creativeMedia";
 import {
   ConfirmDialog,
@@ -34,6 +41,16 @@ type CampaignDetail = {
   startTime?: string | null;
   endTime?: string | null;
   budget?: { type: "daily" | "lifetime"; amount?: number | null; currency?: string | null };
+  /** False once the ad set has started (Meta then refuses a new start time). */
+  startEditable?: boolean;
+  audience?: {
+    locations: { latitude: number; longitude: number; radius: number }[];
+    countries: string[];
+    ageMin: number;
+    ageMax: number;
+    housing: boolean;
+    ageLocked: boolean;
+  };
   ad?: {
     status?: string | null;
     effectiveStatus?: string | null;
@@ -99,6 +116,14 @@ function toLocalInput(iso?: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function areasFrom(d: CampaignDetail): AreaDraft[] {
+  return (d.audience?.locations || []).map((l) => ({
+    latitude: l.latitude,
+    longitude: l.longitude,
+    radius: String(l.radius),
+  }));
+}
+
 function fmtDate(iso?: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -127,9 +152,14 @@ function CampaignDetail() {
   const [placement, setPlacement] = useState<Placement>("feed_1_1");
   const [toasts, setToasts] = useState<Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>>([]);
 
+  const [areas, setAreas] = useState<AreaDraft[]>([]);
+  const [ageMin, setAgeMin] = useState(String(AGE_MIN));
+  const [ageMax, setAgeMax] = useState(String(AGE_MAX));
+
   const [form, setForm] = useState({
     name: "",
     budgetAmount: "",
+    startTime: "",
     endTime: "",
     primaryText: "",
     headline: "",
@@ -149,6 +179,7 @@ function CampaignDetail() {
     setForm({
       name: d.name || "",
       budgetAmount: d.budget?.amount != null ? String(d.budget.amount) : "",
+      startTime: toLocalInput(d.startTime),
       endTime: toLocalInput(d.endTime),
       primaryText: d.creative?.primaryText || "",
       headline: d.creative?.headline || "",
@@ -156,6 +187,9 @@ function CampaignDetail() {
       callToAction: (d.creative?.callToAction || "SIGN_UP").toUpperCase(),
       landingPageUrl: d.creative?.landingPageUrl || d.landingPageUrl || "",
     });
+    setAreas(areasFrom(d));
+    setAgeMin(String(d.audience?.ageMin ?? AGE_MIN));
+    setAgeMax(String(d.audience?.ageMax ?? AGE_MAX));
   }
 
   async function load(quiet = false) {
@@ -187,6 +221,7 @@ function CampaignDetail() {
     const orig = {
       name: item.name || "",
       budgetAmount: item.budget?.amount != null ? String(item.budget.amount) : "",
+      startTime: toLocalInput(item.startTime),
       endTime: toLocalInput(item.endTime),
       primaryText: item.creative?.primaryText || "",
       headline: item.creative?.headline || "",
@@ -196,14 +231,30 @@ function CampaignDetail() {
     };
     (Object.keys(form) as Array<keyof typeof form>).forEach((k) => {
       if (form[k].trim() !== orig[k].trim()) {
-        c[k] = k === "endTime" ? (form.endTime ? new Date(form.endTime).toISOString() : undefined) : form[k].trim();
+        c[k] =
+          k === "endTime" || k === "startTime"
+            ? form[k]
+              ? new Date(form[k]).toISOString()
+              : undefined
+            : form[k].trim();
       }
     });
+    if (item.audience) {
+      const now = areas.map((a) => [a.latitude, a.longitude, Number(a.radius)]);
+      const before = areasFrom(item).map((a) => [a.latitude, a.longitude, Number(a.radius)]);
+      if (JSON.stringify(now) !== JSON.stringify(before)) {
+        c.locations = areas.map((a) => ({ latitude: a.latitude, longitude: a.longitude, radius: Number(a.radius) }));
+      }
+      if (!item.audience.ageLocked) {
+        if (Number(ageMin) !== item.audience.ageMin) c.ageMin = Number(ageMin);
+        if (Number(ageMax) !== item.audience.ageMax) c.ageMax = Number(ageMax);
+      }
+    }
     Object.keys(c).forEach((k) => c[k] === undefined && delete c[k]);
     return c;
-  }, [form, item]);
+  }, [form, item, areas, ageMin, ageMax]);
 
-  const copyChanged = ["primaryText", "headline", "description", "callToAction", "landingPageUrl"].some(
+  const copyChanged = ["primaryText", "headline", "description", "callToAction", "landingPageUrl", "locations", "ageMin", "ageMax"].some(
     (k) => k in changes,
   );
   const hasChanges = Object.keys(changes).length > 0;
@@ -222,7 +273,9 @@ function CampaignDetail() {
                 ? "Budget must be at least 1"
                 : form.landingPageUrl && !/^https?:\/\//.test(form.landingPageUrl)
                   ? "Website link must start with https://"
-                  : "";
+                  : form.startTime && form.endTime && new Date(form.startTime) >= new Date(form.endTime)
+                    ? "End date must be after the start date"
+                    : audienceProblem(areas, ageMin, ageMax);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -403,11 +456,46 @@ function CampaignDetail() {
               <input id="c-budget" className="field" type="number" inputMode="decimal" min={1} step="1" {...field("budgetAmount")} />
             </div>
             <div className="col-span-2 sm:col-span-1">
+              <label className="label" htmlFor="c-start">Start date</label>
+              <input
+                id="c-start"
+                className="field"
+                type="datetime-local"
+                disabled={item.demo || item.startEditable === false}
+                {...field("startTime")}
+              />
+              {item.startEditable === false ? (
+                <p className="mt-1 text-xs text-slate-mute">Already started — Meta doesn&apos;t allow a new start date.</p>
+              ) : null}
+            </div>
+            <div className="col-span-2 sm:col-span-1">
               <label className="label" htmlFor="c-end">
                 End date {item.budget?.type === "lifetime" ? "" : <span className="font-normal normal-case tracking-normal">optional</span>}
               </label>
               <input id="c-end" className="field" type="datetime-local" {...field("endTime")} />
             </div>
+          </div>
+
+          <div className="border-t border-slate-line pt-4">
+            <AudienceEditor
+              areas={areas}
+              onAreasChange={setAreas}
+              ageMin={ageMin}
+              ageMax={ageMax}
+              onAgeChange={(min, max) => {
+                setAgeMin(min);
+                setAgeMax(max);
+              }}
+              countries={item.audience?.countries || []}
+              ageLocked={item.audience?.ageLocked ?? true}
+              disabledReason={
+                item.demo
+                  ? "Demo campaign — audience and age can only be changed on a real Meta campaign."
+                  : !item.audience
+                    ? "Meta's audience couldn't be read right now — press Refresh to try again."
+                    : undefined
+              }
+            />
           </div>
 
           <div className="space-y-3 border-t border-slate-line pt-4">
@@ -455,7 +543,7 @@ function CampaignDetail() {
                 : !hasChanges
                   ? "No changes yet."
                   : copyChanged && !item.demo
-                    ? "Saving sends the edited ad to Meta review."
+                    ? "Saving may send the ad back to Meta review."
                     : "Ready to save."}
             </p>
             <div className="flex gap-2">

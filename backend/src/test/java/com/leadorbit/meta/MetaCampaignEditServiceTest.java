@@ -17,7 +17,8 @@ class MetaCampaignEditServiceTest {
 
   private static MetaCampaignEditService.Edit copyEdit(
       String primary, String headline, String description, String cta, String link) {
-    return new MetaCampaignEditService.Edit(null, null, null, primary, headline, description, cta, link);
+    return new MetaCampaignEditService.Edit(
+        null, null, null, primary, headline, description, cta, link, null, null, null, null);
   }
 
   @Test
