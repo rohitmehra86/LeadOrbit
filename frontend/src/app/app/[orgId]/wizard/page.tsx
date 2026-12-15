@@ -12,6 +12,7 @@ import { AdPreview, type PreviewMedia } from "@/components/creative/AdPreview";
 import { CreativeUploader } from "@/components/creative/CreativeUploader";
 import { VideoPlacementChoice } from "@/components/creative/VideoPlacementChoice";
 import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
+import { StudioAssetPicker } from "@/components/studio/StudioAssetPicker";
 import {
   type CreativeChoice,
   type CreativeMode,
@@ -21,6 +22,12 @@ import {
   resolveMediaUrl,
   suggestPlacement,
 } from "@/lib/creativeMedia";
+import {
+  applyStudioHandoffToChoice,
+  clearStudioHandoff,
+  launchCreativePayload,
+  readStudioHandoff,
+} from "@/lib/studioWizard";
 import { AudienceMapEditor } from "@/components/audience/AudienceMapEditor";
 import {
   AudienceFeatureCollection,
@@ -588,6 +595,16 @@ function WizardEditor({
           return;
         }
         resetWizard();
+        // Creative Studio Library export handoff (approved asset → mediaId).
+        const handoff = readStudioHandoff(orgId);
+        if (handoff) {
+          setCreative(applyStudioHandoffToChoice(handoff));
+          if (handoff.propertyId) {
+            setBrief((b) => ({ ...b, propertyId: handoff.propertyId || b.propertyId }));
+          }
+          setStep(5);
+          clearStudioHandoff(orgId);
+        }
         // Unique per new campaign, so a refresh restores it but another "New" link starts clean.
         newTokenRef.current = crypto.randomUUID().slice(0, 8);
         onAdoptUrl(`new=${newTokenRef.current}`);
@@ -1005,15 +1022,7 @@ function WizardEditor({
           approvePolygonConversion: brief.approvePolygonConversion,
           // Server closes this draft (status → launched) once Meta creation succeeds.
           draftId: draftIdRef.current || undefined,
-          creative: creative.media
-            ? {
-                mode: "upload",
-                mediaType: creative.media.kind,
-                mediaId: creative.media.mediaId,
-                thumbnailId: creative.media.thumbnailId,
-                placementMode: creative.media.kind === "video" ? creative.placementMode : "all",
-              }
-            : undefined,
+          creative: launchCreativePayload(creative.media, creative.placementMode),
         },
         // Video launches wait for Meta to finish processing the upload (server waits ≤240 s).
         timeoutMs: creative.media?.kind === "video" ? 320000 : 60000,
@@ -2177,6 +2186,35 @@ function WizardEditor({
                         }))
                       }
                     />
+                  ) : null}
+
+                  {token ? (
+                    <StudioAssetPicker
+                      orgId={orgId}
+                      token={token}
+                      propertyId={brief.propertyId || undefined}
+                      selectedStudioAssetId={creative.media?.studioAssetId}
+                      onBusyChange={setMediaBusy}
+                      onSelected={(m, previewUrl) => {
+                        setCreative((c) => ({
+                          ...c,
+                          mode: "upload",
+                          mediaKind: m.kind,
+                          media: m,
+                        }));
+                        if (previewUrl) {
+                          setMediaUrls({ id: m.mediaId, url: previewUrl });
+                        } else {
+                          setMediaUrls(null);
+                        }
+                      }}
+                    />
+                  ) : null}
+
+                  {creative.media?.studioAssetId ? (
+                    <p className="rounded-xl bg-mist/80 px-3 py-2 text-xs font-semibold text-signal-dim">
+                      Using approved Studio creative (exported media ready for Meta publish).
+                    </p>
                   ) : null}
 
                   <div>
