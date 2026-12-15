@@ -10,7 +10,8 @@ class HeyGenClientConfigTest {
   @Test
   void reportsUnconfiguredWithoutKey() {
     ObjectMapper mapper = new ObjectMapper();
-    assertThat(new HeyGenClient("", mapper).configured()).isFalse();
-    assertThat(new HeyGenClient("hg-test-key", mapper).configured()).isTrue();
+    assertThat(new HeyGenClient("", "https://api.heygen.com", mapper).configured()).isFalse();
+    assertThat(new HeyGenClient("hg-test-key", "https://api.heygen.com", mapper).configured())
+        .isTrue();
   }
 }

@@ -87,6 +87,7 @@ class CreativeStudioLocalSchemaTest {
         json(mvc.perform(get(base + "/overview").header("Authorization", auth)).andExpect(status().isOk()));
     assertThat(overview.path("providers").path("geminiVideoConfigured").isBoolean()).isTrue();
     assertThat(overview.path("providers").path("heygenConfigured").isBoolean()).isTrue();
+    assertThat(overview.path("providers").path("ffmpegConfigured").isBoolean()).isTrue();
     assertThat(overview.path("recentAssets").isArray()).isTrue();
 
     JsonNode creators =
