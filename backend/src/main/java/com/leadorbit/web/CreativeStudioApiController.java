@@ -1,10 +1,14 @@
 package com.leadorbit.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.leadorbit.ai.AiConfigResolver;
 import com.leadorbit.ai.GeminiVideoClient;
 import com.leadorbit.ai.HeyGenClient;
 import com.leadorbit.ai.ProviderAiGateway;
+import com.leadorbit.ai.StudioJobErrorKind;
+import com.leadorbit.ai.VideoJobCheckpoint;
+import com.leadorbit.ai.VideoPipelinePhase;
 import com.leadorbit.billing.QuotaService;
 import com.leadorbit.media.CreativeMediaService;
 import com.leadorbit.media.FfmpegVideoComposer;
@@ -666,6 +670,41 @@ public class CreativeStudioApiController {
     m.put("assetId", job.assetId());
     m.put("createdAt", job.createdAt() == null ? null : job.createdAt().toString());
     m.put("completedAt", job.completedAt() == null ? null : job.completedAt().toString());
+    String phase = VideoPipelinePhase.QUEUED.wire();
+    String errorKind = null;
+    try {
+      JsonNode rj =
+          mapper.readTree(
+              job.resultJson() == null || job.resultJson().isBlank() ? "{}" : job.resultJson());
+      phase = VideoJobCheckpoint.phaseOf(rj);
+      if ("completed".equals(job.status())) {
+        phase = VideoPipelinePhase.COMPLETED.wire();
+      } else if ("failed".equals(job.status())) {
+        phase = VideoPipelinePhase.FAILED.wire();
+      } else if ("queued".equals(job.status()) && VideoPipelinePhase.QUEUED.wire().equals(phase)) {
+        phase = VideoPipelinePhase.QUEUED.wire();
+      } else if ("processing".equals(job.status())
+          && VideoPipelinePhase.QUEUED.wire().equals(phase)
+          && "video_generate".equals(job.jobType())) {
+        phase = VideoPipelinePhase.GENERATING.wire();
+      }
+      String ek = rj.path("errorKind").asText("");
+      if (!ek.isBlank()) {
+        errorKind = StudioJobErrorKind.fromWire(ek).wire();
+      }
+    } catch (Exception ignored) {
+    }
+    if (errorKind == null && job.errorMessage() != null && job.errorMessage().startsWith("[")) {
+      int close = job.errorMessage().indexOf(']');
+      if (close > 1) {
+        errorKind =
+            StudioJobErrorKind.fromWire(job.errorMessage().substring(1, close)).wire();
+      }
+    }
+    m.put("phase", phase);
+    if (errorKind != null) {
+      m.put("errorKind", errorKind);
+    }
     return m;
   }
 
