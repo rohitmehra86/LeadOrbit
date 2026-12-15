@@ -209,7 +209,8 @@ export const FEATURES = [
 export const RADII = [10, 25, 50, 100] as const;
 export const HOURS = ["10am–7pm", "9am–9pm", "All day"] as const;
 
-export type LeadDestination = "website" | "whatsapp";
+/** instant_form: Meta's in-app form (leads reach LeadOrbit by webhook) · website: our lead page · whatsapp: chat. */
+export type LeadDestination = "instant_form" | "website" | "whatsapp";
 
 /** Meta shows these as tap-to-send buttons when the WhatsApp chat opens (same defaults as the server). */
 export const DEFAULT_WA_QUESTIONS = ["What is the price?", "Please send the brochure", "I want a site visit"];

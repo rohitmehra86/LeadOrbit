@@ -82,7 +82,7 @@ class MetaWhatsAppAdsTest {
 
   @Test
   void failureMessageSaysWhereToLinkTheNumber() {
-    assertTrue(MetaWhatsAppAds.explainFailure("Invalid parameter").startsWith("Invalid parameter — "));
+    assertTrue(MetaWhatsAppAds.explainFailure("Invalid parameter").endsWith("Meta said: Invalid parameter"));
     assertTrue(MetaWhatsAppAds.explainFailure(null).contains("Linked accounts → WhatsApp"));
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { FileText, MessageCircle } from "lucide-react";
+import { FileText, MessageCircle, Smartphone } from "lucide-react";
 import {
   WA_MAX_GREETING,
   WA_MAX_QUESTION,
@@ -21,11 +21,18 @@ type Props = {
   project: string;
 };
 
-const OPTIONS: { id: LeadDestination; title: string; body: string; Icon: typeof FileText }[] = [
+const OPTIONS: { id: LeadDestination; title: string; body: string; Icon: typeof FileText; badge?: string }[] = [
+  {
+    id: "instant_form",
+    title: "Instant form",
+    body: "A form opens inside Facebook or Instagram with name and phone filled in. Leads appear in LeadOrbit.",
+    Icon: Smartphone,
+    badge: "Most leads",
+  },
   {
     id: "website",
     title: "Lead form page",
-    body: "People fill in their name and phone on your page. Leads appear in LeadOrbit.",
+    body: "People open your page and fill in their name and phone. Leads appear in LeadOrbit.",
     Icon: FileText,
   },
   {
@@ -50,8 +57,8 @@ export function LeadDestinationChoice({
   return (
     <fieldset className="space-y-3">
       <legend className="label">Where should leads go?</legend>
-      <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Lead destination">
-        {OPTIONS.map(({ id, title, body, Icon }) => {
+      <div className="grid gap-3" role="radiogroup" aria-label="Lead destination">
+        {OPTIONS.map(({ id, title, body, Icon, badge }) => {
           const on = value === id;
           return (
             <button
@@ -67,13 +74,39 @@ export function LeadDestinationChoice({
             >
               <Icon className="mt-0.5 h-5 w-5 shrink-0 text-signal-dim" aria-hidden />
               <span className="min-w-0">
-                <span className="block font-semibold">{title}</span>
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
+                  {title}
+                  {badge ? (
+                    <span className="whitespace-nowrap rounded-full bg-signal-dim px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                      {badge}
+                    </span>
+                  ) : null}
+                </span>
                 <span className="mt-0.5 block text-sm text-ink-mute">{body}</span>
               </span>
             </button>
           );
         })}
       </div>
+
+      {value === "instant_form" ? (
+        <div className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          <p className="font-semibold">Before you publish</p>
+          <p className="mt-0.5">
+            Accept Meta&apos;s Lead Ads terms for your Page once at{" "}
+            <a
+              className="font-semibold underline"
+              href="https://www.facebook.com/ads/leadgen/tos"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              facebook.com/ads/leadgen/tos
+            </a>
+            . The form asks for name, phone and when they plan to buy, with a review step that cuts junk
+            leads.
+          </p>
+        </div>
+      ) : null}
 
       {value === "whatsapp" ? (
         <div className="space-y-4 rounded-2xl border border-ink/10 bg-white p-4">

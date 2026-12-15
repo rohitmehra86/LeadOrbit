@@ -130,16 +130,29 @@ export default function PublicLandingPage() {
           ) : (
             <form onSubmit={onSubmit} className="mt-6 space-y-3">
               <div>
-                <label className="label">Full name</label>
-                <input className="field" name="fullName" required autoComplete="name" />
+                <label className="label" htmlFor="lp-name">Full name</label>
+                <input id="lp-name" className="field" name="fullName" required autoComplete="name" />
               </div>
               <div>
-                <label className="label">Email</label>
-                <input className="field" name="email" type="email" required autoComplete="email" />
+                <label className="label" htmlFor="lp-phone">Mobile number</label>
+                <input
+                  id="lp-phone"
+                  className="field"
+                  name="phone"
+                  type="tel"
+                  inputMode="tel"
+                  required
+                  autoComplete="tel"
+                  placeholder="98765 43210"
+                  pattern="[+]?[0-9 ()-]{10,20}"
+                  title="Enter a 10-digit mobile number"
+                />
               </div>
               <div>
-                <label className="label">Phone</label>
-                <input className="field" name="phone" autoComplete="tel" />
+                <label className="label" htmlFor="lp-email">
+                  Email <span className="font-normal normal-case text-ink-mute">(optional)</span>
+                </label>
+                <input id="lp-email" className="field" name="email" type="email" autoComplete="email" />
               </div>
               <div>
                 <label className="label">Budget range</label>

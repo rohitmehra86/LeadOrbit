@@ -949,8 +949,8 @@ function WizardEditor({
         lacking = [
           !conn?.adAccountId && "Ad Account",
           !conn?.pageId && "Page",
-          // WhatsApp ads count chats, not Pixel events, so they publish without a Pixel.
-          !conn?.pixelId && brief.leadDestination !== "whatsapp" && "Pixel",
+          // Only lead-page ads count Pixel events; Instant Form and WhatsApp ads publish without one.
+          !conn?.pixelId && brief.leadDestination === "website" && "Pixel",
         ].filter((x): x is string => Boolean(x));
         if (res.item.tokenUnreadable || conn?.tokenUnreadable) next = "unreadable";
         else if (!connected) next = "missing";
@@ -1217,7 +1217,9 @@ function WizardEditor({
         value:
           brief.leadDestination === "whatsapp"
             ? "WhatsApp chat with the number linked to your Facebook Page"
-            : "Your lead form page (leads appear in LeadOrbit)",
+            : brief.leadDestination === "instant_form"
+              ? "Instant form on Facebook and Instagram (leads appear in LeadOrbit)"
+              : "Your lead form page (leads appear in LeadOrbit)",
         step: 4,
       },
     ];
@@ -2097,7 +2099,9 @@ function WizardEditor({
                   <p id="wa-help" className="mt-1 text-xs text-ink-mute">
                     {brief.leadDestination === "whatsapp"
                       ? "Use the number linked to your Facebook Page."
-                      : "After someone fills in the lead form, they see a “Chat with us on WhatsApp” button for this number. The lead is saved in LeadOrbit either way."}
+                      : brief.leadDestination === "instant_form"
+                        ? "After someone sends the form, its thank-you screen shows a “Chat on WhatsApp” button for this number. The lead is saved in LeadOrbit either way."
+                        : "After someone fills in the lead form, they see a “Chat with us on WhatsApp” button for this number. The lead is saved in LeadOrbit either way."}
                   </p>
                 )}
               </div>
