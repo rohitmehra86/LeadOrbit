@@ -85,7 +85,7 @@ class CreativeStudioLocalSchemaTest {
 
     JsonNode overview =
         json(mvc.perform(get(base + "/overview").header("Authorization", auth)).andExpect(status().isOk()));
-    assertThat(overview.path("providers").path("falConfigured").isBoolean()).isTrue();
+    assertThat(overview.path("providers").path("geminiVideoConfigured").isBoolean()).isTrue();
     assertThat(overview.path("providers").path("heygenConfigured").isBoolean()).isTrue();
     assertThat(overview.path("recentAssets").isArray()).isTrue();
 
