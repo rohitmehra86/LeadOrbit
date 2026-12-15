@@ -33,7 +33,7 @@ npm run dev
 1. Register → create org.
 2. Add a property (verified facts only).
 3. Settings → AI Providers (BYOK).
-4. Creative Studio → Images / Videos / AI Creator / Library (copy, image jobs, fal video, HeyGen avatars).
+4. Creative Studio → Images / Videos / AI Creator / Library (OpenAI copy/images, Gemini Omni video, HeyGen avatars).
 5. Campaign Wizard → audience (Maps when key set) → creatives → review → create **PAUSED** Meta campaign.
 6. Campaigns → **Activate** only with explicit confirmation.
 7. Landing / Instant Form leads → CRM scoring → Reports.
