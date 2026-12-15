@@ -12,18 +12,19 @@
 
 | Ref | SHA | Notes |
 |-----|-----|-------|
-| **PR head (GitHub)** | `4fb008617a7ba3df8ec2901d0751932d41d05188` | Current head of `cursor/creative-studio-production-release-8bda` |
-| **Origin tip** | `2a2ab280920cc64d6a227293735129837b5057f4` | Same branch on Origin (includes QA docs after Studio tip) |
-| Studio + render tip | `ed8ca8ef60134b16faefbfd7718a6d980a741fb5` | Ancestor of Origin tip; includes `render.yaml` remediation |
-| Security tip | `033fb53c275eec5efc92f25adf20cb2de1b825cf` | Ancestor of Origin tip — present |
+| **PR head (GitHub)** | see branch tip after docs sync | Docs-only commits after content checkpoint; confirm on PR page |
+| **Origin tip** | `1d5d62fde9e4265de57d0b57d56d40783496b19e` | Pre-merge review report on Origin |
+| Content-parity checkpoint | GitHub `4fb0086` ≡ Origin `2a2ab28` | All **66** release paths byte-identical (verified before this docs-only bump) |
+| Studio + render tip | `ed8ca8ef60134b16faefbfd7718a6d980a741fb5` | Ancestor; includes `render.yaml` remediation |
+| Security tip | `033fb53c275eec5efc92f25adf20cb2de1b825cf` | Ancestor — present |
 | GitHub `main` (PR base) | `078b8cb679199b35507788b550b1b616b8a3f34d` | Pre-Studio; what Render builds today |
-| Prior report GitHub tip | `e3cc5cad…` | **Stale** — superseded by docs sync commits ending at `4fb0086` |
+| Prior report GitHub tip | `e3cc5cad…` | **Stale** |
 
 ### SHA mismatch explanation
 
-- **Commit SHAs differ** between GitHub PR head (`4fb0086`) and Origin tip (`2a2ab28`) because the GitHub branch was created via Contents API sync commits, not a `git push` of the Origin DAG.
-- **File content does not differ** for the intended release: all **66** paths in `git diff main...Origin` have **identical blob SHAs** on PR head `4fb0086` and Origin `2a2ab28` (`ok=66 mismatch=0 missing=0`).
-- The earlier report line that pinned GitHub tip at `e3cc5cad` was correct only before the QA docs were pushed; use **`4fb0086`** as the verified PR head going forward.
+- **Commit SHAs differ** between GitHub and Origin because the GitHub branch was built via Contents API sync commits, not a `git push` of the Origin DAG.
+- **Release file content matches:** at checkpoint GitHub `4fb0086` vs Origin `2a2ab28`, all **66** paths in `git diff main...Origin` had identical blob SHAs (`ok=66`). The subsequent commit only updates this report.
+- Stale report tip `e3cc5cad` is obsolete; use current PR head **`5782e57`**.
 
 ### Files / commits
 
