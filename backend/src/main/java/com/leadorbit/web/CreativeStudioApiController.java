@@ -2,7 +2,7 @@ package com.leadorbit.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.ai.AiConfigResolver;
-import com.leadorbit.ai.FalAiClient;
+import com.leadorbit.ai.GeminiVideoClient;
 import com.leadorbit.ai.HeyGenClient;
 import com.leadorbit.ai.ProviderAiGateway;
 import com.leadorbit.billing.QuotaService;
@@ -26,7 +26,7 @@ public class CreativeStudioApiController {
   private final OrgAccessService access;
   private final AiConfigResolver aiConfig;
   private final ProviderAiGateway gateway;
-  private final FalAiClient fal;
+  private final GeminiVideoClient geminiVideo;
   private final HeyGenClient heygen;
   private final CreativeAssetStore assets;
   private final AiCreatorStore creators;
@@ -39,7 +39,7 @@ public class CreativeStudioApiController {
       OrgAccessService access,
       AiConfigResolver aiConfig,
       ProviderAiGateway gateway,
-      FalAiClient fal,
+      GeminiVideoClient geminiVideo,
       HeyGenClient heygen,
       CreativeAssetStore assets,
       AiCreatorStore creators,
@@ -50,7 +50,7 @@ public class CreativeStudioApiController {
     this.access = access;
     this.aiConfig = aiConfig;
     this.gateway = gateway;
-    this.fal = fal;
+    this.geminiVideo = geminiVideo;
     this.heygen = heygen;
     this.assets = assets;
     this.creators = creators;
@@ -72,7 +72,8 @@ public class CreativeStudioApiController {
         "providers",
         Map.of(
             "openaiConfigured", aiConfig.hasAnyConfiguration(orgId, userId),
-            "falConfigured", fal.configured(),
+            "geminiVideoConfigured", geminiVideo.configured(),
+            "geminiVideoModel", geminiVideo.model(),
             "heygenConfigured", heygen.configured()));
     out.put("usage", usage.orgReport(orgId));
     return out;
@@ -344,19 +345,16 @@ public class CreativeStudioApiController {
     String userId = access.requireMembership(orgId);
     quotas.assertCanUseAi(orgId);
     usage.assertWithinLimits(orgId);
-    if (!fal.configured()) {
+    if (!geminiVideo.configured()) {
       throw new ResponseStatusException(
-          HttpStatus.FAILED_DEPENDENCY, "FAL_KEY required for AI video generation");
+          HttpStatus.FAILED_DEPENDENCY,
+          "GEMINI_API_KEY required for AI video generation — refusing to queue a fake job");
     }
     String script = str(body, "script", str(body, "prompt", ""));
     if (script.isBlank()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "script or prompt is required");
     }
-    int duration = intVal(body.get("durationSec"), 15);
-    if (duration < 10 || duration > 20) {
-      throw new ResponseStatusException(
-          HttpStatus.BAD_REQUEST, "durationSec must be between 10 and 20 for shorts");
-    }
+    int duration = GeminiVideoClient.clampDuration(intVal(body.get("durationSec"), 8));
     Map<String, Object> input = new LinkedHashMap<>();
     input.put("script", script);
     input.put("prompt", script);
@@ -366,13 +364,14 @@ public class CreativeStudioApiController {
     input.put("campaignId", str(body, "campaignId", null));
     input.put("headline", str(body, "headline", "Property short"));
     input.put("primaryText", str(body, "primaryText", ""));
+    input.put("referenceImageUrl", str(body, "referenceImageUrl", str(body, "imageUrl", null)));
     var job =
         jobs.enqueue(
             orgId,
             userId,
             "video_generate",
-            "fal",
-            "kling",
+            "gemini",
+            geminiVideo.model(),
             str(body, "idempotencyKey", null),
             mapper.writeValueAsString(input),
             null);
