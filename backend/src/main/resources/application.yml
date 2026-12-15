@@ -39,6 +39,14 @@ leadorbit:
     api-key: ${OPENAI_API_KEY:}
     model: ${OPENAI_MODEL:gpt-4o-mini}
     image-model: ${OPENAI_IMAGE_MODEL:gpt-image-1}
+  fal:
+    api-key: ${FAL_KEY:}
+    # Image (Flux) + video (Kling) via fal.ai queue API
+    image-model: ${FAL_IMAGE_MODEL:fal-ai/flux/dev}
+    video-model: ${FAL_VIDEO_MODEL:fal-ai/kling-video/v1.6/standard/text-to-video}
+  heygen:
+    api-key: ${HEYGEN_API_KEY:}
+    base-url: ${HEYGEN_BASE_URL:https://api.heygen.com}
   managed-ai:
     # Only enable when LeadOrbit-managed AI entitlements + billing are live.
     enabled: ${LEADORBIT_MANAGED_AI_ENABLED:false}
