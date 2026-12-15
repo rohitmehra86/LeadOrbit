@@ -23,7 +23,10 @@ RUN bash -euo pipefail -c '\
 
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
-RUN useradd -r -u 10001 appuser
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd -r -u 10001 appuser
 COPY --from=build /app/target/leadorbit-0.1.0-SNAPSHOT.jar /app/app.jar
 USER appuser
 ENV PORT=8080
