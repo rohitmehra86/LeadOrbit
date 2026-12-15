@@ -115,14 +115,28 @@ public class SupabaseStorageService {
     if (response.statusCode() >= 300) {
       return new UploadResult(false, null, null, null, "storage_http_" + response.statusCode());
     }
-    String publicUrl = supabaseUrl + "/storage/v1/object/public/" + bucket + "/" + path;
+    // Private buckets: never rely on /object/public/ for served URLs when preferSignedUrls.
     String signed = null;
     if (preferSignedUrls) {
       signed = createSignedUrl(path, 3600).orElse(null);
+      if (signed == null || signed.isBlank()) {
+        return new UploadResult(
+            false,
+            path,
+            null,
+            null,
+            "signed_url_required — ensure the bucket is private and service role can sign");
+      }
+      return new UploadResult(true, path, signed, signed, null);
     }
-    // Prefer signed URL for app consumption when available; keep path for ACL checks.
-    String served = signed != null ? signed : publicUrl;
-    return new UploadResult(true, path, served, signed, null);
+    String publicUrl = supabaseUrl + "/storage/v1/object/public/" + bucket + "/" + path;
+    return new UploadResult(true, path, publicUrl, null, null);
+  }
+
+  public java.util.Optional<String> createSignedUrlForOrg(
+      String orgId, String path, int expiresSeconds) {
+    assertOrgPath(orgId, path);
+    return createSignedUrl(path, expiresSeconds);
   }
 
   /**
@@ -295,6 +309,23 @@ public class SupabaseStorageService {
     }
   }
 
+  /**
+   * Ensures a storage object path is under {@code orgId/}. Prevents cross-tenant reads when callers
+   * pass attacker-controlled paths.
+   */
+  public void assertOrgPath(String orgId, String path) {
+    if (orgId == null || orgId.isBlank() || path == null || path.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid storage path");
+    }
+    String normalized = path.replace('\\', '/');
+    if (normalized.contains("..") || normalized.startsWith("/")) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid storage path");
+    }
+    if (!normalized.startsWith(orgId + "/")) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cross-tenant media access denied");
+    }
+  }
+
   /** Reads an object back (service role), e.g. to hand photo bytes to Meta adimages. */
   public byte[] download(String path) throws java.io.IOException, InterruptedException {
     if (!configured()) {
@@ -313,6 +344,13 @@ public class SupabaseStorageService {
       throw new IllegalStateException("Storage download failed (HTTP " + response.statusCode() + ")");
     }
     return response.body();
+  }
+
+  /** Org-scoped download — refuses paths outside the org prefix. */
+  public byte[] downloadForOrg(String orgId, String path)
+      throws java.io.IOException, InterruptedException {
+    assertOrgPath(orgId, path);
+    return download(path);
   }
 
   /** Creates a time-limited signed URL. Empty if Storage rejects (e.g. public-only bucket). */

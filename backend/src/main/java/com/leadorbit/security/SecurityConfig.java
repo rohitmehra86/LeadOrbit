@@ -78,6 +78,7 @@ public class SecurityConfig {
                       "/api/v1/auth/**",
                       "/api/v1/billing/plans",
                       "/api/v1/billing/webhooks/**",
+                      "/api/v1/webhooks/heygen",
                       "/api/v1/meta/oauth/callback",
                       "/api/v1/meta/facebook/**",
                       "/api/v1/meta/webhooks/**",
