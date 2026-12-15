@@ -2,9 +2,32 @@
 
 **Date:** 15 Dec 2026 (Asia/Calcutta)  
 **PR:** https://github.com/rohitmehra86/LeadOrbit/pull/13  
-**Last updated:** PR #13 pre-merge review (this revision)
+**Last updated:** Final pre-merge verification (includes OpenAI image `response_format` fix)
 
-**Recommendation:** **NO-GO for production merge** until operator secrets are confirmed and a post-deploy manual QA window is accepted. Code content on the PR head is complete and security review of the diff found no merge-blocking defects in the fail-closed provider / tenant / webhook paths.
+---
+
+## Final GO / NO-GO
+
+# **GO for merge of PR #13** (engineering verification complete)
+
+| Gate | Status |
+|------|--------|
+| Image HTTP 400 fix on PR head | **Included** (GitHub `d00c3ee` ≡ Origin `7fb0e8f` for fix files) |
+| Full backend tests | **203 passed**, 0 failures |
+| Frontend tests / tsc / lint / build | **All PASS** (66 Vitest) |
+| Maven package | **SUCCESS** |
+| Render blueprint Studio env names | **Present** (no `FAL_KEY` key; comment only) |
+| Provider secrets in frontend | **None** in `NEXT_PUBLIC_*` |
+| Accidental deletions in PR | **None** |
+| Paid provider calls this verification | **None** |
+
+**Before you click Merge**, confirm operator items (merge auto-deploys Render `leadorbit` from `main`):
+
+1. Render env: `GEMINI_API_KEY`, `HEYGEN_API_KEY`, `HEYGEN_WEBHOOK_SECRET`, `SUPABASE_SERVICE_ROLE_KEY` as needed (OpenAI BYOK already works for images).  
+2. Accept auto-deploy; after green deploy, run **one** Studio image generate to confirm the fix.  
+3. Complete manual QA guide when ready (`docs/CREATIVE_STUDIO_MANUAL_QA_GUIDE.md`).
+
+**Not merged / not deployed by this agent.**
 
 ---
 
@@ -12,172 +35,91 @@
 
 | Ref | SHA | Notes |
 |-----|-----|-------|
-| **PR head (GitHub)** | see branch tip after docs sync | Docs-only commits after content checkpoint; confirm on PR page |
-| **Origin tip** | `1d5d62fde9e4265de57d0b57d56d40783496b19e` | Pre-merge review report on Origin |
-| Content-parity checkpoint | GitHub `4fb0086` ≡ Origin `2a2ab28` | All **66** release paths byte-identical (verified before this docs-only bump) |
-| Studio + render tip | `ed8ca8ef60134b16faefbfd7718a6d980a741fb5` | Ancestor; includes `render.yaml` remediation |
-| Security tip | `033fb53c275eec5efc92f25adf20cb2de1b825cf` | Ancestor — present |
-| GitHub `main` (PR base) | `078b8cb679199b35507788b550b1b616b8a3f34d` | Pre-Studio; what Render builds today |
-| Prior report GitHub tip | `e3cc5cad…` | **Stale** |
+| **PR head (GitHub)** | `d00c3ee0854250ac7e29294eb7827a7e3621a6dd` | Includes image `response_format` fix |
+| **Origin tip** | `7fb0e8f8bb8afba567c1812c1f51a9b6e37309ab` | Same fix commit message; **blob-identical** for the four fix files |
+| Image fix (Origin) | `7fb0e8f` | `fix(studio): stop sending response_format for GPT image models` |
+| Studio + render tip | `ed8ca8e` | Ancestor |
+| Security tip | `033fb53` | Ancestor |
+| GitHub `main` (base) | `078b8cb679199b35507788b550b1b616b8a3f34d` | Pre-Studio |
 
-### SHA mismatch explanation
+**PR vs `main`:** 67 files changed, +8298 / −533, **0 deletions**. `mergeable_state=clean`.
 
-- **Commit SHAs differ** between GitHub and Origin because the GitHub branch was built via Contents API sync commits, not a `git push` of the Origin DAG.
-- **Release file content matches:** at checkpoint GitHub `4fb0086` vs Origin `2a2ab28`, all **66** paths in `git diff main...Origin` had identical blob SHAs (`ok=66`). The subsequent commit only updates this report.
-- Stale report tip `e3cc5cad` is obsolete; use current PR head **`5782e57`**.
+---
 
-### Files / commits
+## Image fix inclusion
 
 | Check | Result |
 |-------|--------|
-| PR `changed_files` | **66** (matches intended release path count) |
-| Four Creative Studio migrations on PR head | **Present** |
-| `render.yaml` declares `GEMINI_API_KEY` / HeyGen / Storage / `/api-proxy` | **Present** |
-| Lost files vs Origin | **None** |
-| GitHub-only commits on `main` not in release | **None** (`behind_by: 0`) |
-| Existing GitHub branch `cursor/creative-studio-upgrade-8bda` | **Not overwritten** |
+| `ProviderAiGateway.generateImage` does **not** `body.put("response_format", …)` | **Confirmed** on PR head |
+| Size normalize + sanitized provider errors | Present |
+| `ProviderAiGatewayImageGenerateTest` on PR | Present |
+| FE Studio sizes use `1536x1024` / `1024x1536` (not legacy 1792) | Present |
+
+Root cause recap: GPT image models reject `response_format: "url"` → OpenAI HTTP 400; BYOK was fine.
+
+Debug detail: `internal/creative-studio-image-http400-debug-report.md` (agent store).
 
 ---
 
-## PR URL
+## Automated test results (this verification run)
 
-https://github.com/rohitmehra86/LeadOrbit/pull/13  
+### Backend (`mvn -B test` on Origin `7fb0e8f`)
 
-- State: **open**, `mergeable=true`, `mergeable_state=clean`  
-- **Not merged** (per instructions).
+| Metric | Result |
+|--------|--------|
+| Test classes | 54 |
+| Tests | **203 passed** |
+| Failures / errors / skipped | **0 / 0 / 0** |
 
----
+Includes new `ProviderAiGatewayImageGenerateTest` (5) plus prior Studio/webhook/storage suites.
 
-## GitHub Actions & branch protection
+### Backend package
 
-| Check | Result |
-|-------|--------|
-| Workflows in repo (`.github/workflows`) | **None** |
-| Check runs on PR head `4fb0086` | **0** |
-| Combined commit status | **pending** with **0** statuses (no CI configured) |
-| Branch protection on `main` | **`protected: false`**; required status checks **off** |
-
-**Implication:** Merge will not be gated by CI. Rely on the local automated results below + human review. This is a process risk, not a code defect.
-
----
-
-## Render auto-deploy on merge
-
-| Check | Result |
-|-------|--------|
-| Primary service | `leadorbit` → `leadorbit-tsaf.onrender.com` |
-| Blueprint `branch` | **`main`** |
-| `autoDeployTrigger` | **`commit`** |
-
-**Yes — merging this PR into GitHub `main` will trigger an automatic Render deploy** of the combined Docker image (assuming the live Render service remains connected to this GitHub repo/`main`, which matches `docs/DEPLOY_RENDER.md` and prior production behavior).
-
----
-
-## Automated test results (executed on Origin; content ≡ PR head)
+| Command | Result |
+|---------|--------|
+| `mvn -B -DskipTests package` | **SUCCESS** — `target/leadorbit-0.1.0-SNAPSHOT.jar` produced |
 
 ### Frontend
 
 | Check | Result |
 |-------|--------|
-| Vitest | **PASS — 66 tests / 8 files** |
-| `tsc --noEmit` | **PASS** |
-| `npm run build` | **PASS** |
-| eslint | **PASS** |
+| `npm test -- --run` | **66 passed** / 8 files |
+| `npx tsc --noEmit` | **PASS** (empty diagnostics) |
+| `npm run lint` | **PASS** |
+| `npm run build` | **PASS** (includes `/app/[orgId]/studio`) |
 
-### Backend
+---
+
+## Render blueprint (`render.yaml` primary `leadorbit`)
+
+Declared Studio-related names (verified):
+
+- Secrets (`sync: false`): `OPENAI_API_KEY`, `GEMINI_API_KEY`, `HEYGEN_API_KEY`, `HEYGEN_WEBHOOK_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, …
+- Values: `OPENAI_IMAGE_MODEL`, `GEMINI_VIDEO_MODEL`, `FFMPEG_PATH=ffmpeg`, `SUPABASE_STORAGE_BUCKET=leadorbit-media`, `LEADORBIT_SUPABASE_PREFER_SIGNED_URLS=true`, `LEADORBIT_MANAGED_AI_ENABLED=false`, `NEXT_PUBLIC_API_BASE_URL=/api-proxy`
+- **No** `FAL_KEY` env entry (comment only: do not set)
+
+`branch: main` + `autoDeployTrigger: commit` → **merge will auto-deploy**.
+
+---
+
+## Secrets exposure check
 
 | Check | Result |
 |-------|--------|
-| `mvn test` | **PASS — 198 tests, 0 failures** |
-| `mvn -DskipTests package` | **BUILD SUCCESS** |
-
-### Security-focused suites (subset)
-
-| Test class | Result |
-|------------|--------|
-| `HeyGenWebhookControllerTest` (sig reject + dedupe) | PASS (2) |
-| `SupabaseStorageServiceTest` | PASS (8) |
-| `CreativeStudioHardeningTest` | PASS (4) |
-| `AiCreatorRevokeTest` / `AiUsageAccountingTest` / `StudioWizardBridgeTest` | PASS |
+| `NEXT_PUBLIC_*` provider / service-role names in `frontend/src` | **None** |
+| `response_format: "url"` still sent for GPT generate | **No** |
 
 ---
 
-## Diff security review (PR #13)
+## Manual / provider smoke
 
-Reviewed against Origin/PR-head sources (content-identical). Findings:
-
-| Area | Assessment |
-|------|------------|
-| **Tenant isolation** | Studio APIs under `/api/v1/orgs/{orgId}/…` call `access.requireMembership` / `requireMinRole`. Storage uses `orgId/` prefixes + `assertOrgPath` / `downloadForOrg` / `createSignedUrlForOrg`. Creator reference paths must start with `orgId/`. **OK** |
-| **AuthZ** | Approve / attach / wizard export / creator mutate require **MANAGER**. Membership required for generate/list. Webhook path is `permitAll` by design (auth = HMAC). **OK** |
-| **Provider keys** | Server-only via `application.yml` / env. Controllers refuse Gemini/HeyGen/OpenAI paths when not configured. No `NEXT_PUBLIC_*` provider or service-role keys. **Do not set `FAL_KEY`**. **OK** |
-| **Webhook signatures** | Blank `HEYGEN_WEBHOOK_SECRET` → **503**. Missing sig → 400; bad sig → 401. HMAC-SHA256 hex + `MessageDigest.isEqual`. Event dedupe on `event_id`. **OK** |
-| **Signed URLs** | `LEADORBIT_SUPABASE_PREFER_SIGNED_URLS` default true; fail closed when prefer-signed and mint fails. Private bucket assumed. **OK** |
-| **Retry / idempotency** | HeyGen avatar/video jobs checkpoint provider IDs via `markPartialResult` and reuse on retry (no blind second paid create). Webhook vs poll race: `markCompleted` no-ops if already terminal. **OK** |
-| **No mocked production success** | Gemini/HeyGen/OpenAI refuse to invent completed media without keys/upstream results. Image edit refuses prompt-only without reference URL. **OK** |
-| **Wizard handoff** | `StudioWizardBridge.importApprovedAsset` requires status **`approved`**; `CampaignWizardService` can import via `studioAssetId`. **OK** |
-
-No code change requested from this review for the above paths.
+| Item | Status |
+|------|--------|
+| Manual QA guide (18 journeys) | Still human-owned post-deploy |
+| Paid OpenAI / Gemini / HeyGen calls this run | **Not executed** |
 
 ---
 
-## Manual test checklist
+## Recommendation
 
-Guide: [`docs/CREATIVE_STUDIO_MANUAL_QA_GUIDE.md`](./CREATIVE_STUDIO_MANUAL_QA_GUIDE.md) (18 journeys).
-
-| # | Journey | Status |
-|---|---------|--------|
-| 1–18 | All journeys | **Not executed** — needs browser on a release-bearing deploy |
-
----
-
-## Provider test results
-
-| Provider | Status | Notes |
-|----------|--------|-------|
-| OpenAI / Gemini / HeyGen | **NOT RUN** | Instruction: no paid calls; live Render still on `078b8cb` |
-
----
-
-## Blockers automated tests did **not** cover
-
-1. **Live Render dashboard secrets** for `GEMINI_API_KEY`, `HEYGEN_API_KEY`, `HEYGEN_WEBHOOK_SECRET`, `OPENAI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY` — not readable/verified live this session.  
-2. **End-to-end manual QA** (18 journeys) on production UI.  
-3. **Real provider smoke** (one image / one video / one avatar) after deploy.  
-4. **HeyGen webhook registration** against `https://leadorbit-tsaf.onrender.com/api/v1/webhooks/heygen`.  
-5. **No GitHub Actions** — PR has zero CI status checks.  
-6. **No branch protection** on `main` — merge is a single click with no required reviews/checks.  
-7. Known product caveat: server `upload()` 15 MB / no `video/quicktime` vs direct-upload 50 MB + MOV — large MOV must use direct upload.
-
----
-
-## Known limitations
-
-1. GitHub history ≠ Origin DAG (content-matched sync commits).  
-2. Free Render cold starts ~20–30s.  
-3. Merging will auto-deploy; missing AI secrets → Studio features fail closed (safe) but product looks broken until keys are set.
-
----
-
-## GO / NO-GO
-
-# **NO-GO for production merge right now**
-
-**Why not GO yet**
-
-- Operator secrets + HeyGen webhook registration not confirmed.  
-- Manual QA / paid provider smoke not done.  
-- No CI or branch protection to catch regressions on merge.
-
-**What is ready**
-
-- PR head **`4fb0086`** file tree ≡ Origin **`2a2ab28`** for all **66** release paths.  
-- Local automated FE/BE tests green; security-sensitive diff review **PASS**.  
-- Render **will** auto-deploy on merge to `main` (`autoDeployTrigger: commit`).
-
-**Minimum to flip to GO (human)**
-
-1. Confirm Render `leadorbit` env secrets (names above).  
-2. Accept that merge auto-deploys with no CI gate.  
-3. Merge PR #13 deliberately; wait for Render.  
-4. Run manual guide + one controlled provider smoke each; register HeyGen webhook.
+**Merge PR #13 when you are ready for Render auto-deploy.** Engineering gates are green; the production image bug fix is on the PR head. After deploy, verify with a single Studio image generation (BYOK), then continue manual QA for video/avatar as secrets allow.
