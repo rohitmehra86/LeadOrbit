@@ -83,6 +83,7 @@ export type StudioOverview = {
     geminiVideoConfigured: boolean;
     geminiVideoModel?: string;
     heygenConfigured: boolean;
+    ffmpegConfigured?: boolean;
   };
   usage: UsageReport;
 };

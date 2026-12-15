@@ -140,11 +140,17 @@ export function VideosWorkspace({
               : undefined,
           videoType,
           language,
+          ctaText: "Learn more",
+          compose: ["promo", "short_ad", "reels", "walkthrough", "cinematic", "voiceover"].includes(
+            videoType,
+          ),
           idempotencyKey: `${orgId}-vid-${Date.now()}`,
         },
       });
       setJob(j);
-      setNote("Video job queued — Gemini Omni runs asynchronously; no fabricated progress.");
+      setNote(
+        "Video job queued — Gemini Omni generates the clip; FFmpeg burns captions/CTA when available.",
+      );
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not queue video job");
     } finally {
