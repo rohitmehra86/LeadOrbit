@@ -4,6 +4,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -11,6 +14,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Repository
 public class AiUsageStore {
+
+  private static final Logger log = LoggerFactory.getLogger(AiUsageStore.class);
 
   private final JdbcTemplate jdbc;
 
@@ -28,7 +33,22 @@ public class AiUsageStore {
       boolean success,
       String detail) {
     recordExtended(
-        orgId, userId, operation, null, model, promptTokens, completionTokens, 0, null, success, detail, null);
+        orgId,
+        userId,
+        operation,
+        null,
+        model,
+        promptTokens,
+        completionTokens,
+        0,
+        0,
+        null,
+        success,
+        detail,
+        null,
+        null,
+        null,
+        null);
   }
 
   public void recordExtended(
@@ -44,15 +64,58 @@ public class AiUsageStore {
       boolean success,
       String detail,
       Double estimatedCostUsd) {
+    recordExtended(
+        orgId,
+        userId,
+        feature,
+        provider,
+        model,
+        promptTokens,
+        completionTokens,
+        imageOps,
+        0,
+        campaignId,
+        success,
+        detail,
+        estimatedCostUsd,
+        null,
+        null,
+        null);
+  }
+
+  /**
+   * Idempotent usage write. When {@code idempotencyKey} is set, a second insert for the same
+   * org+key is a no-op (prevents duplicate credit/usage deductions on job retries).
+   */
+  public boolean recordExtended(
+      String orgId,
+      String userId,
+      String feature,
+      String provider,
+      String model,
+      int promptTokens,
+      int completionTokens,
+      int imageOps,
+      int videoOps,
+      String campaignId,
+      boolean success,
+      String detail,
+      Double estimatedCostUsd,
+      Double actualCostUsd,
+      String costSource,
+      String idempotencyKey) {
+    String id = UUID.randomUUID().toString();
+    String safeDetail = redactSensitive(detail);
     try {
       jdbc.update(
           """
           INSERT INTO lo_ai_usage
             (id, org_id, user_id, operation, model, prompt_tokens, completion_tokens, success, detail,
-             provider, feature, campaign_id, estimated_cost_usd, image_ops)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             provider, feature, campaign_id, estimated_cost_usd, image_ops, video_ops,
+             actual_cost_usd, cost_source, idempotency_key)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           """,
-          UUID.randomUUID().toString(),
+          id,
           orgId,
           userId,
           feature,
@@ -60,22 +123,35 @@ public class AiUsageStore {
           promptTokens,
           completionTokens,
           success,
-          detail,
+          safeDetail,
           provider,
           feature,
           campaignId,
           estimatedCostUsd,
-          imageOps);
-    } catch (Exception ignored) {
-      // Older DBs without extended columns — fall back
+          imageOps,
+          videoOps,
+          actualCostUsd,
+          costSource,
+          blank(idempotencyKey));
+      return true;
+    } catch (DuplicateKeyException dup) {
+      log.info(
+          "AI usage idempotent skip org={} feature={} keyPresent={}",
+          orgId,
+          feature,
+          idempotencyKey != null && !idempotencyKey.isBlank());
+      return false;
+    } catch (Exception e) {
+      // Fallback for DBs missing new columns
       try {
         jdbc.update(
             """
             INSERT INTO lo_ai_usage
-              (id, org_id, user_id, operation, model, prompt_tokens, completion_tokens, success, detail)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (id, org_id, user_id, operation, model, prompt_tokens, completion_tokens, success, detail,
+               provider, feature, campaign_id, estimated_cost_usd, image_ops)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            UUID.randomUUID().toString(),
+            id,
             orgId,
             userId,
             feature,
@@ -83,9 +159,18 @@ public class AiUsageStore {
             promptTokens,
             completionTokens,
             success,
-            detail);
-      } catch (Exception ignored2) {
-        // do not break AI responses
+            safeDetail,
+            provider,
+            feature,
+            campaignId,
+            estimatedCostUsd,
+            imageOps);
+        return true;
+      } catch (DuplicateKeyException dup2) {
+        return false;
+      } catch (Exception e2) {
+        log.warn("AI usage record failed org={} feature={}", orgId, feature);
+        return false;
       }
     }
   }
@@ -124,16 +209,16 @@ public class AiUsageStore {
     }
   }
 
-  public double estimatedSpendThisMonth(String orgId) {
+  public int videoOpsThisMonth(String orgId) {
     try {
-      Double n =
+      Integer n =
           jdbc.queryForObject(
               """
-              SELECT COALESCE(SUM(estimated_cost_usd), 0) FROM lo_ai_usage
+              SELECT COALESCE(SUM(video_ops), 0) FROM lo_ai_usage
               WHERE org_id = ?
                 AND created_at >= date_trunc('month', CURRENT_TIMESTAMP)
               """,
-              Double.class,
+              Integer.class,
               orgId);
       return n == null ? 0 : n;
     } catch (Exception e) {
@@ -141,8 +226,37 @@ public class AiUsageStore {
     }
   }
 
+  public double estimatedSpendThisMonth(String orgId) {
+    try {
+      Double n =
+          jdbc.queryForObject(
+              """
+              SELECT COALESCE(SUM(COALESCE(actual_cost_usd, estimated_cost_usd)), 0) FROM lo_ai_usage
+              WHERE org_id = ?
+                AND created_at >= date_trunc('month', CURRENT_TIMESTAMP)
+              """,
+              Double.class,
+              orgId);
+      return n == null ? 0 : n;
+    } catch (Exception e) {
+      try {
+        Double n =
+            jdbc.queryForObject(
+                """
+                SELECT COALESCE(SUM(estimated_cost_usd), 0) FROM lo_ai_usage
+                WHERE org_id = ?
+                  AND created_at >= date_trunc('month', CURRENT_TIMESTAMP)
+                """,
+                Double.class,
+                orgId);
+        return n == null ? 0 : n;
+      } catch (Exception e2) {
+        return 0;
+      }
+    }
+  }
+
   public Map<String, Object> ensureLimits(String orgId) {
-    // Portable "insert if missing" (H2 in local dev rejects ON CONFLICT ... DO NOTHING).
     try {
       jdbc.update(
           """
@@ -151,8 +265,32 @@ public class AiUsageStore {
           """,
           orgId,
           orgId);
-    } catch (org.springframework.dao.DuplicateKeyException race) {
-      // Another request created the row first: fine.
+    } catch (DuplicateKeyException race) {
+      // fine
+    }
+    try {
+      List<Map<String, Object>> rows =
+          jdbc.query(
+              """
+              SELECT monthly_request_limit, monthly_image_limit, monthly_video_limit,
+                     monthly_budget_usd, alert_at_percent
+              FROM lo_ai_usage_limits WHERE org_id = ?
+              """,
+              (rs, i) -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("monthlyRequestLimit", rs.getInt("monthly_request_limit"));
+                m.put("monthlyImageLimit", rs.getInt("monthly_image_limit"));
+                m.put("monthlyVideoLimit", rs.getInt("monthly_video_limit"));
+                m.put("monthlyBudgetUsd", rs.getObject("monthly_budget_usd"));
+                m.put("alertAtPercent", rs.getInt("alert_at_percent"));
+                return m;
+              },
+              orgId);
+      if (!rows.isEmpty()) {
+        return rows.get(0);
+      }
+    } catch (Exception ignored) {
+      // column may be missing on older DBs
     }
     List<Map<String, Object>> rows =
         jdbc.query(
@@ -164,13 +302,22 @@ public class AiUsageStore {
               Map<String, Object> m = new LinkedHashMap<>();
               m.put("monthlyRequestLimit", rs.getInt("monthly_request_limit"));
               m.put("monthlyImageLimit", rs.getInt("monthly_image_limit"));
+              m.put("monthlyVideoLimit", 10);
               m.put("monthlyBudgetUsd", rs.getObject("monthly_budget_usd"));
               m.put("alertAtPercent", rs.getInt("alert_at_percent"));
               return m;
             },
             orgId);
     return rows.isEmpty()
-        ? Map.of("monthlyRequestLimit", 500, "monthlyImageLimit", 50, "alertAtPercent", 80)
+        ? Map.of(
+            "monthlyRequestLimit",
+            500,
+            "monthlyImageLimit",
+            50,
+            "monthlyVideoLimit",
+            10,
+            "alertAtPercent",
+            80)
         : rows.get(0);
   }
 
@@ -195,13 +342,18 @@ public class AiUsageStore {
     Map<String, Object> limits = ensureLimits(orgId);
     int reqLimit = ((Number) limits.getOrDefault("monthlyRequestLimit", 500)).intValue();
     int imgLimit = ((Number) limits.getOrDefault("monthlyImageLimit", 50)).intValue();
+    int vidLimit = ((Number) limits.getOrDefault("monthlyVideoLimit", 10)).intValue();
     int used = countThisMonth(orgId);
     int images = imageOpsThisMonth(orgId);
+    int videos = videoOpsThisMonth(orgId);
     if (used >= reqLimit) {
       throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "AI monthly request limit reached");
     }
     if (images >= imgLimit) {
       throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "AI monthly image limit reached");
+    }
+    if (videos >= vidLimit) {
+      throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "AI monthly video limit reached");
     }
     Object budget = limits.get("monthlyBudgetUsd");
     if (budget instanceof Number n && n.doubleValue() > 0) {
@@ -215,6 +367,7 @@ public class AiUsageStore {
     Map<String, Object> limits = ensureLimits(orgId);
     int used = countThisMonth(orgId);
     int images = imageOpsThisMonth(orgId);
+    int videos = videoOpsThisMonth(orgId);
     double spend = estimatedSpendThisMonth(orgId);
     int reqLimit = ((Number) limits.getOrDefault("monthlyRequestLimit", 500)).intValue();
     int alertAt = ((Number) limits.getOrDefault("alertAtPercent", 80)).intValue();
@@ -242,7 +395,8 @@ public class AiUsageStore {
         jdbc.query(
             """
             SELECT COALESCE(provider, 'unknown') AS provider, COUNT(*) AS requests,
-                   COALESCE(SUM(estimated_cost_usd),0) AS estimatedCostUsd
+                   COALESCE(SUM(estimated_cost_usd),0) AS estimatedCostUsd,
+                   COALESCE(SUM(actual_cost_usd),0) AS actualCostUsd
             FROM lo_ai_usage
             WHERE org_id = ? AND created_at >= date_trunc('month', CURRENT_TIMESTAMP)
             GROUP BY COALESCE(provider, 'unknown')
@@ -253,18 +407,40 @@ public class AiUsageStore {
               m.put("provider", rs.getString("provider"));
               m.put("requests", rs.getInt("requests"));
               m.put("estimatedCostUsd", rs.getDouble("estimatedCostUsd"));
+              try {
+                m.put("actualCostUsd", rs.getDouble("actualCostUsd"));
+              } catch (Exception ignored) {
+                m.put("actualCostUsd", 0);
+              }
               return m;
             },
             orgId);
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("requestsThisMonth", used);
     out.put("imagesThisMonth", images);
+    out.put("videosThisMonth", videos);
     out.put("estimatedCostUsdThisMonth", spend);
     out.put("limits", limits);
     out.put("alert", reqLimit > 0 && (used * 100.0 / reqLimit) >= alertAt);
-    out.put("costNote", "estimatedCostUsd is an application estimate — not the provider invoice");
+    out.put(
+        "costNote",
+        "estimatedCostUsd is an application estimate; actual_cost_usd is used when the provider reports a charge");
     out.put("byUser", byUser);
     out.put("byProvider", byProvider);
     return out;
+  }
+
+  /** Strip API keys and query-bearing media URLs from usage detail text. */
+  static String redactSensitive(String detail) {
+    if (detail == null) return null;
+    String s = detail;
+    s = s.replaceAll("(?i)(api[_-]?key|bearer|sk-|hg-)[=:\\s]*\\S+", "$1=[REDACTED]");
+    s = s.replaceAll("https?://\\S+", "[url-redacted]");
+    if (s.length() > 500) s = s.substring(0, 500) + "…";
+    return s;
+  }
+
+  private static String blank(String s) {
+    return s == null || s.isBlank() ? null : s.trim();
   }
 }

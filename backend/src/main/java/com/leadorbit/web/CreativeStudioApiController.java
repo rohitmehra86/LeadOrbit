@@ -2,16 +2,26 @@ package com.leadorbit.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.ai.AiConfigResolver;
+import com.leadorbit.ai.GeminiVideoClient;
+import com.leadorbit.ai.HeyGenClient;
 import com.leadorbit.ai.ProviderAiGateway;
 import com.leadorbit.billing.QuotaService;
+import com.leadorbit.media.CreativeMediaService;
+import com.leadorbit.media.FfmpegVideoComposer;
+import com.leadorbit.media.StudioWizardBridge;
 import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.security.OrgRole;
+import com.leadorbit.store.AiCreatorStore;
 import com.leadorbit.store.AiJobStore;
 import com.leadorbit.store.AiUsageStore;
 import com.leadorbit.store.CreativeAssetStore;
 import com.leadorbit.store.CreativeAssetStore.Asset;
+import com.leadorbit.store.UserStore;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -20,38 +30,83 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/orgs/{orgId}/creative-studio")
 public class CreativeStudioApiController {
 
+  private static final Logger log = LoggerFactory.getLogger(CreativeStudioApiController.class);
+
   private final OrgAccessService access;
   private final AiConfigResolver aiConfig;
   private final ProviderAiGateway gateway;
+  private final GeminiVideoClient geminiVideo;
+  private final HeyGenClient heygen;
+  private final FfmpegVideoComposer ffmpeg;
   private final CreativeAssetStore assets;
+  private final AiCreatorStore creators;
   private final AiJobStore jobs;
   private final AiUsageStore usage;
   private final QuotaService quotas;
+  private final UserStore users;
+  private final StudioWizardBridge wizardBridge;
   private final ObjectMapper mapper;
 
   public CreativeStudioApiController(
       OrgAccessService access,
       AiConfigResolver aiConfig,
       ProviderAiGateway gateway,
+      GeminiVideoClient geminiVideo,
+      HeyGenClient heygen,
+      FfmpegVideoComposer ffmpeg,
       CreativeAssetStore assets,
+      AiCreatorStore creators,
       AiJobStore jobs,
       AiUsageStore usage,
       QuotaService quotas,
+      UserStore users,
+      StudioWizardBridge wizardBridge,
       ObjectMapper mapper) {
     this.access = access;
     this.aiConfig = aiConfig;
     this.gateway = gateway;
+    this.geminiVideo = geminiVideo;
+    this.heygen = heygen;
+    this.ffmpeg = ffmpeg;
     this.assets = assets;
+    this.creators = creators;
     this.jobs = jobs;
     this.usage = usage;
     this.quotas = quotas;
+    this.users = users;
+    this.wizardBridge = wizardBridge;
     this.mapper = mapper;
   }
 
+  @GetMapping("/overview")
+  public Map<String, Object> overview(@PathVariable String orgId) {
+    String userId = access.requireMembership(orgId);
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("recentAssets", assets.list(orgId, 8));
+    out.put("pendingApprovals", assets.listFiltered(orgId, null, null, null, "draft", 8));
+    out.put("recentJobs", jobs.listForOrg(orgId, 8).stream().map(this::toJobMap).toList());
+    out.put("creators", creators.list(orgId, 8));
+    Map<String, Object> providers = new LinkedHashMap<>();
+    providers.put("openaiConfigured", aiConfig.hasAnyConfiguration(orgId, userId));
+    providers.put("geminiVideoConfigured", geminiVideo.configured());
+    providers.put("geminiVideoModel", geminiVideo.model());
+    providers.put("heygenConfigured", heygen.configured());
+    providers.put("ffmpegConfigured", ffmpeg.available());
+    out.put("providers", providers);
+    out.put("usage", usage.orgReport(orgId));
+    return out;
+  }
+
   @GetMapping("/assets")
-  public Map<String, Object> listAssets(@PathVariable String orgId) {
+  public Map<String, Object> listAssets(
+      @PathVariable String orgId,
+      @RequestParam(required = false) String mediaKind,
+      @RequestParam(required = false) String propertyId,
+      @RequestParam(required = false) String campaignId,
+      @RequestParam(required = false) String status) {
     access.requireMembership(orgId);
-    return Map.of("items", assets.list(orgId, 50));
+    return Map.of(
+        "items", assets.listFiltered(orgId, mediaKind, propertyId, campaignId, status, 50));
   }
 
   @PostMapping("/copy")
@@ -238,19 +293,43 @@ public class CreativeStudioApiController {
 
   @PostMapping("/assets/{id}/approve")
   public Asset approve(@PathVariable String orgId, @PathVariable String id) {
-    access.requireMembership(orgId);
-    return assets.approve(orgId, id);
+    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    Asset approved = assets.approve(orgId, id);
+    users.audit(orgId, userId, "studio.asset.approve", id);
+    return approved;
   }
 
   @PostMapping("/assets/{id}/attach-campaign")
   public Asset attach(
       @PathVariable String orgId, @PathVariable String id, @RequestBody Map<String, Object> body) {
-    access.requireMembership(orgId);
+    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
     String campaignId = str(body, "campaignId", "");
     if (campaignId.isBlank()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "campaignId required");
     }
-    return assets.attachCampaign(orgId, id, campaignId);
+    Asset attached = assets.attachCampaign(orgId, id, campaignId);
+    users.audit(orgId, userId, "studio.asset.attach", id + "->" + campaignId);
+    return attached;
+  }
+
+  /**
+   * Imports an approved Studio asset into {@code lo_media_assets} so the existing Campaign Wizard /
+   * MetaLaunchService path can publish it via {@code creativeMediaId} (no duplicate Meta publisher).
+   */
+  @PostMapping("/assets/{id}/export-wizard-media")
+  public Map<String, Object> exportWizardMedia(
+      @PathVariable String orgId, @PathVariable String id) throws Exception {
+    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    CreativeMediaService.MediaAsset media = wizardBridge.importApprovedAsset(orgId, userId, id);
+    users.audit(orgId, userId, "studio.asset.export_wizard", id + "->" + media.id());
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("mediaId", media.id());
+    out.put("mediaType", media.kind());
+    out.put("mode", "upload");
+    out.put(
+        "note",
+        "Use mediaId as creative.mediaId in the Campaign Wizard — Meta publish stays on MetaLaunchService");
+    return out;
   }
 
   @PostMapping("/images/jobs")
@@ -300,6 +379,257 @@ public class CreativeStudioApiController {
   public Map<String, Object> listJobs(@PathVariable String orgId) {
     access.requireMembership(orgId);
     return Map.of("items", jobs.listForOrg(orgId, 30).stream().map(this::toJobMap).toList());
+  }
+
+  @PostMapping("/videos/jobs")
+  public Map<String, Object> enqueueVideo(
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
+    usage.assertWithinLimits(orgId);
+    if (!geminiVideo.configured()) {
+      throw new ResponseStatusException(
+          HttpStatus.FAILED_DEPENDENCY,
+          "GEMINI_API_KEY required for AI video generation — refusing to queue a fake job");
+    }
+    String script = str(body, "script", str(body, "prompt", ""));
+    if (script.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "script or prompt is required");
+    }
+    int duration = GeminiVideoClient.clampDuration(intVal(body.get("durationSec"), 8));
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("script", script);
+    input.put("prompt", script);
+    input.put("durationSec", duration);
+    input.put("aspectRatio", str(body, "aspectRatio", "9:16"));
+    input.put("propertyId", str(body, "propertyId", null));
+    input.put("campaignId", str(body, "campaignId", null));
+    input.put("headline", str(body, "headline", "Property short"));
+    input.put("primaryText", str(body, "primaryText", ""));
+    input.put("referenceImageUrl", str(body, "referenceImageUrl", str(body, "imageUrl", null)));
+    input.put("videoType", str(body, "videoType", "short_ad"));
+    input.put("ctaText", str(body, "ctaText", "Learn more"));
+    input.put("logoUrl", str(body, "logoUrl", null));
+    input.put("musicUrl", str(body, "musicUrl", null));
+    input.put("avatarVideoUrl", str(body, "avatarVideoUrl", null));
+    input.put("compose", body.get("compose"));
+    var job =
+        jobs.enqueue(
+            orgId,
+            userId,
+            "video_generate",
+            "gemini",
+            geminiVideo.model(),
+            str(body, "idempotencyKey", null),
+            mapper.writeValueAsString(input),
+            null);
+    return toJobMap(job);
+  }
+
+  @GetMapping("/videos/jobs/{jobId}")
+  public Map<String, Object> getVideoJob(@PathVariable String orgId, @PathVariable String jobId) {
+    return getJob(orgId, jobId);
+  }
+
+  /**
+   * FFmpeg final composition: property footage/base clip + optional avatar PiP, captions, logo,
+   * music, CTA. Does not invent output when ffmpeg or storage is missing.
+   */
+  @PostMapping("/videos/compose/jobs")
+  public Map<String, Object> enqueueCompose(
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
+    usage.assertWithinLimits(orgId);
+    if (!ffmpeg.available()) {
+      throw new ResponseStatusException(
+          HttpStatus.FAILED_DEPENDENCY, "ffmpeg not available for video composition");
+    }
+    String baseVideoUrl = str(body, "baseVideoUrl", "");
+    if (baseVideoUrl.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "baseVideoUrl is required");
+    }
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("baseVideoUrl", baseVideoUrl);
+    input.put("avatarVideoUrl", str(body, "avatarVideoUrl", null));
+    input.put("logoUrl", str(body, "logoUrl", null));
+    input.put("musicUrl", str(body, "musicUrl", null));
+    input.put("captionText", str(body, "captionText", str(body, "headline", "")));
+    input.put("ctaText", str(body, "ctaText", "Learn more"));
+    input.put("aspectRatio", str(body, "aspectRatio", "9:16"));
+    input.put("propertyId", str(body, "propertyId", null));
+    input.put("campaignId", str(body, "campaignId", null));
+    input.put("headline", str(body, "headline", "Composed video"));
+    var job =
+        jobs.enqueue(
+            orgId,
+            userId,
+            "video_compose",
+            "ffmpeg",
+            "compose",
+            str(body, "idempotencyKey", null),
+            mapper.writeValueAsString(input),
+            null);
+    return toJobMap(job);
+  }
+
+  @GetMapping("/creators")
+  public Map<String, Object> listCreators(@PathVariable String orgId) {
+    access.requireMembership(orgId);
+    return Map.of("items", creators.list(orgId, 50), "heygenConfigured", heygen.configured());
+  }
+
+  @PostMapping("/creators")
+  public Map<String, Object> createCreator(
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    boolean consent = Boolean.TRUE.equals(body.get("consentAccepted")) || isTruthy(body.get("consentAccepted"));
+    if (!consent) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Explicit likeness consent is required");
+    }
+    String name = str(body, "displayName", "");
+    if (name.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "displayName is required");
+    }
+    String refPath = str(body, "referenceMediaPath", null);
+    if (refPath != null && !refPath.isBlank() && !refPath.startsWith(orgId + "/")) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cross-tenant media path rejected");
+    }
+    var creator =
+        creators.create(
+            orgId,
+            userId,
+            name,
+            str(body, "profilePhotoUrl", null),
+            str(body, "referenceMediaUrl", null),
+            refPath,
+            str(body, "voiceId", null),
+            str(body, "language", "en"),
+            str(body, "description", null),
+            true,
+            str(
+                body,
+                "consentText",
+                "I confirm I own or have permission to use this likeness for AI avatar generation."));
+    users.audit(orgId, userId, "studio.creator.create", creator.id());
+    if (heygen.configured()
+        && (creator.referenceMediaUrl() != null || creator.profilePhotoUrl() != null)) {
+      Map<String, Object> input = Map.of("creatorId", creator.id());
+      var job =
+          jobs.enqueue(
+              orgId,
+              userId,
+              "avatar_create",
+              "heygen",
+              "photo_avatar",
+              "avatar-create-" + creator.id(),
+              mapper.writeValueAsString(input),
+              null);
+      return Map.of("creator", creator, "job", toJobMap(job));
+    }
+    return Map.of(
+        "creator",
+        creator,
+        "note",
+        heygen.configured()
+            ? "Creator saved — add a reference photo to provision the avatar"
+            : "Creator saved locally — set HEYGEN_API_KEY to provision avatars");
+  }
+
+  @PostMapping("/creators/{creatorId}/revoke")
+  public Map<String, Object> revokeCreator(
+      @PathVariable String orgId, @PathVariable String creatorId) {
+    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    var existing =
+        creators
+            .find(orgId, creatorId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Creator not found"));
+    String providerAvatarId = existing.providerAvatarId();
+    boolean remoteDeleted = false;
+    String remoteError = null;
+    if (heygen.configured() && providerAvatarId != null && !providerAvatarId.isBlank()) {
+      try {
+        remoteDeleted = heygen.deleteAvatar(providerAvatarId);
+      } catch (Exception e) {
+        remoteError = e.getMessage() == null ? "HeyGen delete failed" : e.getMessage();
+        log.warn(
+            "HeyGen remote avatar delete failed creatorId={} (details redacted)",
+            creatorId);
+      }
+    }
+    var revoked = creators.revoke(orgId, creatorId, userId);
+    creators.clearReferenceMedia(orgId, creatorId);
+    users.audit(
+        orgId,
+        userId,
+        "studio.creator.revoke",
+        creatorId
+            + " remoteDeleted="
+            + remoteDeleted
+            + (remoteError == null ? "" : " remoteError=yes"));
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("status", "revoked");
+    out.put("id", creatorId);
+    out.put("remoteDeleted", remoteDeleted);
+    out.put("consentPreserved", revoked.consentText() != null);
+    out.put("revokedAt", revoked.revokedAt() == null ? null : revoked.revokedAt().toString());
+    out.put("revokedBy", revoked.revokedBy());
+    if (remoteError != null) {
+      out.put("remoteDeleteWarning", "HeyGen remote delete failed — local revoke still applied");
+    }
+    return out;
+  }
+
+  @PostMapping("/creators/{creatorId}/videos/jobs")
+  public Map<String, Object> enqueueAvatarVideo(
+      @PathVariable String orgId,
+      @PathVariable String creatorId,
+      @RequestBody Map<String, Object> body)
+      throws Exception {
+    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    quotas.assertCanUseAi(orgId);
+    usage.assertWithinLimits(orgId);
+    if (!heygen.configured()) {
+      throw new ResponseStatusException(HttpStatus.FAILED_DEPENDENCY, "HEYGEN_API_KEY required");
+    }
+    var creator =
+        creators
+            .find(orgId, creatorId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Creator not found"));
+    if (!"ready".equals(creator.status())
+        && (creator.providerAvatarId() == null || creator.providerAvatarId().isBlank())) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "Creator avatar is not ready (status=" + creator.status() + ")");
+    }
+    String script = str(body, "script", "");
+    if (script.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "script is required");
+    }
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("creatorId", creatorId);
+    input.put("script", script);
+    input.put("aspectRatio", str(body, "aspectRatio", "9:16"));
+    input.put("propertyId", str(body, "propertyId", null));
+    input.put("campaignId", str(body, "campaignId", null));
+    var job =
+        jobs.enqueue(
+            orgId,
+            userId,
+            "avatar_video",
+            "heygen",
+            "avatar_video",
+            str(body, "idempotencyKey", null),
+            mapper.writeValueAsString(input),
+            null);
+    return toJobMap(job);
+  }
+
+  private static boolean isTruthy(Object v) {
+    if (v instanceof Boolean b) return b;
+    if (v == null) return false;
+    String s = String.valueOf(v).trim().toLowerCase();
+    return s.equals("true") || s.equals("1") || s.equals("yes");
   }
 
   private Map<String, Object> toJobMap(AiJobStore.AiJob job) {

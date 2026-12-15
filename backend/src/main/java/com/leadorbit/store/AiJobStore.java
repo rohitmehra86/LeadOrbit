@@ -53,21 +53,30 @@ public class AiJobStore {
       }
     }
     String id = UUID.randomUUID().toString();
-    jdbc.update(
-        """
-        INSERT INTO lo_ai_jobs
-          (id, org_id, user_id, job_type, status, provider, model, idempotency_key, input_json, asset_id, progress)
-        VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, 0)
-        """,
-        id,
-        orgId,
-        userId,
-        jobType,
-        provider,
-        model,
-        blankToNull(idempotencyKey),
-        inputJson == null ? "{}" : inputJson,
-        blankToNull(assetId));
+    try {
+      jdbc.update(
+          """
+          INSERT INTO lo_ai_jobs
+            (id, org_id, user_id, job_type, status, provider, model, idempotency_key, input_json, asset_id, progress)
+          VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, 0)
+          """,
+          id,
+          orgId,
+          userId,
+          jobType,
+          provider,
+          model,
+          blankToNull(idempotencyKey),
+          inputJson == null ? "{}" : inputJson,
+          blankToNull(assetId));
+    } catch (org.springframework.dao.DuplicateKeyException dup) {
+      // Concurrent enqueue with the same idempotency key — return the winner.
+      if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+        return findByIdempotency(orgId, idempotencyKey)
+            .orElseThrow(() -> dup);
+      }
+      throw dup;
+    }
     return find(orgId, id).orElseThrow();
   }
 
@@ -128,16 +137,51 @@ public class AiJobStore {
             """,
             (rs, i) -> map(rs),
             batch);
+    List<AiJob> claimed = new java.util.ArrayList<>();
     for (AiJob j : queued) {
-      jdbc.update(
-          """
-          UPDATE lo_ai_jobs SET status = 'processing', started_at = now(), attempts = attempts + 1,
-            progress = 10, updated_at = now()
-          WHERE id = ? AND status = 'queued'
-          """,
-          j.id());
+      int n =
+          jdbc.update(
+              """
+              UPDATE lo_ai_jobs SET status = 'processing', started_at = now(), attempts = attempts + 1,
+                progress = 10, updated_at = now()
+              WHERE id = ? AND status = 'queued'
+              """,
+              j.id());
+      if (n == 1) {
+        claimed.add(j);
+      }
     }
-    return queued;
+    return claimed;
+  }
+
+  /** Re-queue jobs stuck in {@code processing} (crash recovery). Does not invent results. */
+  public int recoverStuckProcessing(java.time.Duration olderThan) {
+    long cutoff = System.currentTimeMillis() - Math.max(60_000L, olderThan.toMillis());
+    return jdbc.update(
+        """
+        UPDATE lo_ai_jobs
+        SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
+            error_message = COALESCE(error_message, 'Recovered stuck processing job'),
+            updated_at = now()
+        WHERE status = 'processing'
+          AND started_at IS NOT NULL
+          AND started_at < ?
+        """,
+        new java.sql.Timestamp(cutoff));
+  }
+
+  public Optional<AiJob> findAny(String id) {
+    List<AiJob> rows =
+        jdbc.query(
+            """
+            SELECT id, org_id, user_id, job_type, status, provider, model, idempotency_key, input_json,
+                   result_json, error_message, progress, attempts, max_attempts, asset_id,
+                   created_at, started_at, completed_at
+            FROM lo_ai_jobs WHERE id = ?
+            """,
+            (rs, i) -> map(rs),
+            id);
+    return rows.stream().findFirst();
   }
 
   public void markProgress(String id, int progress) {
@@ -145,12 +189,29 @@ public class AiJobStore {
         "UPDATE lo_ai_jobs SET progress = ?, updated_at = now() WHERE id = ?", progress, id);
   }
 
-  public void markCompleted(String id, String resultJson) {
+  /**
+   * Completes only while still {@code processing}. Returns false if webhook/poll already finished
+   * the job (prevents duplicate assets / paid-side effects).
+   */
+  public boolean markCompleted(String id, String resultJson) {
+    int n =
+        jdbc.update(
+            """
+            UPDATE lo_ai_jobs SET status = 'completed', result_json = ?, progress = 100,
+              completed_at = now(), updated_at = now(), error_message = NULL
+            WHERE id = ? AND status = 'processing'
+            """,
+            resultJson,
+            id);
+    return n == 1;
+  }
+
+  /** Store mid-flight provider ids without inventing a completed result. */
+  public void markPartialResult(String id, String resultJson) {
     jdbc.update(
         """
-        UPDATE lo_ai_jobs SET status = 'completed', result_json = ?, progress = 100,
-          completed_at = now(), updated_at = now(), error_message = NULL
-        WHERE id = ?
+        UPDATE lo_ai_jobs SET result_json = ?, updated_at = now()
+        WHERE id = ? AND status = 'processing'
         """,
         resultJson,
         id);
@@ -162,7 +223,7 @@ public class AiJobStore {
         UPDATE lo_ai_jobs SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
           error_message = ?, progress = CASE WHEN attempts >= max_attempts THEN 100 ELSE progress END,
           updated_at = now()
-        WHERE id = ?
+        WHERE id = ? AND status IN ('processing', 'queued')
         """,
         error,
         id);
