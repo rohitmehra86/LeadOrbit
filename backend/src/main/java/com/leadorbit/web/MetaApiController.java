@@ -292,6 +292,15 @@ public class MetaApiController {
           igError = e.getMessage() == null ? "Instagram lookup failed" : e.getMessage();
           ig = List.of();
         }
+        if (ig.isEmpty()) {
+          java.util.Set<String> granted = java.util.Set.of();
+          try {
+            granted = graph.listGrantedScopes(metaProps.appId(), metaProps.appSecret(), token);
+          } catch (Exception ignored) {
+            // Unknown scopes — fall back to the Graph error (if any).
+          }
+          igError = MetaOAuthService.instagramLookupProblem(granted, igError);
+        }
       }
       Map<String, Object> body = new HashMap<>();
       body.put("pixels", pixels);

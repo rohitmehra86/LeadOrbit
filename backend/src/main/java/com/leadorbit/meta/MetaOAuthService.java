@@ -20,7 +20,28 @@ public class MetaOAuthService {
           "pages_manage_ads",
           "pages_manage_metadata",
           "business_management",
-          "leads_retrieval");
+          "leads_retrieval",
+          "instagram_basic");
+
+  /** Needed to read a Page's linked Instagram account (and so to publish on Instagram). */
+  public static final String INSTAGRAM_PERMISSION = "instagram_basic";
+
+  /**
+   * Explains why no Instagram account could be offered for a Page, or null when there is nothing
+   * to explain. A missing {@code instagram_basic} grant wins over the raw Graph error: without it
+   * Meta either errors or silently omits the linked account, and the fix is in the Login config.
+   *
+   * @param granted scopes from debug_token; empty when unknown
+   * @param graphError the Graph lookup error, or null if the lookup succeeded
+   */
+  public static String instagramLookupProblem(java.util.Set<String> granted, String graphError) {
+    if (granted != null && !granted.isEmpty() && !granted.contains(INSTAGRAM_PERMISSION)) {
+      return "Meta login is missing the instagram_basic permission. Add instagram_basic (and the"
+          + " Instagram accounts asset) to your Facebook Login for Business configuration, then"
+          + " reconnect Meta and tick your Instagram account.";
+    }
+    return graphError;
+  }
 
   /** Permissions required specifically for Page leadgen subscribed_apps. */
   public static final List<String> LEADGEN_SUBSCRIPTION_PERMISSIONS =

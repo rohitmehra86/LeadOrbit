@@ -85,6 +85,7 @@ Listed in Java for documentation; **Login config + App Review** must actually gr
 - `pages_show_list`, `pages_read_engagement`, `pages_manage_ads`, `pages_manage_metadata`
 - `business_management`
 - `leads_retrieval`
+- `instagram_basic` — reads the Page's linked Instagram account so ads also run on Instagram. Also tick the **Instagram accounts** asset in the Login config. Without it the Connect screen shows "Meta login is missing the instagram_basic permission".
 
 Leadgen Page subscription also requires runtime-granted `pages_manage_metadata`, `pages_show_list`, and `leads_retrieval`. See [`META_LEADGEN_SUBSCRIPTION.md`](./META_LEADGEN_SUBSCRIPTION.md).
 

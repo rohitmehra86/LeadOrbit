@@ -127,7 +127,8 @@ public class MetaGraphClient {
             + encode(Map.of("fields", "instagram_business_account{id,username}"));
     JsonNode root = getAuthed(url, accessToken);
     if (root.has("error")) {
-      return Optional.empty();
+      // Surface the reason (usually a missing instagram_basic grant) instead of "not linked".
+      throw new IllegalStateException(formatMetaError(pageId.trim(), root.path("error")));
     }
     JsonNode ig = root.path("instagram_business_account");
     String id = textOrNull(ig.path("id"));

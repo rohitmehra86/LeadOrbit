@@ -553,7 +553,7 @@ function MetaPageInner() {
             </select>
             {instagramError && pageId && !dependentLoading ? (
               <p className="mt-1 text-xs text-ink/70">
-                Instagram lookup skipped — you can still save without it. {instagramError}
+                Instagram unavailable — you can still save (ads will run on Facebook only). {instagramError}
               </p>
             ) : pageId && !dependentLoading && instagram.length === 0 ? (
               <p className="mt-1 text-xs text-ink/70">
