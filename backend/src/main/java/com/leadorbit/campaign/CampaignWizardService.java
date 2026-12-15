@@ -2,6 +2,7 @@ package com.leadorbit.campaign;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.billing.QuotaService;
+import com.leadorbit.media.StudioWizardBridge;
 import com.leadorbit.meta.CreativeTemplates;
 import com.leadorbit.meta.MetaLaunchService;
 import com.leadorbit.meta.MetaTargetingAdapter;
@@ -30,6 +31,7 @@ public class CampaignWizardService {
   private final UserStore users;
   private final JdbcTemplate jdbc;
   private final ObjectMapper mapper;
+  private final StudioWizardBridge studioWizardBridge;
 
   public CampaignWizardService(
       OrgAccessService access,
@@ -38,7 +40,8 @@ public class CampaignWizardService {
       MetaTargetingAdapter targetingAdapter,
       UserStore users,
       JdbcTemplate jdbc,
-      ObjectMapper mapper) {
+      ObjectMapper mapper,
+      StudioWizardBridge studioWizardBridge) {
     this.access = access;
     this.quotas = quotas;
     this.launch = launch;
@@ -46,6 +49,7 @@ public class CampaignWizardService {
     this.users = users;
     this.jdbc = jdbc;
     this.mapper = mapper;
+    this.studioWizardBridge = studioWizardBridge;
   }
 
   /** Per-type ad facts shared by headline, copy and estimate. Mirrors describeProperty() in the frontend. */
@@ -756,6 +760,22 @@ public class CampaignWizardService {
     if (creative != null && "upload".equals(str(creative.get("mode"), ""))) {
       String mediaType = str(creative.get("mediaType"), "");
       String mediaId = str(creative.get("mediaId"), "");
+      // Optional: approved Creative Studio asset → import into lo_media_assets, then reuse
+      // the existing MetaLaunchService creativeMediaId path (no duplicate Meta publisher).
+      String studioAssetId = str(creative.get("studioAssetId"), "");
+      if (mediaId.isBlank() && !studioAssetId.isBlank()) {
+        try {
+          var imported = studioWizardBridge.importApprovedAsset(orgId, userId, studioAssetId);
+          mediaId = imported.id();
+          mediaType = imported.kind();
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+          throw e;
+        } catch (Exception e) {
+          throw new org.springframework.web.server.ResponseStatusException(
+              org.springframework.http.HttpStatus.BAD_GATEWAY,
+              "Could not import Studio asset for Wizard publish");
+        }
+      }
       if (!mediaId.isBlank()) {
         if (!"image".equals(mediaType) && !"video".equals(mediaType)) {
           throw new org.springframework.web.server.ResponseStatusException(
