@@ -478,6 +478,10 @@ CREATE TABLE IF NOT EXISTS lo_creative_assets (
   call_to_action VARCHAR(64),
   image_url VARCHAR(2048),
   image_storage_path VARCHAR(1024),
+  media_kind VARCHAR(32) DEFAULT 'image' NOT NULL,
+  video_url VARCHAR(2048),
+  duration_sec INT,
+  meta_json CLOB DEFAULT '{}' NOT NULL,
   source VARCHAR(64),
   status VARCHAR(32) DEFAULT 'draft' NOT NULL,
   approved_at TIMESTAMP,
@@ -521,6 +525,37 @@ ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS feature VARCHAR(64);
 ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS campaign_id VARCHAR(64);
 ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS estimated_cost_usd DECIMAL(12,6);
 ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS image_ops INT DEFAULT 0 NOT NULL;
+
+ALTER TABLE lo_creative_assets ADD COLUMN IF NOT EXISTS media_kind VARCHAR(32) DEFAULT 'image' NOT NULL;
+ALTER TABLE lo_creative_assets ADD COLUMN IF NOT EXISTS video_url VARCHAR(2048);
+ALTER TABLE lo_creative_assets ADD COLUMN IF NOT EXISTS duration_sec INT;
+ALTER TABLE lo_creative_assets ADD COLUMN IF NOT EXISTS meta_json CLOB DEFAULT '{}' NOT NULL;
+ALTER TABLE lo_ai_usage ADD COLUMN IF NOT EXISTS video_ops INT DEFAULT 0 NOT NULL;
+ALTER TABLE lo_ai_usage_limits ADD COLUMN IF NOT EXISTS monthly_video_limit INT DEFAULT 10 NOT NULL;
+
+CREATE TABLE IF NOT EXISTS lo_ai_creators (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  display_name VARCHAR(255) NOT NULL,
+  profile_photo_url VARCHAR(2048),
+  reference_media_url VARCHAR(2048),
+  reference_media_path VARCHAR(1024),
+  voice_id VARCHAR(128),
+  language VARCHAR(16) DEFAULT 'en' NOT NULL,
+  description CLOB,
+  provider VARCHAR(64) DEFAULT 'heygen' NOT NULL,
+  provider_avatar_id VARCHAR(255),
+  status VARCHAR(32) DEFAULT 'draft' NOT NULL,
+  consent_accepted BOOLEAN DEFAULT FALSE NOT NULL,
+  consent_text CLOB,
+  consent_at TIMESTAMP,
+  consent_by VARCHAR(64),
+  error_message CLOB,
+  created_by VARCHAR(64),
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
 
 CREATE TABLE IF NOT EXISTS lo_ai_model_capabilities (
   id VARCHAR(64) PRIMARY KEY,
