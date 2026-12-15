@@ -43,10 +43,11 @@ FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
 ARG NODE_VERSION=22.14.0
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends curl ca-certificates xz-utils \
+  && apt-get install -y --no-install-recommends curl ca-certificates xz-utils ffmpeg \
   && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
     | tar -xJ -C /usr/local --strip-components=1 \
   && node -v && npm -v \
+  && ffmpeg -version >/dev/null \
   && rm -rf /var/lib/apt/lists/* \
   && useradd -r -u 10001 appuser
 
