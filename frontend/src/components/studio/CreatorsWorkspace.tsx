@@ -47,7 +47,7 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
     if (!job || !token) return;
     if (job.status === "completed" || job.status === "failed") return;
     const t = setInterval(() => {
-      api<AiJob>(`/api/v1/orgs/${orgId}/creative-studio/images/jobs/${job.id}`, { token })
+      api<AiJob>(`/api/v1/orgs/${orgId}/creative-studio/videos/jobs/${job.id}`, { token })
         .then((j) => {
           setJob(j);
           if (j.status === "completed") {

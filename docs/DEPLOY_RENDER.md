@@ -61,11 +61,15 @@ Render free apps sleep; the first request after idle can fail until the DB pool 
 | `META_WEBHOOK_VERIFY_TOKEN` | Leadgen hub verify |
 | `META_GRAPH_API_VERSION` | Optional (default `v21.0`) |
 | `OPENAI_API_KEY` | Optional platform image/copy fallback; org BYOK preferred for Creative Studio images |
+| `OPENAI_IMAGE_MODEL` | Optional (default `gpt-image-2.5-sunburst`). `gpt-image-1` shut down 23 Oct 2026. |
 | `GEMINI_API_KEY` | **Required for Creative Studio Videos** — Gemini Omni Flash (`gemini-omni-1.2-flash`) via Interactions API. Never invent completed videos without this key. |
 | `GEMINI_VIDEO_MODEL` | Optional (default `gemini-omni-1.2-flash`). Veo 3.1 Preview models were shut down on the Gemini API. |
-| `HEYGEN_API_KEY` | Optional — AI Creator avatar provisioning / presenter videos |
+| `HEYGEN_API_KEY` | Optional — AI Creator avatar provisioning / presenter videos (HeyGen **v3** APIs) |
+| `FFMPEG_PATH` | Optional (default `ffmpeg`) — final composition (captions/CTA/logo/avatar PiP/music) |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Required to persist generated videos/images to Storage |
 | `SUPABASE_STORAGE_BUCKET` | Default `leadorbit-media` |
+
+**Do not set `FAL_KEY`** — fal.ai was removed from Creative Studio.
 
 See [`docs/META_INTEGRATION.md`](./META_INTEGRATION.md) for the customer-owned Ad Account model.
 | `SUPABASE_ANON_KEY` | Project metadata / client publishable key (not for video uploads) |

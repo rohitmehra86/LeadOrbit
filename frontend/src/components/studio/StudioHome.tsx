@@ -128,6 +128,16 @@ export function StudioHome({
             >
               Avatars {overview.providers.heygenConfigured ? "ready (HeyGen)" : "needs HEYGEN_API_KEY"}
             </span>
+            <span className="text-ink/20">·</span>
+            <span
+              className={
+                overview.providers.ffmpegConfigured
+                  ? "font-semibold text-signal-dim"
+                  : "text-ink-mute"
+              }
+            >
+              Compose {overview.providers.ffmpegConfigured ? "ready (FFmpeg)" : "ffmpeg missing"}
+            </span>
           </div>
         ) : null}
       </div>
