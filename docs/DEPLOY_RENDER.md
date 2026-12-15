@@ -67,11 +67,16 @@ Render free apps sleep; the first request after idle can fail until the DB pool 
 | `HEYGEN_API_KEY` | Optional — AI Creator avatar provisioning / presenter videos (HeyGen **v3** APIs) |
 | `HEYGEN_WEBHOOK_SECRET` | Optional — HMAC secret for `POST /api/v1/webhooks/heygen` (polling remains the fallback) |
 | `FFMPEG_PATH` | Optional (default `ffmpeg`) — final composition (captions/CTA/logo/avatar PiP/music). Ensure `ffmpeg` is on the Render image PATH. |
+| `AI_COMPOSE_CONCURRENCY` | Optional (default `1`) — max parallel FFmpeg compose jobs on the dedicated in-process worker |
+| `AI_COMPOSE_POLL_MS` | Optional (default `4000`) — compose reclaim poll interval |
+| `AI_COMPOSE_HEARTBEAT_MS` | Optional (default `10000`) — compose progress heartbeat |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | Required to persist generated videos/images to Storage (service role / `sb_secret_`, not publishable) |
 | `SUPABASE_STORAGE_BUCKET` | Default `leadorbit-media` — must be **private** |
 | `LEADORBIT_SUPABASE_PREFER_SIGNED_URLS` | Default `true` — uploads fail closed if signed URL cannot be minted |
 
 **Do not set `FAL_KEY`** — fal.ai was removed from Creative Studio.
+
+**Video compose hosting:** Free Render web services hibernate and do **not** support a separate Background Worker. See [`docs/creative-studio-video-compose-worker.md`](./creative-studio-video-compose-worker.md) for the in-process worker behavior and the **paid plan** change required for production-grade isolation.
 
 See [`docs/META_INTEGRATION.md`](./META_INTEGRATION.md) for the customer-owned Ad Account model.
 | `SUPABASE_ANON_KEY` | Project metadata / client publishable key (not for video uploads) |
