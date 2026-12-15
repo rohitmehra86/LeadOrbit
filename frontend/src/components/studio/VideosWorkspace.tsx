@@ -12,7 +12,7 @@ type Props = {
   token: string;
   properties: Property[];
   campaigns: Campaign[];
-  falConfigured: boolean | null;
+  geminiConfigured: boolean | null;
   onAssetCreated?: () => void;
 };
 
@@ -21,16 +21,17 @@ export function VideosWorkspace({
   token,
   properties,
   campaigns,
-  falConfigured,
+  geminiConfigured,
   onAssetCreated,
 }: Props) {
   const [propertyId, setPropertyId] = useState("");
   const [campaignId, setCampaignId] = useState("");
   const [videoType, setVideoType] = useState("short_ad");
   const [language, setLanguage] = useState("en");
-  const [durationSec, setDurationSec] = useState(15);
+  const [durationSec, setDurationSec] = useState(8);
   const [aspectRatio, setAspectRatio] = useState("9:16");
   const [script, setScript] = useState("");
+  const [referenceImageUrl, setReferenceImageUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -133,13 +134,17 @@ export function VideosWorkspace({
           campaignId: campaignId || undefined,
           headline: property?.name || "Property short",
           primaryText: script.slice(0, 200),
+          referenceImageUrl:
+            videoType === "image_to_video" || referenceImageUrl
+              ? referenceImageUrl || undefined
+              : undefined,
           videoType,
           language,
           idempotencyKey: `${orgId}-vid-${Date.now()}`,
         },
       });
       setJob(j);
-      setNote("Video job queued — processing in the background (do not leave fabricated progress).");
+      setNote("Video job queued — Gemini Omni runs asynchronously; no fabricated progress.");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not queue video job");
     } finally {
@@ -149,12 +154,12 @@ export function VideosWorkspace({
 
   return (
     <div className="space-y-4">
-      {falConfigured === false ? (
+      {geminiConfigured === false ? (
         <div className="panel space-y-2 p-4">
           <p className="font-semibold">Video provider not configured</p>
           <p className="text-sm text-ink-mute">
-            Set <code className="rounded bg-mist px-1">FAL_KEY</code> on the server for Kling shorts
-            (10–20s). Jobs will not invent completed videos.
+            Set <code className="rounded bg-mist px-1">GEMINI_API_KEY</code> on the server for Gemini
+            Omni Flash shorts (4–15s). Jobs refuse to invent completed videos without credentials.
           </p>
         </div>
       ) : null}
@@ -244,9 +249,10 @@ export function VideosWorkspace({
                 value={durationSec}
                 onChange={(e) => setDurationSec(Number(e.target.value))}
               >
+                <option value={4}>4s</option>
+                <option value={8}>8s</option>
                 <option value={10}>10s</option>
                 <option value={15}>15s</option>
-                <option value={20}>20s</option>
               </select>
             </div>
           </div>
@@ -261,9 +267,20 @@ export function VideosWorkspace({
               onChange={(e) => setAspectRatio(e.target.value)}
             >
               <option value="9:16">9:16 Reels / Stories</option>
-              <option value="1:1">1:1 Feed</option>
               <option value="16:9">16:9 Landscape</option>
             </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="v-ref">
+              Reference image URL (image-to-video)
+            </label>
+            <input
+              id="v-ref"
+              className="field text-xs"
+              placeholder="https://… property photo (optional)"
+              value={referenceImageUrl}
+              onChange={(e) => setReferenceImageUrl(e.target.value)}
+            />
           </div>
           <button
             type="button"
@@ -276,7 +293,7 @@ export function VideosWorkspace({
           <button
             type="button"
             className="btn-signal w-full"
-            disabled={busy || falConfigured === false}
+            disabled={busy || geminiConfigured === false}
             onClick={() => void enqueueVideo()}
           >
             {busy ? "Working…" : "Generate video"}
