@@ -6,6 +6,7 @@ import com.leadorbit.ai.GeminiVideoClient;
 import com.leadorbit.ai.HeyGenClient;
 import com.leadorbit.ai.ProviderAiGateway;
 import com.leadorbit.billing.QuotaService;
+import com.leadorbit.media.FfmpegVideoComposer;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.AiCreatorStore;
 import com.leadorbit.store.AiJobStore;
@@ -28,6 +29,7 @@ public class CreativeStudioApiController {
   private final ProviderAiGateway gateway;
   private final GeminiVideoClient geminiVideo;
   private final HeyGenClient heygen;
+  private final FfmpegVideoComposer ffmpeg;
   private final CreativeAssetStore assets;
   private final AiCreatorStore creators;
   private final AiJobStore jobs;
@@ -41,6 +43,7 @@ public class CreativeStudioApiController {
       ProviderAiGateway gateway,
       GeminiVideoClient geminiVideo,
       HeyGenClient heygen,
+      FfmpegVideoComposer ffmpeg,
       CreativeAssetStore assets,
       AiCreatorStore creators,
       AiJobStore jobs,
@@ -52,6 +55,7 @@ public class CreativeStudioApiController {
     this.gateway = gateway;
     this.geminiVideo = geminiVideo;
     this.heygen = heygen;
+    this.ffmpeg = ffmpeg;
     this.assets = assets;
     this.creators = creators;
     this.jobs = jobs;
@@ -68,13 +72,13 @@ public class CreativeStudioApiController {
     out.put("pendingApprovals", assets.listFiltered(orgId, null, null, null, "draft", 8));
     out.put("recentJobs", jobs.listForOrg(orgId, 8).stream().map(this::toJobMap).toList());
     out.put("creators", creators.list(orgId, 8));
-    out.put(
-        "providers",
-        Map.of(
-            "openaiConfigured", aiConfig.hasAnyConfiguration(orgId, userId),
-            "geminiVideoConfigured", geminiVideo.configured(),
-            "geminiVideoModel", geminiVideo.model(),
-            "heygenConfigured", heygen.configured()));
+    Map<String, Object> providers = new LinkedHashMap<>();
+    providers.put("openaiConfigured", aiConfig.hasAnyConfiguration(orgId, userId));
+    providers.put("geminiVideoConfigured", geminiVideo.configured());
+    providers.put("geminiVideoModel", geminiVideo.model());
+    providers.put("heygenConfigured", heygen.configured());
+    providers.put("ffmpegConfigured", ffmpeg.available());
+    out.put("providers", providers);
     out.put("usage", usage.orgReport(orgId));
     return out;
   }
@@ -365,6 +369,12 @@ public class CreativeStudioApiController {
     input.put("headline", str(body, "headline", "Property short"));
     input.put("primaryText", str(body, "primaryText", ""));
     input.put("referenceImageUrl", str(body, "referenceImageUrl", str(body, "imageUrl", null)));
+    input.put("videoType", str(body, "videoType", "short_ad"));
+    input.put("ctaText", str(body, "ctaText", "Learn more"));
+    input.put("logoUrl", str(body, "logoUrl", null));
+    input.put("musicUrl", str(body, "musicUrl", null));
+    input.put("avatarVideoUrl", str(body, "avatarVideoUrl", null));
+    input.put("compose", body.get("compose"));
     var job =
         jobs.enqueue(
             orgId,
@@ -381,6 +391,48 @@ public class CreativeStudioApiController {
   @GetMapping("/videos/jobs/{jobId}")
   public Map<String, Object> getVideoJob(@PathVariable String orgId, @PathVariable String jobId) {
     return getJob(orgId, jobId);
+  }
+
+  /**
+   * FFmpeg final composition: property footage/base clip + optional avatar PiP, captions, logo,
+   * music, CTA. Does not invent output when ffmpeg or storage is missing.
+   */
+  @PostMapping("/videos/compose/jobs")
+  public Map<String, Object> enqueueCompose(
+      @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
+    String userId = access.requireMembership(orgId);
+    quotas.assertCanUseAi(orgId);
+    usage.assertWithinLimits(orgId);
+    if (!ffmpeg.available()) {
+      throw new ResponseStatusException(
+          HttpStatus.FAILED_DEPENDENCY, "ffmpeg not available for video composition");
+    }
+    String baseVideoUrl = str(body, "baseVideoUrl", "");
+    if (baseVideoUrl.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "baseVideoUrl is required");
+    }
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("baseVideoUrl", baseVideoUrl);
+    input.put("avatarVideoUrl", str(body, "avatarVideoUrl", null));
+    input.put("logoUrl", str(body, "logoUrl", null));
+    input.put("musicUrl", str(body, "musicUrl", null));
+    input.put("captionText", str(body, "captionText", str(body, "headline", "")));
+    input.put("ctaText", str(body, "ctaText", "Learn more"));
+    input.put("aspectRatio", str(body, "aspectRatio", "9:16"));
+    input.put("propertyId", str(body, "propertyId", null));
+    input.put("campaignId", str(body, "campaignId", null));
+    input.put("headline", str(body, "headline", "Composed video"));
+    var job =
+        jobs.enqueue(
+            orgId,
+            userId,
+            "video_compose",
+            "ffmpeg",
+            "compose",
+            str(body, "idempotencyKey", null),
+            mapper.writeValueAsString(input),
+            null);
+    return toJobMap(job);
   }
 
   @GetMapping("/creators")

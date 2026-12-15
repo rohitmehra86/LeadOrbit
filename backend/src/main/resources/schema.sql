@@ -577,5 +577,7 @@ MERGE INTO lo_ai_model_capabilities
 VALUES
   ('cap_openai_gpt4omini', 'openai', 'gpt-4o-mini', 'GPT-4o mini', TRUE, TRUE, FALSE, FALSE, TRUE),
   ('cap_openai_gpt4o', 'openai', 'gpt-4o', 'GPT-4o', TRUE, TRUE, FALSE, FALSE, TRUE),
-  ('cap_openai_gptimage1', 'openai', 'gpt-image-1', 'GPT Image 1', FALSE, FALSE, TRUE, TRUE, FALSE),
+  ('cap_openai_gptimage1', 'openai', 'gpt-image-1', 'GPT Image 1 (retired)', FALSE, FALSE, TRUE, TRUE, FALSE),
+  ('cap_openai_gptimage25_sunburst', 'openai', 'gpt-image-2.5-sunburst', 'GPT Image 2.5 Sunburst', FALSE, FALSE, TRUE, TRUE, FALSE),
+  ('cap_openai_gptimage25_flare', 'openai', 'gpt-image-2.5-flare', 'GPT Image 2.5 Flare', FALSE, FALSE, TRUE, TRUE, FALSE),
   ('cap_openrouter_gpt4omini', 'openrouter', 'openai/gpt-4o-mini', 'OpenRouter - GPT-4o mini', TRUE, TRUE, FALSE, FALSE, TRUE);

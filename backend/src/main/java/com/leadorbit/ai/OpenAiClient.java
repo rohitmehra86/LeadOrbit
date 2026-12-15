@@ -29,7 +29,7 @@ public class OpenAiClient {
       ObjectMapper mapper,
       @Value("${leadorbit.openai.api-key:}") String apiKey,
       @Value("${leadorbit.openai.model:gpt-4o-mini}") String chatModel,
-      @Value("${leadorbit.openai.image-model:gpt-image-1}") String imageModel) {
+      @Value("${leadorbit.openai.image-model:gpt-image-2.5-sunburst}") String imageModel) {
     this.mapper = mapper;
     this.apiKey = apiKey == null ? "" : apiKey.trim();
     this.chatModel = chatModel;
