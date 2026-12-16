@@ -230,7 +230,9 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
         token,
         body: {},
       });
-      setNote("Creator consent revoked");
+      setNote(
+        "Creator consent revoked. To use this likeness again: Upload reference → check consent → Create AI Creator (a new record).",
+      );
       if (selectedId === id) setSelectedId("");
       await reload();
     } catch (err) {
@@ -285,6 +287,12 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
   const property = properties.find((p) => p.id === propertyId);
   const selected = items.find((c) => c.id === selectedId);
   const canProvision = !!selected && creatorNeedsProvision(selected);
+  const activeCreators = items.filter((c) => c.status !== "revoked");
+  const revokedCreators = items.filter((c) => c.status === "revoked");
+  const recreateSteps =
+    heygenConfigured !== false &&
+    (fileChosen || !!displayName.trim() || revokedCreators.length > 0) &&
+    !photoUrl;
 
   return (
     <div className="space-y-4">
@@ -301,6 +309,27 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
       {error ? <ErrorBanner message={error} /> : null}
       {note ? (
         <p className="rounded-xl bg-mist/80 px-4 py-2 text-sm font-semibold text-signal-dim">{note}</p>
+      ) : null}
+      {recreateSteps ? (
+        <div className="rounded-xl border border-signal/30 bg-signal/5 px-4 py-3 text-sm text-ink">
+          <p className="font-semibold text-signal-dim">Finish these steps to create an AI Creator</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-ink-mute">
+            <li>
+              Click <span className="font-semibold text-ink">Upload reference</span>
+              {fileChosen ? " (file is selected but not uploaded yet)" : ""}
+            </li>
+            <li>Tick the likeness consent checkbox</li>
+            <li>
+              Click <span className="font-semibold text-ink">Create AI Creator</span>
+            </li>
+          </ol>
+          {revokedCreators.length > 0 ? (
+            <p className="mt-2 text-xs text-ink-mute">
+              Revoked creators cannot be re-used. Create a new record with fresh consent (same name is
+              fine).
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -392,9 +421,9 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
 
         <section className="panel space-y-3 p-4">
           <h3 className="font-display text-base font-semibold">Registered creators</h3>
-          {items.length ? (
+          {activeCreators.length ? (
             <ul className="space-y-2">
-              {items.map((c) => (
+              {activeCreators.map((c) => (
                 <li
                   key={c.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink/10 px-3 py-2 text-sm"
@@ -422,22 +451,37 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
                       {creatorNeedsProvision(c) ? " · needs photo/provision" : ""}
                     </span>
                   </button>
-                  {c.status !== "revoked" ? (
-                    <button
-                      type="button"
-                      className="text-xs font-semibold text-danger"
-                      disabled={busy}
-                      onClick={() => void revoke(c.id)}
-                    >
-                      Revoke
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-danger"
+                    disabled={busy}
+                    onClick={() => void revoke(c.id)}
+                  >
+                    Revoke
+                  </button>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-ink-mute">No creators registered for this organisation.</p>
+            <p className="text-sm text-ink-mute">
+              No active creators. Complete the form on the left to register one.
+            </p>
           )}
+          {revokedCreators.length ? (
+            <div className="space-y-2 border-t border-ink/10 pt-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ink-mute">Revoked</p>
+              <ul className="space-y-1">
+                {revokedCreators.map((c) => (
+                  <li key={c.id} className="rounded-lg bg-mist/60 px-3 py-2 text-sm text-ink-mute">
+                    <span className="font-semibold text-ink">{c.displayName}</span>
+                    <span className="block text-xs">
+                      revoked{c.language ? ` · ${c.language}` : ""} — create a new creator to continue
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </section>
       </div>
 
@@ -450,9 +494,7 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
             onChange={(e) => setSelectedId(e.target.value)}
           >
             <option value="">Select creator</option>
-            {items
-              .filter((c) => c.status !== "revoked")
-              .map((c) => (
+            {activeCreators.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.displayName} ({c.status})
                 </option>
