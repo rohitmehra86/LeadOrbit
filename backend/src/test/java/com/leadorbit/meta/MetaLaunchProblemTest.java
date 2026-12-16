@@ -63,4 +63,56 @@ class MetaLaunchProblemTest {
     assertThat(withAreas).contains("custom_locations").doesNotContain("countries");
     assertThat(MetaLaunchService.buildTargetingJson(Map.of(), "IN", true)).contains("\"countries\":[\"IN\"]");
   }
+  @Test
+  void personalWhatsAppNumberGetsItsOwnFix() throws Exception {
+    // The exact error Meta returned for a Page linked to a personal WhatsApp number.
+    var err =
+        new ObjectMapper()
+            .readTree(
+                """
+                {"message":"Invalid parameter","code":100,"error_subcode":2446885,
+                 "error_user_title":"Page with WhatsApp business account required",
+                 "error_user_msg":"The WhatsApp number linked to your Page is a personal account. You must connect a WhatsApp Business account to drive traffic to WhatsApp."}
+                """);
+    String raw = MetaGraphClient.formatMetaError("act_4562578287338932/adsets", err);
+    MetaLaunchProblem p = MetaLaunchProblem.from(new IllegalStateException(raw));
+    assertThat(p.fix()).isEqualTo("whatsapp_business");
+    assertThat(p.getMessage())
+        .contains("personal WhatsApp number")
+        .contains("Nothing was created")
+        .doesNotContain("act_");
+    assertThat(p.technical()).contains("subcode=2446885");
+  }
+
+  @Test
+  void otherWhatsAppAndInstantFormErrorsPointToTheRightFix() {
+    assertThat(
+            MetaLaunchProblem.from(
+                    new IllegalStateException("Meta act_1/adsets: No WhatsApp number linked (code=100)"))
+                .fix())
+        .isEqualTo("whatsapp");
+    MetaLaunchProblem terms =
+        MetaLaunchProblem.from(
+            new IllegalStateException(
+                "Meta 123/leadgen_forms: You must accept the Lead Ads Terms of Service (code=100)"));
+    assertThat(terms.fix()).isEqualTo("lead_terms");
+    assertThat(terms.getMessage()).startsWith("Accept Meta's Lead Ads terms");
+    assertThat(
+            MetaLaunchProblem.from(
+                    new IllegalStateException("Meta 123/leadgen_forms: Invalid privacy policy (code=100)"))
+                .fix())
+        .isEqualTo("instant_form");
+    // "photos" contains "tos" but is not about the terms.
+    assertThat(
+            MetaLaunchProblem.from(
+                    new IllegalStateException("Meta 123/leadgen_forms: Too many photos (code=100)"))
+                .fix())
+        .isEqualTo("instant_form");
+    assertThat(
+            MetaLaunchProblem.from(
+                    new IllegalStateException(
+                        "Instant Forms need Page access. Open Integrations → Meta and reconnect, then publish again"))
+                .fix())
+        .isEqualTo("meta");
+  }
 }

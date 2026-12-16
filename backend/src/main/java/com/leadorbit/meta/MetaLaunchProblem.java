@@ -10,7 +10,10 @@ import java.util.regex.Pattern;
  */
 public class MetaLaunchProblem extends RuntimeException {
 
-  /** Wizard area that fixes the problem: audience, schedule, budget, creative, meta, or none. */
+  /**
+   * Wizard area that fixes the problem: audience, schedule, budget, creative, meta, whatsapp,
+   * whatsapp_business, lead_terms, instant_form, or none.
+   */
   private final String fix;
 
   private final String technical;
@@ -58,7 +61,28 @@ public class MetaLaunchProblem extends RuntimeException {
     String lower = raw.toLowerCase(Locale.ROOT);
     String fix;
     String message;
-    if (lower.contains("subcode=1487756") || lower.contains("overlap")) {
+    if (lower.contains("subcode=2446885")
+        || (lower.contains("whatsapp") && lower.contains("personal"))) {
+      // The Page's linked number is on the regular WhatsApp app, not WhatsApp Business.
+      fix = "whatsapp_business";
+      message =
+          "Your Facebook Page is linked to a personal WhatsApp number. Meta's WhatsApp ads only work"
+              + " with a WhatsApp Business number.";
+    } else if (lower.contains("whatsapp")) {
+      fix = "whatsapp";
+      message =
+          fromMeta
+              ? "Meta couldn't set up the WhatsApp ad. " + metaText
+              : raw;
+    } else if (lower.contains("leadgen_forms") && !lower.contains("permission")) {
+      // Only the word "terms": a bare "tos" also matches words like "photos".
+      boolean terms = lower.contains("terms");
+      fix = terms ? "lead_terms" : "instant_form";
+      message =
+          terms
+              ? "Accept Meta's Lead Ads terms for your Facebook Page, then publish again."
+              : "Meta couldn't create the Instant Form. " + metaText;
+    } else if (lower.contains("subcode=1487756") || lower.contains("overlap")) {
       fix = "audience";
       message =
           "Two of your audience locations overlap. Remove or shrink one location in Audience &"
@@ -84,6 +108,7 @@ public class MetaLaunchProblem extends RuntimeException {
       message = fromMeta ? "Meta didn't accept the budget. " + metaText : raw;
     } else if (lower.contains("token")
         || lower.contains("connect meta")
+        || lower.contains("reconnect")
         || lower.contains("meta connection")
         || lower.contains("pixel")
         || lower.contains("ad account")

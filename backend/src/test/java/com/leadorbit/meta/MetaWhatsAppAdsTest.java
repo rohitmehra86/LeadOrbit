@@ -79,10 +79,4 @@ class MetaWhatsAppAdsTest {
     assertEquals("WHATSAPP_MESSAGE", vd.path("call_to_action").path("type").asText());
     assertTrue(vd.path("page_welcome_message").isTextual());
   }
-
-  @Test
-  void failureMessageSaysWhereToLinkTheNumber() {
-    assertTrue(MetaWhatsAppAds.explainFailure("Invalid parameter").endsWith("Meta said: Invalid parameter"));
-    assertTrue(MetaWhatsAppAds.explainFailure(null).contains("Linked accounts → WhatsApp"));
-  }
 }

@@ -516,10 +516,6 @@ public class MetaLaunchService {
                 "status",
                 "PAUSED"));
     } catch (Exception e) {
-      if (whatsapp) {
-        // The usual cause: the Page has no WhatsApp number linked. Say where to fix it.
-        e = new IllegalStateException(MetaWhatsAppAds.explainFailure(e.getMessage()), e);
-      }
       if (!graph.deleteObject(campaignId, conn.accessToken())) {
         throw new IllegalStateException(
             e.getMessage()
@@ -691,11 +687,8 @@ public class MetaLaunchService {
             app.appUrl() + "/privacy",
             str(plan.get("whatsappNumber"), null),
             landing);
-    try {
-      return graph.createObject(conn.pageId() + "/leadgen_forms", pageToken, body);
-    } catch (Exception e) {
-      throw new IllegalStateException(MetaInstantForms.explainFailure(e.getMessage()), e);
-    }
+    // Meta's errors pass through as-is; MetaLaunchProblem explains them (e.g. Lead Ads terms).
+    return graph.createObject(conn.pageId() + "/leadgen_forms", pageToken, body);
   }
 
   record CreativeAssets(MediaAsset image, MediaAsset video, MediaAsset thumbnail) {}

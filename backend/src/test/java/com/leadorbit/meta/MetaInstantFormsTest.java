@@ -67,10 +67,4 @@ class MetaInstantFormsTest {
     assertEquals("form2", vd.at("/call_to_action/value/lead_gen_form_id").asText());
     assertEquals("https://t", vd.path("image_url").asText());
   }
-
-  @Test
-  void failureSaysHowToFixIt() {
-    assertTrue(MetaInstantForms.explainFailure("User must accept terms of service").contains(MetaInstantForms.TOS_URL));
-    assertTrue(MetaInstantForms.explainFailure(null).contains("Lead form page"));
-  }
 }

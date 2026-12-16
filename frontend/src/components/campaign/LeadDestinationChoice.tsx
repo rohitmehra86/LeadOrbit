@@ -113,8 +113,8 @@ export function LeadDestinationChoice({
           <div className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">
             <p className="font-semibold">Before you publish</p>
             <p className="mt-0.5">
-              Link your WhatsApp Business number to your Facebook Page: Page settings → Linked accounts →
-              WhatsApp. The ad opens a chat with that number. These chats stay on WhatsApp and don&apos;t
+              Link a <strong>WhatsApp Business</strong> number to your Facebook Page: Page settings → Linked
+              accounts → WhatsApp. Meta rejects personal WhatsApp numbers. The ad opens a chat with that number. These chats stay on WhatsApp and don&apos;t
               appear in LeadOrbit&apos;s lead list.
             </p>
           </div>

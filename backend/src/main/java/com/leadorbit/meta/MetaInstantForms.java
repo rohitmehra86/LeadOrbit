@@ -19,7 +19,6 @@ public final class MetaInstantForms {
   public static final String LINK = "https://fb.me/";
   /** Lead ad call-to-action types Meta accepts on link_data. */
   static final Set<String> CTAS = Set.of("APPLY_NOW", "DOWNLOAD", "GET_QUOTE", "LEARN_MORE", "SIGN_UP", "SUBSCRIBE");
-  public static final String TOS_URL = "https://www.facebook.com/ads/leadgen/tos";
   static final List<String> TIMELINE =
       List.of("Immediately", "Within 3 months", "In 3 to 6 months", "Just exploring");
 
@@ -154,21 +153,6 @@ public final class MetaInstantForms {
         .append(esc(formId))
         .append("\"}}");
     return vd.append('}').toString();
-  }
-
-  /** Meta's error plus the likely fix (lead ads terms not accepted for the Page, or permissions). */
-  public static String explainFailure(String metaMessage) {
-    String m = metaMessage == null || metaMessage.isBlank() ? "Meta could not create the Instant Form" : metaMessage;
-    String lower = m.toLowerCase(Locale.ROOT);
-    // Fix first: API errors are cut at 500 characters.
-    if (lower.contains("terms") || lower.contains("tos")) {
-      return "Accept Meta's Lead Ads terms for your Page at " + TOS_URL + ", then publish again. Meta said: " + m;
-    }
-    return "Instant Forms need Meta's Lead Ads terms accepted for your Page ("
-        + TOS_URL
-        + ") and Page permissions from Connect Meta. Accept the terms, reconnect Meta if asked, or choose"
-        + " \"Lead form page\" in step 4. Meta said: "
-        + m;
   }
 
   private static String esc(String value) {

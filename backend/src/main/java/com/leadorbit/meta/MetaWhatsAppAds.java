@@ -126,15 +126,6 @@ public final class MetaWhatsAppAds {
         + "\"}}";
   }
 
-  /** Meta's error plus the most likely fix for WhatsApp ads. */
-  public static String explainFailure(String metaMessage) {
-    String m = metaMessage == null || metaMessage.isBlank() ? "Meta rejected the WhatsApp ad" : metaMessage;
-    // Fix first: API errors are cut at 500 characters.
-    return "For WhatsApp ads, link a WhatsApp number to your Facebook Page first (Page settings →"
-        + " Linked accounts → WhatsApp), then publish again. Meta said: "
-        + m;
-  }
-
   private static String esc(String value) {
     if (value == null) {
       return "";

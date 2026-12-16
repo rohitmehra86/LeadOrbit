@@ -276,7 +276,17 @@ function FormBlock({
 
 type LaunchProblem = {
   message: string;
-  fix: "audience" | "schedule" | "budget" | "creative" | "meta" | "none";
+  fix:
+    | "audience"
+    | "schedule"
+    | "budget"
+    | "creative"
+    | "meta"
+    | "whatsapp"
+    | "whatsapp_business"
+    | "lead_terms"
+    | "instant_form"
+    | "none";
   technical: string;
 };
 
@@ -285,17 +295,24 @@ const FIX_ACTIONS: Record<string, { label: string; step: number }> = {
   schedule: { label: "Fix dates & times", step: 4 },
   budget: { label: "Fix budget", step: 4 },
   creative: { label: "Change photo or video", step: 5 },
+  whatsapp: { label: "Change where leads go", step: 4 },
+  instant_form: { label: "Change where leads go", step: 4 },
 };
+
+const LEAD_TERMS_URL = "https://www.facebook.com/ads/leadgen/tos";
 
 function LaunchProblemBanner({
   problem,
   orgId,
   onFix,
+  onSwitch,
   onDismiss,
 }: {
   problem: LaunchProblem;
   orgId: string;
   onFix: (step: number) => void;
+  /** Publish another way: Instant form or the lead form page (both keep the WhatsApp button). */
+  onSwitch: (d: "instant_form" | "website") => void;
   onDismiss: () => void;
 }) {
   const action = FIX_ACTIONS[problem.fix];
@@ -303,8 +320,45 @@ function LaunchProblemBanner({
     <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-950">
       <p className="font-semibold">Couldn&apos;t publish yet</p>
       <p className="mt-1">{problem.message}</p>
+      {problem.fix === "whatsapp_business" ? (
+        <div className="mt-3 rounded-lg bg-white/70 p-3">
+          <p className="font-semibold">Fix it on your phone (about 10 minutes)</p>
+          <ol className="mt-1 list-decimal space-y-1 pl-5">
+            <li>
+              Install the <strong>WhatsApp Business</strong> app and verify the same number. It offers to move your
+              WhatsApp account over, and your chats are kept.
+            </li>
+            <li>
+              Link it to your Facebook Page: in WhatsApp Business open Settings → Business tools → Facebook &amp;
+              Instagram. Or on Facebook: Page settings → Linked accounts → WhatsApp.
+            </li>
+            <li>Wait 2–3 minutes, then press Publish again.</li>
+          </ol>
+          <p className="mt-3 font-semibold">Or publish now another way</p>
+          <p className="mt-0.5">
+            Both keep a &ldquo;Chat on WhatsApp&rdquo; button after the form, which works with any WhatsApp number.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className="btn-signal" onClick={() => onSwitch("instant_form")}>
+              Switch to Instant form
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => onSwitch("website")}>
+              Switch to lead form page
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {action ? (
+        {problem.fix === "lead_terms" ? (
+          <>
+            <a className="btn-signal inline-flex" href={LEAD_TERMS_URL} target="_blank" rel="noopener noreferrer">
+              Accept Lead Ads terms
+            </a>
+            <button type="button" className="btn-ghost" onClick={() => onSwitch("website")}>
+              Switch to lead form page
+            </button>
+          </>
+        ) : action ? (
           <button type="button" className="btn-signal" onClick={() => onFix(action.step)}>
             {action.label}
           </button>
@@ -1249,6 +1303,13 @@ function WizardEditor({
             problem={launchProblem}
             orgId={orgId}
             onFix={editStep}
+            onSwitch={(d) => {
+              set("leadDestination", d);
+              setLaunchProblem(null);
+              // Without a usable WhatsApp number, open step 4 so they can add one for the button.
+              if (!normalizeWhatsApp(brief.waPhone)) editStep(4);
+              else window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
             onDismiss={() => setLaunchProblem(null)}
           />
         ) : error ? (
