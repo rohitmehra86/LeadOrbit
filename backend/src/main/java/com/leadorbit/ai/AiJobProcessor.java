@@ -116,6 +116,9 @@ public class AiJobProcessor {
         } catch (Exception ignored) {
         }
         jobs.markFailed(job.id(), safe);
+        if ("avatar_create".equals(job.jobType())) {
+          markCreatorFailedFromJob(job, safe);
+        }
         usage.recordExtended(
             job.orgId(),
             job.userId(),
@@ -134,6 +137,29 @@ public class AiJobProcessor {
             null,
             "usage-fail-" + job.id() + "-" + job.attempts());
       }
+    }
+  }
+
+  /** Keeps pending creators from looking "in progress" after a terminal HeyGen failure. */
+  private void markCreatorFailedFromJob(AiJob job, String safeError) {
+    try {
+      JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
+      String creatorId = input.path("creatorId").asText("");
+      if (creatorId.isBlank()) {
+        return;
+      }
+      var creator = creators.find(job.orgId(), creatorId).orElse(null);
+      if (creator == null || "revoked".equals(creator.status()) || "ready".equals(creator.status())) {
+        return;
+      }
+      creators.markProvider(
+          job.orgId(),
+          creatorId,
+          creator.providerAvatarId(),
+          "failed",
+          safeError.length() > 500 ? safeError.substring(0, 500) : safeError);
+    } catch (Exception e) {
+      log.debug("Could not mark creator failed for job {}: {}", job.id(), e.getMessage());
     }
   }
 

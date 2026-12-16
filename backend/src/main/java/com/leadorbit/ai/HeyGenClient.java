@@ -267,8 +267,7 @@ public class HeyGenClient {
             .build();
     HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
     if (res.statusCode() >= 300) {
-      throw new IllegalStateException(
-          "HeyGen HTTP " + res.statusCode() + ": " + truncate(res.body()));
+      throw new IllegalStateException(httpFailure(res.statusCode(), res.body()));
     }
     return mapper.readTree(res.body());
   }
@@ -282,10 +281,30 @@ public class HeyGenClient {
             .build();
     HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
     if (res.statusCode() >= 300) {
-      throw new IllegalStateException(
-          "HeyGen HTTP " + res.statusCode() + ": " + truncate(res.body()));
+      throw new IllegalStateException(httpFailure(res.statusCode(), res.body()));
     }
     return mapper.readTree(res.body());
+  }
+
+  /** Maps HeyGen HTTP errors to actionable messages (no secrets). Package-visible for tests. */
+  static String httpFailure(int status, String body) {
+    String raw = body == null ? "" : body;
+    String lower = raw.toLowerCase();
+    if (status == 402
+        || lower.contains("insufficient_credit")
+        || lower.contains("insufficient credit")) {
+      return "HeyGen insufficient API credits (HTTP 402). Add API credits in the HeyGen dashboard, "
+          + "then Provision avatar again.";
+    }
+    if (status == 401 || status == 403) {
+      return "HeyGen authentication failed (HTTP "
+          + status
+          + "). Check HEYGEN_API_KEY on the server.";
+    }
+    if (status == 429) {
+      return "HeyGen rate limited (HTTP 429). Wait a minute and retry Provision avatar.";
+    }
+    return "HeyGen HTTP " + status + ": " + truncate(raw);
   }
 
   private static String firstNonBlank(String... values) {
