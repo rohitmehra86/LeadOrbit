@@ -8,7 +8,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -20,6 +19,8 @@ import com.leadorbit.store.AiJobStore.AiJob;
 import com.leadorbit.store.AiUsageStore;
 import com.leadorbit.store.CreativeAssetStore;
 import com.leadorbit.store.CreativeAssetStore.Asset;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,15 +40,17 @@ class VideoComposeWorkerTest {
   @Mock SupabaseStorageService storage;
   @Mock CreativeAssetStore creatives;
   @Mock AiUsageStore usage;
+  @Mock VideoRawCompletionService rawCompletion;
 
   ObjectMapper mapper = new ObjectMapper();
   VideoComposeWorker worker;
   AtomicReference<String> lastResultJson = new AtomicReference<>("{}");
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     worker =
-        new VideoComposeWorker(jobs, composer, storage, creatives, usage, mapper, 1, 50);
+        new VideoComposeWorker(
+            jobs, composer, storage, creatives, usage, rawCompletion, mapper, 1, 50, true);
     lastResultJson.set("{}");
     org.mockito.Mockito.lenient()
         .doAnswer(
@@ -86,21 +89,37 @@ class VideoComposeWorkerTest {
                 anyString(),
                 anyString()))
         .thenReturn(true);
+    org.mockito.Mockito.lenient()
+        .doAnswer(
+            inv -> {
+              Path dest = inv.getArgument(2);
+              try {
+                Files.write(dest, new byte[200]);
+              } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+              }
+              return null;
+            })
+        .when(storage)
+        .downloadToFileForOrg(anyString(), anyString(), any());
   }
 
   @Test
   void runJobComposesUploadsAndCompletes() throws Exception {
-    byte[] raw = new byte[200];
     byte[] composed = new byte[220];
     when(jobs.findAny("job-1")).thenReturn(Optional.of(processingJob("job-1", rawCheckpoint())));
-    when(storage.downloadForOrg(eq("org1"), eq("org1/ai-videos-raw/gemini-raw-job-1.mp4")))
-        .thenReturn(raw);
     when(composer.available()).thenReturn(true);
-    when(composer.compose(any(), any()))
-        .thenReturn(new FfmpegVideoComposer.ComposeResult(composed, "video/mp4", "base+cta"));
+    when(composer.composeToFile(any(), any()))
+        .thenAnswer(
+            inv -> {
+              Path work = Files.createTempDirectory("lo-test-compose-");
+              Path out = work.resolve("out.mp4");
+              Files.write(out, composed);
+              return new FfmpegVideoComposer.ComposeFileResult(out, work, "video/mp4", "base+cta");
+            });
     when(storage.configured()).thenReturn(true);
-    when(storage.uploadFixed(
-            eq("org1"), eq("ai-videos"), eq("gemini-job-1.mp4"), eq("video/mp4"), eq(composed)))
+    when(storage.uploadFixedFromFile(
+            eq("org1"), eq("ai-videos"), eq("gemini-job-1.mp4"), eq("video/mp4"), any()))
         .thenReturn(
             new SupabaseStorageService.UploadResult(
                 true,
@@ -128,13 +147,28 @@ class VideoComposeWorkerTest {
 
     worker.runJob("job-1");
 
-    verify(composer).compose(any(), any());
+    verify(composer).composeToFile(any(), any());
+    verify(storage).uploadFixedFromFile(anyString(), anyString(), anyString(), anyString(), any());
     verify(jobs).markCompleted(eq("job-1"), anyString());
     verify(jobs).attachAssetId("job-1", "asset-1");
     ArgumentCaptor<String> result = ArgumentCaptor.forClass(String.class);
     verify(jobs).markCompleted(eq("job-1"), result.capture());
     assertThat(result.getValue()).contains("\"phase\":\"completed\"");
     assertThat(result.getValue()).contains("org1/ai-videos/gemini-job-1.mp4");
+  }
+
+  @Test
+  void composeDisabledCompletesRawWithoutFfmpeg() throws Exception {
+    worker =
+        new VideoComposeWorker(
+            jobs, composer, storage, creatives, usage, rawCompletion, mapper, 1, 50, false);
+    when(jobs.findAny("job-raw")).thenReturn(Optional.of(processingJob("job-raw", rawCheckpoint())));
+
+    worker.runJob("job-raw");
+
+    verify(rawCompletion).completeFromCheckpoint(any(), any(), any());
+    verify(composer, never()).composeToFile(any(), any());
+    verify(composer, never()).compose(any(), any());
   }
 
   @Test
@@ -169,8 +203,8 @@ class VideoComposeWorkerTest {
 
     worker.runJob("job-dup");
 
-    verify(composer, never()).compose(any(), any());
-    verify(storage, never()).downloadForOrg(anyString(), anyString());
+    verify(composer, never()).composeToFile(any(), any());
+    verify(storage, never()).downloadToFileForOrg(anyString(), anyString(), any());
     verify(creatives, never())
         .createVideo(
             anyString(),
@@ -194,9 +228,8 @@ class VideoComposeWorkerTest {
   @Test
   void ffmpegFailureClassifiedAndKeepsRawCheckpoint() throws Exception {
     when(jobs.findAny("job-ff")).thenReturn(Optional.of(processingJob("job-ff", rawCheckpoint())));
-    when(storage.downloadForOrg(anyString(), anyString())).thenReturn(new byte[200]);
     when(composer.available()).thenReturn(true);
-    when(composer.compose(any(), any())).thenThrow(new IllegalStateException("ffmpeg timed out"));
+    when(composer.composeToFile(any(), any())).thenThrow(new IllegalStateException("ffmpeg timed out"));
 
     worker.runJob("job-ff");
 
@@ -212,12 +245,17 @@ class VideoComposeWorkerTest {
   @Test
   void uploadFailureClassifiedAsStorage() throws Exception {
     when(jobs.findAny("job-up")).thenReturn(Optional.of(processingJob("job-up", rawCheckpoint())));
-    when(storage.downloadForOrg(anyString(), anyString())).thenReturn(new byte[200]);
     when(composer.available()).thenReturn(true);
-    when(composer.compose(any(), any()))
-        .thenReturn(new FfmpegVideoComposer.ComposeResult(new byte[210], "video/mp4", "base"));
+    when(composer.composeToFile(any(), any()))
+        .thenAnswer(
+            inv -> {
+              Path work = Files.createTempDirectory("lo-test-up-");
+              Path out = work.resolve("out.mp4");
+              Files.write(out, new byte[210]);
+              return new FfmpegVideoComposer.ComposeFileResult(out, work, "video/mp4", "base");
+            });
     when(storage.configured()).thenReturn(true);
-    when(storage.uploadFixed(anyString(), anyString(), anyString(), anyString(), any()))
+    when(storage.uploadFixedFromFile(anyString(), anyString(), anyString(), anyString(), any()))
         .thenReturn(new SupabaseStorageService.UploadResult(false, null, null, null, "boom"));
 
     worker.runJob("job-up");
@@ -230,18 +268,14 @@ class VideoComposeWorkerTest {
 
   @Test
   void gracefulShutdownStopsAcceptingWithoutFailingJob() throws Exception {
-    AtomicBoolean cancelled = new AtomicBoolean(false);
     when(jobs.findAny("job-sd")).thenReturn(Optional.of(processingJob("job-sd", rawCheckpoint())));
-    when(storage.downloadForOrg(anyString(), anyString())).thenReturn(new byte[200]);
     when(composer.available()).thenReturn(true);
-    when(composer.compose(any(), any()))
+    when(composer.composeToFile(any(), any()))
         .thenAnswer(
             inv -> {
               AtomicBoolean flag = inv.getArgument(1);
-              // Simulate shutdown mid-compose.
               worker.shutdown();
               flag.set(true);
-              cancelled.set(true);
               throw new IllegalStateException("ffmpeg cancelled");
             });
 
@@ -249,7 +283,6 @@ class VideoComposeWorkerTest {
 
     assertThat(worker.isAccepting()).isFalse();
     verify(jobs, never()).markCompleted(anyString(), anyString());
-    // Shutdown path must not terminal-fail the durable checkpoint job.
     verify(jobs, never()).markFailedCompose(anyString(), anyString(), anyString(), eq(true));
     verify(jobs, never()).markFailed(anyString(), anyString());
   }
@@ -285,8 +318,8 @@ class VideoComposeWorkerTest {
 
     worker.runJob("job-race");
 
-    verify(composer, never()).compose(any(), any());
-    verify(storage, never()).downloadForOrg(anyString(), anyString());
+    verify(composer, never()).composeToFile(any(), any());
+    verify(storage, never()).downloadToFileForOrg(anyString(), anyString(), any());
     verify(jobs, never()).markCompleted(anyString(), anyString());
   }
 

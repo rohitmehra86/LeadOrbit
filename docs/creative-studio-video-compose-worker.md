@@ -95,10 +95,38 @@ On the **web** service after the worker is live: set `AI_COMPOSE_CONCURRENCY=0`.
 
 Until that plan change is approved and deployed, treat video compose as **best-effort on free** (in-process worker) and prefer short ads / compose-light jobs during customer demos.
 
+## Free-tier safety mode (512 MB)
+
+On Render Free, Next + Spring + FFmpeg cannot share 512 MB safely. Production defaults:
+
+| Env | Free default | Purpose |
+|-----|--------------|---------|
+| `JAVA_TOOL_OPTIONS` | `MaxRAMPercentage=40` + metaspace/codecache caps | Keep JVM well under 512 MB |
+| `NODE_OPTIONS` | `--max-old-space-size=160` | Cap Next.js V8 heap |
+| `AI_VIDEO_COMPOSE_ENABLED` | `false` | **Skip FFmpeg**; publish Gemini raw video to Creative Library |
+| `AI_VIDEO_MAX_RAW_MB` | `12` | Refuse to buffer oversized Gemini outputs |
+| `AI_COMPOSE_CONCURRENCY` | `1` | Keep reclaim alive so stuck `composing` jobs raw-complete |
+
+When compose is disabled:
+
+1. Gemini may still run (subject to size/memory limits).
+2. Raw video is checkpointed to Supabase Storage.
+3. Job completes with `videoKind=raw`, `compose=skipped` — never stuck at 88%.
+4. UI labels the asset as uncomposed raw.
+5. Recovery never re-bills Gemini when `rawStoragePath` exists.
+
+Enable `AI_VIDEO_COMPOSE_ENABLED=true` only on a larger host or dedicated worker (`scripts/render-worker-start.sh`).
+
+**Honest limit:** Gemini generation itself can still spike RSS on Free. If generation OOMs, keep video demos off Free until RAM is upgraded — do not re-enable FFmpeg to “fix” that.
+
+Future split (when budget allows): Next web · Spring API · FFmpeg worker via `render-worker-start.sh`. Do not set web `AI_COMPOSE_CONCURRENCY=0` until that worker is verified.
+
 ## Config
 
 | Env | Default | Purpose |
 |-----|---------|---------|
+| `AI_VIDEO_COMPOSE_ENABLED` | `false` | When false, skip FFmpeg and complete from raw checkpoint |
+| `AI_VIDEO_MAX_RAW_MB` | `12` | Max Gemini raw size accepted on this host |
 | `AI_COMPOSE_CONCURRENCY` | `1` | Max parallel FFmpeg jobs (`0` = disabled on this process; dedicated worker owns compose) |
 | `AI_COMPOSE_POLL_MS` | `4000` | Reclaim interval |
 | `AI_COMPOSE_HEARTBEAT_MS` | `10000` | Progress heartbeats |
