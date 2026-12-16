@@ -58,6 +58,28 @@ class AiCreatorRevokeTest {
   }
 
   @Test
+  void updateVoiceIdPersistsForReadyCreator() {
+    String org = "org-creator-voice-" + System.nanoTime();
+    var created =
+        creators.create(
+            org,
+            "manager-1",
+            "Presenter V",
+            "https://example/photo.jpg",
+            "https://example/ref.jpg",
+            org + "/creators/ref.jpg",
+            null,
+            "en",
+            "host",
+            true,
+            "I consent.");
+    creators.markProvider(org, created.id(), "avatar-1", "ready", null);
+    var updated = creators.updateVoiceId(org, created.id(), "voice-english-1");
+    assertThat(updated.voiceId()).isEqualTo("voice-english-1");
+    assertThat(updated.status()).isEqualTo("ready");
+  }
+
+  @Test
   void attachReferenceMediaUnblocksPendingCreator() {
     String org = "org-creator-attach-" + System.nanoTime();
     var created =

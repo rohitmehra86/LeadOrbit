@@ -27,11 +27,17 @@ function formatAvatarJobError(message: string): string {
   if (/authentication failed|HTTP 401|HTTP 403/i.test(message)) {
     return "HeyGen rejected the API key. Check HEYGEN_API_KEY on Render, then Provision avatar again.";
   }
+  if (/voice_id is required|no default voice|voiceId is required/i.test(message)) {
+    return "This photo avatar needs a Voice ID. Pick a HeyGen voice below, save it on the creator, then generate again.";
+  }
   return message;
 }
 
+type VoiceOption = { id: string; name: string; language?: string; gender?: string };
+
 export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }: Props) {
   const [items, setItems] = useState<Creator[]>([]);
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [displayName, setDisplayName] = useState("");
   const [description, setDescription] = useState("");
   const [language, setLanguage] = useState("en");
@@ -56,9 +62,29 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
     setItems(res.items || []);
   }, [orgId, token]);
 
+  const loadVoices = useCallback(async () => {
+    if (heygenConfigured === false) {
+      setVoices([]);
+      return;
+    }
+    try {
+      const res = await api<{ items: VoiceOption[] }>(
+        `/api/v1/orgs/${orgId}/creative-studio/creators/voices?type=public`,
+        { token },
+      );
+      setVoices(res.items || []);
+    } catch {
+      setVoices([]);
+    }
+  }, [orgId, token, heygenConfigured]);
+
   useEffect(() => {
     void reload().catch(() => setItems([]));
   }, [reload]);
+
+  useEffect(() => {
+    void loadVoices();
+  }, [loadVoices]);
 
   useEffect(() => {
     if (!job || !token) return;
@@ -151,6 +177,10 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
           ? "Click Upload reference first — choosing a file alone does not upload it"
           : "Upload a reference photo before creating (required when HeyGen is configured)",
       );
+      return;
+    }
+    if (heygenConfigured && !voiceId.trim()) {
+      setError("Pick a HeyGen voice — photo avatars have no default voice");
       return;
     }
     setBusy(true);
@@ -255,6 +285,31 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
     }
   }
 
+  async function saveVoiceOnSelected() {
+    if (!selectedId) {
+      setError("Select a creator first");
+      return;
+    }
+    if (!voiceId.trim()) {
+      setError("Pick a HeyGen voice first");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ creator: Creator; note?: string }>(
+        `/api/v1/orgs/${orgId}/creative-studio/creators/${selectedId}/voice`,
+        { method: "POST", token, body: { voiceId: voiceId.trim() } },
+      );
+      setNote(res.note || "Voice saved");
+      await reload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save voice");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function generatePresenterVideo() {
     if (!selectedId) {
       setError("Select a ready creator");
@@ -264,6 +319,13 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
     if (selected && creatorNeedsProvision(selected)) {
       setError(
         `Creator avatar is not ready (status=${selected.status}). Upload a reference photo and click Provision avatar first.`,
+      );
+      return;
+    }
+    const effectiveVoice = voiceId.trim() || selected?.voiceId || "";
+    if (!effectiveVoice) {
+      setError(
+        "Pick a HeyGen voice — photo avatars have no default voice. Save it on the creator, then generate.",
       );
       return;
     }
@@ -282,6 +344,7 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
           token,
           body: {
             script,
+            voiceId: effectiveVoice,
             propertyId: propertyId || undefined,
             aspectRatio: "9:16",
             idempotencyKey: `${orgId}-av-${Date.now()}`,
@@ -290,8 +353,13 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
       );
       setJob(j);
       setNote("Avatar video queued via HeyGen");
+      await reload();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Avatar video failed to queue");
+      setError(
+        formatAvatarJobError(
+          err instanceof ApiError ? err.message : "Avatar video failed to queue",
+        ),
+      );
     } finally {
       setBusy(false);
     }
@@ -369,13 +437,52 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
               <option value="en">English</option>
               <option value="hi">Hindi</option>
             </select>
-            <input
+            <select
               className="field"
-              placeholder="Voice ID (optional)"
               value={voiceId}
               onChange={(e) => setVoiceId(e.target.value)}
-            />
+              required={heygenConfigured === true}
+            >
+              <option value="">Voice (required for videos)</option>
+              {voices.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                  {v.language ? ` · ${v.language}` : ""}
+                  {v.gender ? ` · ${v.gender}` : ""}
+                </option>
+              ))}
+            </select>
           </div>
+          {heygenConfigured && !voices.length ? (
+            <p className="text-xs text-ink-mute">
+              Could not load the HeyGen voice list. Paste a voice ID from the{" "}
+              <a
+                className="font-semibold text-signal underline"
+                href="https://app.heygen.com/voices"
+                target="_blank"
+                rel="noreferrer"
+              >
+                HeyGen voice library
+              </a>
+              .
+              <input
+                className="field mt-2"
+                placeholder="Paste voice ID"
+                value={voiceId}
+                onChange={(e) => setVoiceId(e.target.value)}
+              />
+            </p>
+          ) : null}
+          {selected && selected.status === "ready" && !selected.voiceId ? (
+            <button
+              type="button"
+              className="btn-ghost w-full"
+              disabled={busy || !voiceId.trim()}
+              onClick={() => void saveVoiceOnSelected()}
+            >
+              Save voice on selected ready creator
+            </button>
+          ) : null}
           <form className="space-y-2" onSubmit={uploadReference}>
             <p className="label">Reference photo / still</p>
             <input
@@ -415,7 +522,11 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
           <button
             type="button"
             className="btn-signal w-full"
-            disabled={busy || !consent || (heygenConfigured === true && !photoUrl)}
+            disabled={
+              busy ||
+              !consent ||
+              (heygenConfigured === true && (!photoUrl || !voiceId.trim()))
+            }
             onClick={() => void registerCreator()}
           >
             Create AI Creator
@@ -447,11 +558,16 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
                     onClick={() => {
                       setSelectedId(c.id);
                       setError("");
+                      if (c.voiceId) setVoiceId(c.voiceId);
                       if (creatorNeedsProvision(c)) {
                         setNote(
                           c.referenceMediaUrl || c.profilePhotoUrl
                             ? `Selected ${c.displayName} — click Provision avatar to finish HeyGen setup`
                             : `Selected ${c.displayName} — upload a reference photo, then Provision avatar`,
+                        );
+                      } else if (c.status === "ready" && !c.voiceId) {
+                        setNote(
+                          `Selected ${c.displayName} — pick a Voice (required), Save voice, then generate`,
                         );
                       }
                     }}
@@ -548,7 +664,8 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
             busy ||
             heygenConfigured === false ||
             !selectedId ||
-            !!(selected && creatorNeedsProvision(selected))
+            !!(selected && creatorNeedsProvision(selected)) ||
+            !(voiceId.trim() || selected?.voiceId)
           }
           onClick={() => void generatePresenterVideo()}
         >
@@ -557,6 +674,12 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
         {selected && creatorNeedsProvision(selected) ? (
           <p className="text-xs text-ink-mute">
             Finish provisioning this creator before generating a presenter video.
+          </p>
+        ) : null}
+        {selected?.status === "ready" && !(voiceId.trim() || selected.voiceId) ? (
+          <p className="text-xs font-semibold text-amber-700">
+            Pick a Voice above (required for photo avatars), optionally Save voice on selected
+            creator, then generate.
           </p>
         ) : null}
         {job ? (
