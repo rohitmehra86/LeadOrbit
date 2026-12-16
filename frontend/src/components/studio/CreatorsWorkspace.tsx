@@ -30,6 +30,9 @@ function formatAvatarJobError(message: string): string {
   if (/voice_id is required|no default voice|voiceId is required/i.test(message)) {
     return "This photo avatar needs a Voice ID. Pick a HeyGen voice below, save it on the creator, then generate again.";
   }
+  if (/still processing|still rendering|awaiting_provider|retry later with videoId/i.test(message)) {
+    return "HeyGen is still rendering — wait for this job to finish, or generate again in a few minutes (same video will resume).";
+  }
   return message;
 }
 
@@ -692,7 +695,15 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
             <p className="font-semibold">
               {job.jobType || "job"} · {job.status} · {job.progress}%
             </p>
-            {job.errorMessage ? <p className="text-danger">{job.errorMessage}</p> : null}
+            {job.status === "failed" && job.errorMessage ? (
+              <p className="text-danger">{formatAvatarJobError(job.errorMessage)}</p>
+            ) : null}
+            {job.status === "processing" || job.status === "queued" ? (
+              <p className="mt-1 text-xs text-ink-mute">
+                HeyGen is rendering your presenter video — leave this tab open; the preview appears
+                when ready (often 3–10 minutes).
+              </p>
+            ) : null}
           </div>
         ) : null}
         {previewUrl ? (
