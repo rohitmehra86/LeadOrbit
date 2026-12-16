@@ -61,10 +61,15 @@ leadorbit:
     jobs:
       poll-ms: ${AI_JOBS_POLL_MS:3000}
     compose:
+      # Free-tier default: skip FFmpeg; persist raw Gemini video as the library asset.
+      # Set AI_VIDEO_COMPOSE_ENABLED=true only on hosts with enough RAM (dedicated worker / ≥1GB).
+      enabled: ${AI_VIDEO_COMPOSE_ENABLED:false}
       # FFmpeg composition concurrency (dedicated worker threads, not the job scheduler).
       concurrency: ${AI_COMPOSE_CONCURRENCY:1}
       poll-ms: ${AI_COMPOSE_POLL_MS:4000}
       heartbeat-ms: ${AI_COMPOSE_HEARTBEAT_MS:10000}
+      # Soft cap for raw Gemini mp4 held/processed on small instances (MB).
+      max-raw-mb: ${AI_VIDEO_MAX_RAW_MB:12}
   token-encryption-key: ${TOKEN_ENCRYPTION_KEY:}
   email:
     resend-api-key: ${RESEND_API_KEY:}

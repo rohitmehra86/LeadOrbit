@@ -38,6 +38,7 @@ class AiJobProcessorVideoRecoveryTest {
   @Mock AiCreatorStore creators;
   @Mock AiUsageStore usage;
   @Mock VideoComposeWorker composeWorker;
+  @Mock VideoRawCompletionService rawCompletion;
 
   ObjectMapper mapper = new ObjectMapper();
   AiJobProcessor processor;
@@ -56,7 +57,10 @@ class AiJobProcessorVideoRecoveryTest {
             creators,
             usage,
             composeWorker,
-            mapper);
+            rawCompletion,
+            mapper,
+            true,
+            12);
     org.mockito.Mockito.lenient().doNothing().when(jobs).markProgress(anyString(), anyInt());
     org.mockito.Mockito.lenient().doNothing().when(jobs).markProgressResult(anyString(), anyInt(), anyString());
     org.mockito.Mockito.lenient().when(composeWorker.enqueue(anyString())).thenReturn(true);
@@ -147,6 +151,57 @@ class AiJobProcessorVideoRecoveryTest {
     assertThat(json.getValue()).contains("org1/ai-videos-raw/gemini-raw-job-n.mp4");
     assertThat(json.getValue()).contains("\"phase\":\"composing\"");
     assertThat(json.getValue()).contains("ix-9");
+  }
+
+  @Test
+  void composeDisabledCompletesRawWithoutEnqueue() throws Exception {
+    processor =
+        new AiJobProcessor(
+            jobs,
+            gateway,
+            geminiVideo,
+            heygen,
+            composer,
+            storage,
+            creatives,
+            creators,
+            usage,
+            composeWorker,
+            rawCompletion,
+            mapper,
+            false,
+            12);
+    String result =
+        """
+        {"phase":"composing","rawStoragePath":"org1/ai-videos-raw/gemini-raw-job-free.mp4",\
+        "durationSec":8,"interactionId":"ix-free"}
+        """;
+    AiJob job =
+        new AiJob(
+            "job-free",
+            "org1",
+            "user1",
+            "video_generate",
+            "processing",
+            "gemini",
+            "gemini-omni-1.2-flash",
+            null,
+            "{\"prompt\":\"tour\",\"videoType\":\"short_ad\",\"compose\":true}",
+            result,
+            null,
+            88,
+            2,
+            3,
+            null,
+            Instant.now(),
+            Instant.now(),
+            null);
+
+    invokeProcessVideo(job);
+
+    verify(geminiVideo, never()).generateVideo(anyString(), anyInt(), anyString(), any(), any());
+    verify(composeWorker, never()).enqueue(anyString());
+    verify(rawCompletion).completeFromCheckpoint(any(), any(), any());
   }
 
   @Test

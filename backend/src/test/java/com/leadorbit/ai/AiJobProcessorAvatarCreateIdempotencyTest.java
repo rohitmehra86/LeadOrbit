@@ -65,7 +65,10 @@ class AiJobProcessorAvatarCreateIdempotencyTest {
             creators,
             usage,
             composeWorker,
-            mapper);
+            org.mockito.Mockito.mock(VideoRawCompletionService.class),
+            mapper,
+            true,
+            12);
     partialJson.set(null);
     org.mockito.Mockito.lenient()
         .doAnswer(
