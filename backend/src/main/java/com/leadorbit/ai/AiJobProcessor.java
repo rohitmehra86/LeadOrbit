@@ -658,6 +658,15 @@ public class AiJobProcessor {
     if (script.isBlank()) {
       throw new IllegalStateException("Script is required for avatar video");
     }
+    String voiceId = input.path("voiceId").asText("");
+    if (voiceId == null || voiceId.isBlank()) {
+      voiceId = creator.voiceId();
+    }
+    if (voiceId == null || voiceId.isBlank()) {
+      throw StudioJobException.provider(
+          "voice_id is required: this photo avatar has no default voice. "
+              + "Pick a HeyGen voice on the creator and generate again.");
+    }
     jobs.markProgress(job.id(), 35);
 
     // Reuse an in-flight HeyGen video id on crash recovery — never start a second paid render.
@@ -677,7 +686,7 @@ public class AiJobProcessor {
           heygen.generateAvatarVideo(
               creator.providerAvatarId(),
               script,
-              creator.voiceId(),
+              voiceId,
               aspect,
               null,
               job.id());

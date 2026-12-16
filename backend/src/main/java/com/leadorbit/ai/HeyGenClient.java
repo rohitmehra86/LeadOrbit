@@ -33,6 +33,8 @@ public class HeyGenClient {
 
   public record VideoResult(String videoId, String status, String videoUrl, String rawJson) {}
 
+  public record VoiceOption(String id, String name, String language, String gender) {}
+
   private final String apiKey;
   private final String baseUrl;
   private final ObjectMapper mapper;
@@ -167,6 +169,37 @@ public class HeyGenClient {
    * Optional callback correlation for Create Video. Unsigned callbacks must use a secret path
    * token; signed workspace endpoints use HMAC {@code signature}.
    */
+  /**
+   * Lists HeyGen voices for the workspace. Prefer {@code type=public} for a pick-list; photo
+   * avatars often have no default voice, so callers must pass an explicit {@code voice_id}.
+   */
+  public java.util.List<VoiceOption> listVoices(String type) throws Exception {
+    requireKey();
+    String t = type == null || type.isBlank() ? "public" : type.trim();
+    JsonNode root = getJson(baseUrl + "/v3/models/audio/voices?type=" + enc(t));
+    JsonNode items =
+        root.has("data")
+            ? (root.path("data").isArray() ? root.path("data") : root.path("data").path("voices"))
+            : (root.has("voices") ? root.path("voices") : root.path("items"));
+    java.util.List<VoiceOption> out = new java.util.ArrayList<>();
+    if (items != null && items.isArray()) {
+      for (JsonNode n : items) {
+        String id =
+            firstNonBlank(n.path("voice_id").asText(""), n.path("id").asText(""));
+        if (id.isBlank()) {
+          continue;
+        }
+        out.add(
+            new VoiceOption(
+                id,
+                firstNonBlank(n.path("name").asText(""), n.path("display_name").asText(""), id),
+                firstNonBlank(n.path("language").asText(""), n.path("locale").asText("")),
+                firstNonBlank(n.path("gender").asText(""), "")));
+      }
+    }
+    return out;
+  }
+
   public VideoResult generateAvatarVideo(
       String avatarId,
       String script,
@@ -176,19 +209,22 @@ public class HeyGenClient {
       String callbackId)
       throws Exception {
     requireKey();
+    if (voiceId == null || voiceId.isBlank()) {
+      throw new IllegalStateException(
+          "voice_id is required: this photo avatar has no default voice. "
+              + "Pick a HeyGen voice in Creative Studio (Voice ID) and try again.");
+    }
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("type", "avatar");
     body.put("avatar_id", avatarId);
     body.put("script", script);
+    body.put("voice_id", voiceId.trim());
     body.put("output_format", "mp4");
     body.put("resolution", "1080p");
     body.put("aspect_ratio", normalizeAspect(aspectRatio));
     Map<String, Object> engine = new LinkedHashMap<>();
     engine.put("type", "heygen-avatar-6");
     body.put("engine", engine);
-    if (voiceId != null && !voiceId.isBlank()) {
-      body.put("voice_id", voiceId);
-    }
     if (callbackUrl != null && !callbackUrl.isBlank()) {
       body.put("callback_url", callbackUrl);
     }
@@ -303,6 +339,10 @@ public class HeyGenClient {
     }
     if (status == 429) {
       return "HeyGen rate limited (HTTP 429). Wait a minute and retry Provision avatar.";
+    }
+    if (lower.contains("voice_id is required") || lower.contains("no default voice")) {
+      return "HeyGen requires a voice_id (photo avatars have no default voice). "
+          + "Select a Voice ID in Creative Studio and generate again.";
     }
     return "HeyGen HTTP " + status + ": " + truncate(raw);
   }

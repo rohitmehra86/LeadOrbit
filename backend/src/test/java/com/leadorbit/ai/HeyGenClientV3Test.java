@@ -120,6 +120,25 @@ class HeyGenClientV3Test {
   }
 
   @Test
+  void httpFailureMapsMissingVoiceIdClearly() {
+    String msg =
+        HeyGenClient.httpFailure(
+            400,
+            "{\"error\":{\"code\":\"invalid_parameter\",\"message\":\"voice_id is required: this avatar has no default voice configured.\"}}");
+    assertTrue(msg.toLowerCase().contains("voice_id"));
+  }
+
+  @Test
+  void generateAvatarVideoRequiresVoiceId() {
+    HeyGenClient client = new HeyGenClient("test-key", base, new ObjectMapper());
+    IllegalStateException ex =
+        assertThrows(
+            IllegalStateException.class,
+            () -> client.generateAvatarVideo("av_photo_1", "Hello", null, "9:16"));
+    assertTrue(ex.getMessage().toLowerCase().contains("voice_id"));
+  }
+
+  @Test
   void createAvatarAndPollVideoViaV3() throws Exception {
     HeyGenClient client = new HeyGenClient("test-key", base, new ObjectMapper());
     assertTrue(client.configured());

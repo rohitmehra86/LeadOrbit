@@ -503,6 +503,39 @@ public class CreativeStudioApiController {
     return Map.of("items", creators.list(orgId, 50), "heygenConfigured", heygen.configured());
   }
 
+  /** Public/private HeyGen voices for the Voice ID picker (photo avatars need an explicit voice). */
+  @GetMapping("/creators/voices")
+  public Map<String, Object> listCreatorVoices(
+      @PathVariable String orgId, @RequestParam(defaultValue = "public") String type)
+      throws Exception {
+    access.requireMembership(orgId);
+    if (!heygen.configured()) {
+      return Map.of("items", java.util.List.of(), "heygenConfigured", false);
+    }
+    return Map.of("items", heygen.listVoices(type), "heygenConfigured", true);
+  }
+
+  @PostMapping("/creators/{creatorId}/voice")
+  public Map<String, Object> updateCreatorVoice(
+      @PathVariable String orgId,
+      @PathVariable String creatorId,
+      @RequestBody Map<String, Object> body) {
+    access.requireMinRole(orgId, OrgRole.MANAGER);
+    String voiceId = str(body, "voiceId", "");
+    if (voiceId.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "voiceId is required");
+    }
+    creators
+        .find(orgId, creatorId)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Creator not found"));
+    try {
+      var updated = creators.updateVoiceId(orgId, creatorId, voiceId);
+      return Map.of("creator", updated, "note", "Voice saved for presenter videos");
+    } catch (IllegalArgumentException e) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+  }
+
   @PostMapping("/creators")
   public Map<String, Object> createCreator(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
@@ -717,9 +750,29 @@ public class CreativeStudioApiController {
     if (script.isBlank()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "script is required");
     }
+    String voiceId = str(body, "voiceId", null);
+    if (voiceId == null || voiceId.isBlank()) {
+      voiceId = creator.voiceId();
+    }
+    if (voiceId == null || voiceId.isBlank()) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST,
+          "voiceId is required — photo avatars have no default HeyGen voice. "
+              + "Pick a voice and save it on the creator, then generate again.");
+    }
+    if (creator.voiceId() == null
+        || creator.voiceId().isBlank()
+        || !voiceId.equals(creator.voiceId())) {
+      try {
+        creators.updateVoiceId(orgId, creatorId, voiceId);
+      } catch (IllegalArgumentException ignored) {
+        // Non-fatal: job input still carries voiceId.
+      }
+    }
     Map<String, Object> input = new LinkedHashMap<>();
     input.put("creatorId", creatorId);
     input.put("script", script);
+    input.put("voiceId", voiceId);
     input.put("aspectRatio", str(body, "aspectRatio", "9:16"));
     input.put("propertyId", str(body, "propertyId", null));
     input.put("campaignId", str(body, "campaignId", null));
