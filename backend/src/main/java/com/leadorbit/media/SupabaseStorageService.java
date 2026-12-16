@@ -181,6 +181,64 @@ public class SupabaseStorageService {
   }
 
   /**
+   * Idempotent stream upload from a local file to {@code orgId/folder/filename} without loading the
+   * whole file into a {@code byte[]} (critical on 512 MB Free hosts).
+   */
+  public UploadResult uploadFixedFromFile(
+      String orgId, String folder, String filename, String contentType, java.nio.file.Path file)
+      throws java.io.IOException, InterruptedException {
+    if (!configured()) {
+      return new UploadResult(
+          false, null, null, "SUPABASE_SERVICE_ROLE_KEY / SUPABASE_URL not configured");
+    }
+    if (file == null || !java.nio.file.Files.isRegularFile(file)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Upload file missing");
+    }
+    long size = java.nio.file.Files.size(file);
+    long max = "video/mp4".equalsIgnoreCase(contentType == null ? "" : contentType)
+        ? 40L * 1024 * 1024
+        : 15L * 1024 * 1024;
+    if (size <= 0 || size > max) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File exceeds size limit");
+    }
+    String safeFolder =
+        (folder == null ? "misc" : folder).replaceAll("[^a-zA-Z0-9._-]", "_");
+    String safeName =
+        (filename == null ? "file" : filename).replaceAll("[^a-zA-Z0-9._-]", "_");
+    String path = orgId.trim() + "/" + safeFolder + "/" + safeName;
+    assertOrgPath(orgId.trim(), path);
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(supabaseUrl + "/storage/v1/object/" + bucket + "/" + path))
+            .timeout(Duration.ofSeconds(180))
+            .headers(authHeaders())
+            .header("Content-Type", contentType == null ? "application/octet-stream" : contentType)
+            .header("x-upsert", "true")
+            .POST(HttpRequest.BodyPublishers.ofFile(file))
+            .build();
+    HttpResponse<String> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    if (response.statusCode() >= 300) {
+      return new UploadResult(
+          false, null, null, null, storageRejection(response.statusCode(), response.body()));
+    }
+    if (preferSignedUrls) {
+      String signed = createSignedUrl(path, 3600).orElse(null);
+      if (signed == null || signed.isBlank()) {
+        return new UploadResult(
+            false,
+            path,
+            null,
+            null,
+            "signed_url_required — ensure the bucket is private and service role can sign");
+      }
+      return new UploadResult(true, path, signed, signed, null);
+    }
+    String publicUrl = supabaseUrl + "/storage/v1/object/public/" + bucket + "/" + path;
+    return new UploadResult(true, path, publicUrl, null, null);
+  }
+
+  /**
    * Streams an already-validated file to Storage without buffering it in memory (videos can be
    * tens of MB on a small Render instance). Callers own type/size validation.
    */
@@ -392,6 +450,32 @@ public class SupabaseStorageService {
       throws java.io.IOException, InterruptedException {
     assertOrgPath(orgId, path);
     return download(path);
+  }
+
+  /**
+   * Downloads an org object straight to a local file (no full {@code byte[]} copy) for FFmpeg /
+   * streaming upload on small hosts.
+   */
+  public void downloadToFileForOrg(String orgId, String path, java.nio.file.Path dest)
+      throws java.io.IOException, InterruptedException {
+    assertOrgPath(orgId, path);
+    if (!configured()) {
+      throw new IllegalStateException("Supabase Storage not configured");
+    }
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(supabaseUrl + "/storage/v1/object/" + bucket + "/" + path))
+            .timeout(Duration.ofSeconds(180))
+            .headers(authHeaders())
+            .GET()
+            .build();
+    HttpResponse<java.nio.file.Path> response =
+        HttpClient.newHttpClient()
+            .send(request, HttpResponse.BodyHandlers.ofFile(dest));
+    if (response.statusCode() >= 300) {
+      java.nio.file.Files.deleteIfExists(dest);
+      throw new IllegalStateException("Storage download failed (HTTP " + response.statusCode() + ")");
+    }
   }
 
   /** Creates a time-limited signed URL. Empty if Storage rejects (e.g. public-only bucket). */

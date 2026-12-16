@@ -33,6 +33,8 @@ public class FfmpegVideoComposer {
   public record ComposeRequest(
       byte[] baseVideoBytes,
       String baseVideoUrl,
+      /** Prefer a local file over {@code baseVideoBytes} to avoid holding duplicate arrays. */
+      Path baseVideoFile,
       String avatarVideoUrl,
       String logoImageUrl,
       String musicUrl,
@@ -40,9 +42,47 @@ public class FfmpegVideoComposer {
       String ctaText,
       String aspectRatio,
       int targetWidth,
-      int targetHeight) {}
+      int targetHeight) {
+    /** Convenience for callers that only have in-memory bytes (tests / legacy). */
+    public ComposeRequest(
+        byte[] baseVideoBytes,
+        String baseVideoUrl,
+        String avatarVideoUrl,
+        String logoImageUrl,
+        String musicUrl,
+        String captionText,
+        String ctaText,
+        String aspectRatio,
+        int targetWidth,
+        int targetHeight) {
+      this(
+          baseVideoBytes,
+          baseVideoUrl,
+          null,
+          avatarVideoUrl,
+          logoImageUrl,
+          musicUrl,
+          captionText,
+          ctaText,
+          aspectRatio,
+          targetWidth,
+          targetHeight);
+    }
+  }
 
   public record ComposeResult(byte[] bytes, String contentType, String filterSummary) {}
+
+  /**
+   * File-backed compose result. Caller must {@link #close()} to delete the work directory (and
+   * output) after uploading.
+   */
+  public record ComposeFileResult(Path outputFile, Path workDir, String contentType, String filterSummary)
+      implements AutoCloseable {
+    @Override
+    public void close() {
+      deleteRecursive(workDir);
+    }
+  }
 
   private final String ffmpegPath;
   private final HttpClient http =
@@ -80,35 +120,53 @@ public class FfmpegVideoComposer {
    * called), the process is destroyed and an exception is thrown without inventing output.
    */
   public ComposeResult compose(ComposeRequest req, AtomicBoolean cancelled) throws Exception {
+    try (ComposeFileResult file = composeToFile(req, cancelled)) {
+      byte[] bytes = Files.readAllBytes(file.outputFile());
+      if (bytes.length < 100) {
+        throw new IllegalStateException("ffmpeg produced empty output");
+      }
+      return new ComposeResult(bytes, file.contentType(), file.filterSummary());
+    }
+  }
+
+  /**
+   * Runs FFmpeg and leaves the output on disk so callers can stream-upload without a second
+   * in-memory copy of the finished MP4. Closes the result to delete temps.
+   */
+  public ComposeFileResult composeToFile(ComposeRequest req, AtomicBoolean cancelled)
+      throws Exception {
     if (!available()) {
       throw new IllegalStateException("ffmpeg binary not available at path: " + ffmpegPath);
     }
     Path work = Files.createTempDirectory("lo-compose-");
     Process proc = null;
+    boolean success = false;
     try {
       Path base = work.resolve("base.mp4");
-      if (req.baseVideoBytes() != null && req.baseVideoBytes().length > 0) {
+      if (req.baseVideoFile() != null && Files.isRegularFile(req.baseVideoFile())) {
+        Files.copy(req.baseVideoFile(), base);
+      } else if (req.baseVideoBytes() != null && req.baseVideoBytes().length > 0) {
         Files.write(base, req.baseVideoBytes());
       } else if (req.baseVideoUrl() != null && !req.baseVideoUrl().isBlank()) {
-        Files.write(base, download(req.baseVideoUrl()));
+        downloadToFile(req.baseVideoUrl(), base);
       } else {
-        throw new IllegalArgumentException("base video bytes or URL required");
+        throw new IllegalArgumentException("base video bytes, file, or URL required");
       }
 
       Path avatar = null;
       if (req.avatarVideoUrl() != null && !req.avatarVideoUrl().isBlank()) {
         avatar = work.resolve("avatar.mp4");
-        Files.write(avatar, download(req.avatarVideoUrl()));
+        downloadToFile(req.avatarVideoUrl(), avatar);
       }
       Path logo = null;
       if (req.logoImageUrl() != null && !req.logoImageUrl().isBlank()) {
         logo = work.resolve("logo.png");
-        Files.write(logo, download(req.logoImageUrl()));
+        downloadToFile(req.logoImageUrl(), logo);
       }
       Path music = null;
       if (req.musicUrl() != null && !req.musicUrl().isBlank()) {
         music = work.resolve("music.mp3");
-        Files.write(music, download(req.musicUrl()));
+        downloadToFile(req.musicUrl(), music);
       }
 
       int width = req.targetWidth() > 0 ? req.targetWidth() : defaultWidth(req.aspectRatio());
@@ -128,9 +186,14 @@ public class FfmpegVideoComposer {
               .name("ffmpeg-drain")
               .start(
                   () -> {
-                    try {
-                      byte[] chunk = running.getInputStream().readAllBytes();
-                      logBuf.append(new String(chunk, StandardCharsets.UTF_8));
+                    try (var in = running.getInputStream()) {
+                      byte[] buf = new byte[4096];
+                      int n;
+                      while ((n = in.read(buf)) >= 0) {
+                        if (logBuf.length() < 8_000) {
+                          logBuf.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+                        }
+                      }
                     } catch (IOException ignored) {
                     }
                   });
@@ -155,16 +218,18 @@ public class FfmpegVideoComposer {
         log.warn("ffmpeg failed: {}", truncate(logOut));
         throw new IllegalStateException("ffmpeg exit " + proc.exitValue() + ": " + truncate(logOut));
       }
-      byte[] bytes = Files.readAllBytes(out);
-      if (bytes.length < 100) {
+      if (!Files.isRegularFile(out) || Files.size(out) < 100) {
         throw new IllegalStateException("ffmpeg produced empty output");
       }
-      return new ComposeResult(bytes, "video/mp4", summarize(req));
+      success = true;
+      return new ComposeFileResult(out, work, "video/mp4", summarize(req));
     } finally {
       if (proc != null) {
         activeProcess.compareAndSet(proc, null);
       }
-      deleteRecursive(work);
+      if (!success) {
+        deleteRecursive(work);
+      }
     }
   }
 
@@ -305,11 +370,16 @@ public class FfmpegVideoComposer {
     cmd.add("-preset");
     cmd.add("veryfast");
     cmd.add("-crf");
-    cmd.add("23");
+    cmd.add("28");
+    // Cap encode threads on small Free instances to reduce peak RSS.
+    cmd.add("-threads");
+    cmd.add("1");
+    cmd.add("-filter_threads");
+    cmd.add("1");
     cmd.add("-c:a");
     cmd.add("aac");
     cmd.add("-b:a");
-    cmd.add("128k");
+    cmd.add("96k");
     cmd.add("-shortest");
     cmd.add("-movflags");
     cmd.add("+faststart");
@@ -317,15 +387,15 @@ public class FfmpegVideoComposer {
     return cmd;
   }
 
-  private byte[] download(String url) throws IOException, InterruptedException {
-    HttpResponse<byte[]> res =
+  private void downloadToFile(String url, Path dest) throws IOException, InterruptedException {
+    HttpResponse<Path> res =
         http.send(
             HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(2)).GET().build(),
-            HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse.BodyHandlers.ofFile(dest));
     if (res.statusCode() >= 300) {
+      Files.deleteIfExists(dest);
       throw new IOException("Download failed HTTP " + res.statusCode() + " for " + truncate(url));
     }
-    return res.body();
   }
 
   static int defaultWidth(String aspect) {
