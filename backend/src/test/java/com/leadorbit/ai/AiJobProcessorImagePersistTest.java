@@ -63,7 +63,10 @@ class AiJobProcessorImagePersistTest {
             creators,
             usage,
             composeWorker,
-            mapper);
+            org.mockito.Mockito.mock(VideoRawCompletionService.class),
+            mapper,
+            true,
+            12);
     org.mockito.Mockito.lenient().doNothing().when(jobs).markProgress(anyString(), anyInt());
     org.mockito.Mockito.lenient().when(jobs.markCompleted(anyString(), anyString())).thenReturn(true);
     org.mockito.Mockito.lenient().doNothing().when(jobs).attachAssetId(anyString(), anyString());

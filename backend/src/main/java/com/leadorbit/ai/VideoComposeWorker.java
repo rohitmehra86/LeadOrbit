@@ -50,9 +50,11 @@ public class VideoComposeWorker {
   private final SupabaseStorageService storage;
   private final CreativeAssetStore creatives;
   private final AiUsageStore usage;
+  private final VideoRawCompletionService rawCompletion;
   private final ObjectMapper mapper;
   private final int concurrency;
   private final long heartbeatMs;
+  private final boolean composeEnabled;
   private final String workerId = "vcw-" + UUID.randomUUID().toString().substring(0, 8);
 
   private final Semaphore slots;
@@ -67,21 +69,26 @@ public class VideoComposeWorker {
       SupabaseStorageService storage,
       CreativeAssetStore creatives,
       AiUsageStore usage,
+      VideoRawCompletionService rawCompletion,
       ObjectMapper mapper,
       @Value("${leadorbit.ai.compose.concurrency:1}") int concurrency,
-      @Value("${leadorbit.ai.compose.heartbeat-ms:10000}") long heartbeatMs) {
+      @Value("${leadorbit.ai.compose.heartbeat-ms:10000}") long heartbeatMs,
+      @Value("${leadorbit.ai.compose.enabled:false}") boolean composeEnabled) {
     this.jobs = jobs;
     this.composer = composer;
     this.storage = storage;
     this.creatives = creatives;
     this.usage = usage;
+    this.rawCompletion = rawCompletion;
     this.mapper = mapper;
+    this.composeEnabled = composeEnabled;
     // 0 disables local compose (web instance defers to a dedicated Render Background Worker).
+    // When AI_VIDEO_COMPOSE_ENABLED=false we still reclaim to raw-complete stuck composing jobs.
     this.concurrency = Math.max(0, Math.min(4, concurrency));
     this.heartbeatMs = Math.max(2_000L, heartbeatMs);
-    this.slots = new Semaphore(Math.max(1, this.concurrency));
+    this.slots = new Semaphore(Math.max(1, Math.max(this.concurrency, 1)));
     this.executor =
-        this.concurrency == 0
+        this.concurrency == 0 && composeEnabled
             ? Executors.newSingleThreadExecutor(
                 r -> {
                   Thread t = new Thread(r, "video-compose-worker-disabled");
@@ -89,7 +96,7 @@ public class VideoComposeWorker {
                   return t;
                 })
             : Executors.newFixedThreadPool(
-                this.concurrency,
+                Math.max(1, this.concurrency == 0 ? 1 : this.concurrency),
                 r -> {
                   Thread t = new Thread(r, "video-compose-worker");
                   t.setDaemon(true);
@@ -101,6 +108,10 @@ public class VideoComposeWorker {
   public boolean enqueue(String jobId) {
     if (jobId == null || jobId.isBlank()) {
       return false;
+    }
+    if (!composeEnabled) {
+      // Still accept so stuck composing jobs can raw-complete on Free hosts.
+      return submit(jobId);
     }
     if (concurrency == 0) {
       log.debug("Compose worker disabled (concurrency=0); job {} left for dedicated worker reclaim", jobId);
@@ -115,7 +126,10 @@ public class VideoComposeWorker {
 
   @Scheduled(fixedDelayString = "${leadorbit.ai.compose.poll-ms:4000}")
   public void reclaim() {
-    if (!accepting.get() || concurrency == 0) {
+    if (!accepting.get()) {
+      return;
+    }
+    if (composeEnabled && concurrency == 0) {
       return;
     }
     try {
@@ -207,210 +221,238 @@ public class VideoComposeWorker {
       JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
       boolean videoComposeJob = "video_compose".equals(job.jobType());
 
-      byte[] baseBytes = loadBaseBytes(job, input, prior, checkpoint, checkpointLock, videoComposeJob);
-      if (cancelled.get() || !accepting.get()) {
-        log.info("Compose aborted before FFmpeg for {} (shutdown)", jobId);
+      // Free-tier safety: never invoke FFmpeg; finish from durable raw checkpoint.
+      if (!composeEnabled) {
+        if (!VideoJobCheckpoint.hasRawVideo(prior)
+            && VideoJobCheckpoint.rawStoragePath(prior).isBlank()) {
+          throw StudioJobException.infra(
+              "Compose disabled and no rawStoragePath — cannot complete without FFmpeg");
+        }
+        ProcessMemoryDiagnostics.logStage("compose-worker-raw-complete-" + jobId);
+        rawCompletion.completeFromCheckpoint(job, checkpoint, input);
         return;
       }
 
-      String headline = input.path("headline").asText("Property video");
-      String primary = input.path("primaryText").asText("");
-      String ctaText = input.path("ctaText").asText("Learn more");
-      String aspect = input.path("aspectRatio").asText(videoComposeJob ? "9:16" : "9:16");
-      String logoUrl = input.path("logoUrl").asText("");
-      String musicUrl = input.path("musicUrl").asText("");
-      String avatarVideoUrl = input.path("avatarVideoUrl").asText("");
-      String videoType = input.path("videoType").asText("short_ad");
-      String propertyId = textOrNull(input, "propertyId");
-      String campaignId = textOrNull(input, "campaignId");
+      java.nio.file.Path workDir = java.nio.file.Files.createTempDirectory("lo-vcw-");
+      java.nio.file.Path baseFile = workDir.resolve("base.mp4");
+      try {
+        loadBaseFile(job, input, prior, checkpoint, checkpointLock, videoComposeJob, baseFile);
+        if (cancelled.get() || !accepting.get()) {
+          log.info("Compose aborted before FFmpeg for {} (shutdown)", jobId);
+          return;
+        }
 
-      boolean shouldCompose =
-          videoComposeJob
-              || COMPOSE_VIDEO_TYPES.contains(videoType)
-              || input.path("compose").asBoolean(false)
-              || !logoUrl.isBlank()
-              || !musicUrl.isBlank()
-              || !avatarVideoUrl.isBlank();
+        String headline = input.path("headline").asText("Property video");
+        String primary = input.path("primaryText").asText("");
+        String ctaText = input.path("ctaText").asText("Learn more");
+        String aspect = input.path("aspectRatio").asText(videoComposeJob ? "9:16" : "9:16");
+        String logoUrl = input.path("logoUrl").asText("");
+        String musicUrl = input.path("musicUrl").asText("");
+        String avatarVideoUrl = input.path("avatarVideoUrl").asText("");
+        String videoType = input.path("videoType").asText("short_ad");
+        String propertyId = textOrNull(input, "propertyId");
+        String campaignId = textOrNull(input, "campaignId");
 
-      byte[] finalBytes = baseBytes;
-      String composeSummary = null;
-      if (shouldCompose && composer.available()) {
-        AtomicInteger tick = new AtomicInteger(0);
-        Thread heartbeat =
-            Thread.ofVirtual()
-                .name("compose-heartbeat-" + jobId)
-                .start(
-                    () -> {
-                      while (!cancelled.get() && accepting.get() && inFlight.contains(jobId)) {
-                        try {
-                          Thread.sleep(heartbeatMs);
-                        } catch (InterruptedException e) {
-                          Thread.currentThread().interrupt();
-                          return;
-                        }
-                        if (cancelled.get() || !accepting.get()) {
-                          return;
-                        }
-                        int progress = VideoPipelinePhase.composingProgress(tick.getAndIncrement());
-                        try {
-                          synchronized (checkpointLock) {
-                            writeLease(
-                                jobId, checkpoint, VideoPipelinePhase.COMPOSING, progress);
+        boolean shouldCompose =
+            videoComposeJob
+                || COMPOSE_VIDEO_TYPES.contains(videoType)
+                || input.path("compose").asBoolean(false)
+                || !logoUrl.isBlank()
+                || !musicUrl.isBlank()
+                || !avatarVideoUrl.isBlank();
+
+        java.nio.file.Path uploadFile = baseFile;
+        String composeSummary = null;
+        FfmpegVideoComposer.ComposeFileResult composedFile = null;
+        if (shouldCompose && composer.available()) {
+          AtomicInteger tick = new AtomicInteger(0);
+          Thread heartbeat =
+              Thread.ofVirtual()
+                  .name("compose-heartbeat-" + jobId)
+                  .start(
+                      () -> {
+                        while (!cancelled.get() && accepting.get() && inFlight.contains(jobId)) {
+                          try {
+                            Thread.sleep(heartbeatMs);
+                          } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
                           }
-                        } catch (Exception e) {
-                          log.debug("Heartbeat failed for {}: {}", jobId, e.getMessage());
-                          return;
+                          if (cancelled.get() || !accepting.get()) {
+                            return;
+                          }
+                          int progress = VideoPipelinePhase.composingProgress(tick.getAndIncrement());
+                          try {
+                            synchronized (checkpointLock) {
+                              writeLease(
+                                  jobId, checkpoint, VideoPipelinePhase.COMPOSING, progress);
+                            }
+                          } catch (Exception e) {
+                            log.debug("Heartbeat failed for {}: {}", jobId, e.getMessage());
+                            return;
+                          }
                         }
-                      }
-                    });
-        try {
-          var composed =
-              composer.compose(
-                  new FfmpegVideoComposer.ComposeRequest(
-                      baseBytes,
-                      null,
-                      avatarVideoUrl.isBlank() ? null : avatarVideoUrl,
-                      logoUrl.isBlank() ? null : logoUrl,
-                      musicUrl.isBlank() ? null : musicUrl,
-                      headline,
-                      ctaText,
-                      aspect,
-                      0,
-                      0),
-                  cancelled);
-          finalBytes = composed.bytes();
-          composeSummary = composed.filterSummary();
-          checkpoint.put("compose", composeSummary);
-        } catch (Exception e) {
-          if (cancelled.get() || !accepting.get()) {
-            log.info("Compose cancelled for {} during FFmpeg (state left for recovery)", jobId);
-            return;
+                      });
+          try {
+            ProcessMemoryDiagnostics.logStage("compose-ffmpeg-start-" + jobId);
+            composedFile =
+                composer.composeToFile(
+                    new FfmpegVideoComposer.ComposeRequest(
+                        null,
+                        null,
+                        baseFile,
+                        avatarVideoUrl.isBlank() ? null : avatarVideoUrl,
+                        logoUrl.isBlank() ? null : logoUrl,
+                        musicUrl.isBlank() ? null : musicUrl,
+                        headline,
+                        ctaText,
+                        aspect,
+                        0,
+                        0),
+                    cancelled);
+            uploadFile = composedFile.outputFile();
+            composeSummary = composedFile.filterSummary();
+            checkpoint.put("compose", composeSummary);
+            ProcessMemoryDiagnostics.logStage("compose-ffmpeg-done-" + jobId);
+          } catch (Exception e) {
+            if (cancelled.get() || !accepting.get()) {
+              log.info("Compose cancelled for {} during FFmpeg (state left for recovery)", jobId);
+              return;
+            }
+            throw StudioJobException.ffmpeg(
+                e.getMessage() == null ? "FFmpeg composition failed" : e.getMessage(), e);
+          } finally {
+            cancelled.set(true);
+            heartbeat.interrupt();
           }
-          throw StudioJobException.ffmpeg(
-              e.getMessage() == null ? "FFmpeg composition failed" : e.getMessage(), e);
-        } finally {
-          cancelled.set(true);
-          heartbeat.interrupt();
+        } else if (shouldCompose && !composer.available()) {
+          checkpoint.put("composeSkipped", "ffmpeg_unavailable");
         }
-      } else if (shouldCompose && !composer.available()) {
-        checkpoint.put("composeSkipped", "ffmpeg_unavailable");
-      }
 
-      if (!accepting.get()) {
-        log.info("Compose aborted before upload for {} (shutdown)", jobId);
-        return;
-      }
-
-      synchronized (checkpointLock) {
-        writeLease(
-            jobId,
-            checkpoint,
-            VideoPipelinePhase.UPLOADING,
-            VideoPipelinePhase.UPLOADING.defaultProgress());
-      }
-      if (!storage.configured()) {
-        throw StudioJobException.storage("Supabase Storage required to persist composed videos");
-      }
-
-      var uploaded =
-          storage.uploadFixed(
-              job.orgId(),
-              VideoJobCheckpoint.FINAL_FOLDER,
-              VideoJobCheckpoint.finalObjectName(job.id()),
-              "video/mp4",
-              finalBytes);
-      if (!uploaded.ok() || uploaded.publicUrl() == null || uploaded.publicUrl().isBlank()) {
-        throw StudioJobException.storage(
-            "Supabase upload failed for composed video: " + uploaded.error());
-      }
-      String publicUrl =
-          uploaded.signedUrl() != null && !uploaded.signedUrl().isBlank()
-              ? uploaded.signedUrl()
-              : uploaded.publicUrl();
-
-      checkpoint.put("url", publicUrl);
-      checkpoint.put("storagePath", uploaded.path());
-      checkpoint.put("finalStoragePath", uploaded.path());
-      checkpoint.put("provider", job.provider() == null ? "gemini" : job.provider());
-      if (!checkpoint.containsKey("model") && job.model() != null) {
-        checkpoint.put("model", job.model());
-      }
-
-      int durationSec =
-          checkpoint.get("durationSec") instanceof Number n
-              ? n.intValue()
-              : input.path("durationSec").asInt(8);
-
-      String assetId = job.assetId();
-      if (assetId == null || assetId.isBlank()) {
-        Object existingAsset = checkpoint.get("assetId");
-        if (existingAsset != null && !existingAsset.toString().isBlank()) {
-          assetId = existingAsset.toString();
+        if (!accepting.get()) {
+          log.info("Compose aborted before upload for {} (shutdown)", jobId);
+          return;
         }
-      }
-      if (assetId == null || assetId.isBlank()) {
-        var asset =
-            creatives.createVideo(
+
+        synchronized (checkpointLock) {
+          writeLease(
+              jobId,
+              checkpoint,
+              VideoPipelinePhase.UPLOADING,
+              VideoPipelinePhase.UPLOADING.defaultProgress());
+        }
+        if (!storage.configured()) {
+          throw StudioJobException.storage("Supabase Storage required to persist composed videos");
+        }
+
+        ProcessMemoryDiagnostics.logStage("compose-upload-start-" + jobId);
+        var uploaded =
+            storage.uploadFixedFromFile(
                 job.orgId(),
-                job.userId(),
-                campaignId,
-                propertyId,
-                headline,
-                "instagram_reels",
-                primary,
-                headline,
-                "",
-                "LEARN_MORE",
-                publicUrl,
-                durationSec,
-                composeSummary != null ? "gemini-omni+ffmpeg" : "gemini-omni",
-                "video",
-                uploaded.path());
-        assetId = asset.id();
-        jobs.attachAssetId(job.id(), assetId);
-      } else {
-        try {
-          creatives.attachVideoUrl(job.orgId(), assetId, publicUrl, durationSec);
-          creatives.attachMediaStoragePath(job.orgId(), assetId, uploaded.path());
-        } catch (Exception e) {
-          log.debug("Asset refresh for {} skipped: {}", assetId, e.getMessage());
+                VideoJobCheckpoint.FINAL_FOLDER,
+                VideoJobCheckpoint.finalObjectName(job.id()),
+                "video/mp4",
+                uploadFile);
+        if (composedFile != null) {
+          composedFile.close();
+          composedFile = null;
         }
-      }
-      checkpoint.put("assetId", assetId);
+        if (!uploaded.ok() || uploaded.publicUrl() == null || uploaded.publicUrl().isBlank()) {
+          throw StudioJobException.storage(
+              "Supabase upload failed for composed video: " + uploaded.error());
+        }
+        String publicUrl =
+            uploaded.signedUrl() != null && !uploaded.signedUrl().isBlank()
+                ? uploaded.signedUrl()
+                : uploaded.publicUrl();
 
-      double estimatedCost =
-          checkpoint.get("estimatedCostUsd") instanceof Number n
-              ? n.doubleValue()
-              : durationSec * 0.07;
-      checkpoint.put("estimatedCostUsd", estimatedCost);
-      checkpoint.put("costSource", "estimate");
-      checkpoint.remove("composeLeaseOwner");
-      checkpoint.remove("composeLeaseUntil");
-      Map<String, Object> completed =
-          VideoJobCheckpoint.withPhase(checkpoint, VideoPipelinePhase.COMPLETED, Instant.now());
-      completed.put("phase", VideoPipelinePhase.COMPLETED.wire());
+        checkpoint.put("url", publicUrl);
+        checkpoint.put("storagePath", uploaded.path());
+        checkpoint.put("finalStoragePath", uploaded.path());
+        checkpoint.put("videoKind", composeSummary != null ? "composed" : "raw");
+        checkpoint.put("provider", job.provider() == null ? "gemini" : job.provider());
+        if (!checkpoint.containsKey("model") && job.model() != null) {
+          checkpoint.put("model", job.model());
+        }
 
-      if (!jobs.markCompleted(job.id(), mapper.writeValueAsString(completed))) {
-        log.info("AI job {} already completed during compose (idempotent skip)", job.id());
-        return;
+        int durationSec =
+            checkpoint.get("durationSec") instanceof Number n
+                ? n.intValue()
+                : input.path("durationSec").asInt(8);
+
+        String assetId = job.assetId();
+        if (assetId == null || assetId.isBlank()) {
+          Object existingAsset = checkpoint.get("assetId");
+          if (existingAsset != null && !existingAsset.toString().isBlank()) {
+            assetId = existingAsset.toString();
+          }
+        }
+        if (assetId == null || assetId.isBlank()) {
+          var asset =
+              creatives.createVideo(
+                  job.orgId(),
+                  job.userId(),
+                  campaignId,
+                  propertyId,
+                  headline,
+                  "instagram_reels",
+                  primary,
+                  headline,
+                  "",
+                  "LEARN_MORE",
+                  publicUrl,
+                  durationSec,
+                  composeSummary != null ? "gemini-omni+ffmpeg" : "gemini-omni",
+                  "video",
+                  uploaded.path());
+          assetId = asset.id();
+          jobs.attachAssetId(job.id(), assetId);
+        } else {
+          try {
+            creatives.attachVideoUrl(job.orgId(), assetId, publicUrl, durationSec);
+            creatives.attachMediaStoragePath(job.orgId(), assetId, uploaded.path());
+          } catch (Exception e) {
+            log.debug("Asset refresh for {} skipped: {}", assetId, e.getMessage());
+          }
+        }
+        checkpoint.put("assetId", assetId);
+
+        double estimatedCost =
+            checkpoint.get("estimatedCostUsd") instanceof Number n
+                ? n.doubleValue()
+                : durationSec * 0.07;
+        checkpoint.put("estimatedCostUsd", estimatedCost);
+        checkpoint.put("costSource", "estimate");
+        checkpoint.remove("composeLeaseOwner");
+        checkpoint.remove("composeLeaseUntil");
+        Map<String, Object> completed =
+            VideoJobCheckpoint.withPhase(checkpoint, VideoPipelinePhase.COMPLETED, Instant.now());
+        completed.put("phase", VideoPipelinePhase.COMPLETED.wire());
+
+        if (!jobs.markCompleted(job.id(), mapper.writeValueAsString(completed))) {
+          log.info("AI job {} already completed during compose (idempotent skip)", job.id());
+          return;
+        }
+        usage.recordExtended(
+            job.orgId(),
+            job.userId(),
+            job.jobType(),
+            job.provider() == null ? "gemini" : job.provider(),
+            job.model(),
+            0,
+            0,
+            0,
+            1,
+            campaignId,
+            true,
+            "video compose",
+            estimatedCost,
+            null,
+            "estimate",
+            "usage-" + job.id());
+      } finally {
+        deleteDirQuiet(workDir);
       }
-      usage.recordExtended(
-          job.orgId(),
-          job.userId(),
-          job.jobType(),
-          job.provider() == null ? "gemini" : job.provider(),
-          job.model(),
-          0,
-          0,
-          0,
-          1,
-          campaignId,
-          true,
-          "video compose",
-          estimatedCost,
-          null,
-          "estimate",
-          "usage-" + job.id());
     } catch (Exception e) {
       if (!accepting.get() || (cancelFlags.get(jobId) != null && cancelFlags.get(jobId).get()
           && e.getMessage() != null
@@ -422,18 +464,20 @@ public class VideoComposeWorker {
     }
   }
 
-  private byte[] loadBaseBytes(
+  private void loadBaseFile(
       AiJob job,
       JsonNode input,
       JsonNode prior,
       Map<String, Object> checkpoint,
       Object checkpointLock,
-      boolean videoComposeJob)
+      boolean videoComposeJob,
+      java.nio.file.Path dest)
       throws Exception {
     String rawPath = VideoJobCheckpoint.rawStoragePath(prior);
     if (!rawPath.isBlank()) {
       try {
-        return storage.downloadForOrg(job.orgId(), rawPath);
+        storage.downloadToFileForOrg(job.orgId(), rawPath, dest);
+        return;
       } catch (Exception e) {
         throw StudioJobException.storage("Failed to download raw video checkpoint: " + e.getMessage());
       }
@@ -443,15 +487,19 @@ public class VideoComposeWorker {
       if (baseUrl.isBlank()) {
         throw StudioJobException.provider("baseVideoUrl is required for video_compose");
       }
-      // Download via composer path: store as raw checkpoint first for idempotent recovery.
-      byte[] bytes = storageDownloadUrl(baseUrl);
+      // Stream URL → temp file → durable raw checkpoint (no readAllBytes).
+      try (var in = java.net.URI.create(baseUrl).toURL().openStream()) {
+        java.nio.file.Files.copy(in, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      } catch (Exception e) {
+        throw StudioJobException.storage("Failed to download base video URL: " + e.getMessage());
+      }
       var uploaded =
-          storage.uploadFixed(
+          storage.uploadFixedFromFile(
               job.orgId(),
               VideoJobCheckpoint.RAW_FOLDER,
               VideoJobCheckpoint.rawObjectName(job.id()),
               "video/mp4",
-              bytes);
+              dest);
       if (!uploaded.ok()) {
         throw StudioJobException.storage("Failed to checkpoint base video: " + uploaded.error());
       }
@@ -459,17 +507,26 @@ public class VideoComposeWorker {
         checkpoint.put("rawStoragePath", uploaded.path());
         writeLease(job.id(), checkpoint, VideoPipelinePhase.COMPOSING, 84);
       }
-      return bytes;
+      return;
     }
     throw StudioJobException.infra(
         "Missing rawStoragePath checkpoint — cannot compose without re-running Gemini");
   }
 
-  private byte[] storageDownloadUrl(String url) throws Exception {
-    try (var in = java.net.URI.create(url).toURL().openStream()) {
-      return in.readAllBytes();
-    } catch (Exception e) {
-      throw StudioJobException.storage("Failed to download base video URL: " + e.getMessage());
+  private static void deleteDirQuiet(java.nio.file.Path dir) {
+    if (dir == null) {
+      return;
+    }
+    try (var walk = java.nio.file.Files.walk(dir)) {
+      walk.sorted((a, b) -> b.compareTo(a))
+          .forEach(
+              p -> {
+                try {
+                  java.nio.file.Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+              });
+    } catch (Exception ignored) {
     }
   }
 

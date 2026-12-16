@@ -56,15 +56,22 @@ COPY --from=frontend-build /frontend/.next/standalone /app/frontend
 COPY --from=frontend-build /frontend/.next/static /app/frontend/.next/static
 COPY --from=frontend-build /frontend/public /app/frontend/public
 COPY scripts/render-start.sh /app/render-start.sh
-RUN chmod +x /app/render-start.sh && chown -R appuser:appuser /app
+COPY scripts/render-worker-start.sh /app/render-worker-start.sh
+RUN chmod +x /app/render-start.sh /app/render-worker-start.sh && chown -R appuser:appuser /app
 
 USER appuser
 ENV PORT=8080
 ENV SPRING_PORT=8081
 ENV SPRING_PROFILES_ACTIVE=supabase
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=55.0 -XX:+UseContainerSupport -Xms64m"
+# Free combined Next+Spring+optional FFmpeg: keep JVM well under the 512 MB cgroup.
+# render.yaml must match — Render env overrides this ENV if set differently.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40.0 -XX:+UseContainerSupport -Xms32m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+ExitOnOutOfMemoryError"
+ENV NODE_OPTIONS="--max-old-space-size=160"
 ENV NEXT_PUBLIC_API_BASE_URL=/api-proxy
 ENV API_PROXY_TARGET=http://127.0.0.1:8081
+ENV AI_VIDEO_COMPOSE_ENABLED=false
+ENV AI_COMPOSE_CONCURRENCY=1
+ENV AI_VIDEO_MAX_RAW_MB=12
 # Runtime copy is harmless; Maps key for the browser was already inlined at build.
 EXPOSE 8080
 ENTRYPOINT ["/app/render-start.sh"]

@@ -25,8 +25,15 @@ public class LivezController {
   }
 
   @GetMapping({"/livez", "/healthz"})
-  public Map<String, String> livez() {
-    return Map.of("status", "ok");
+  public Map<String, Object> livez() {
+    Runtime rt = Runtime.getRuntime();
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("status", "ok");
+    // Lightweight heap snapshot for Free-tier OOM triage (no DB, no secrets).
+    body.put("heapUsedMb", (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024));
+    body.put("heapTotalMb", rt.totalMemory() / (1024 * 1024));
+    body.put("heapMaxMb", rt.maxMemory() / (1024 * 1024));
+    return body;
   }
 
   @GetMapping("/readyz")

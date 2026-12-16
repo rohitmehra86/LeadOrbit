@@ -256,6 +256,7 @@ export function LibraryWorkspace({ orgId, token, properties, campaigns }: Props)
                   <p className="text-xs text-ink-mute">
                     {a.mediaKind || "image"} · {a.status}
                     {a.placement ? ` · ${a.placement}` : ""}
+                    {a.source === "gemini-omni-raw" ? " · uncomposed raw" : ""}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <button

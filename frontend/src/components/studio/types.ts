@@ -62,6 +62,25 @@ export const VIDEO_PHASE_LABELS: Record<string, string> = {
   failed: "Failed",
 };
 
+/** Result JSON markers when Free-tier skips FFmpeg and publishes the Gemini raw clip. */
+export function isRawVideoResult(resultJson: string | null | undefined): boolean {
+  if (!resultJson) return false;
+  try {
+    const r = JSON.parse(resultJson) as {
+      videoKind?: string;
+      composeSkipped?: string;
+      compose?: string;
+      source?: string;
+    };
+    if (r.videoKind === "raw") return true;
+    if (r.compose === "skipped") return true;
+    if (typeof r.composeSkipped === "string" && r.composeSkipped.length > 0) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export const VIDEO_ERROR_KIND_LABELS: Record<string, string> = {
   provider: "AI provider error",
   ffmpeg: "Video composition error",

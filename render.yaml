@@ -25,8 +25,15 @@ services:
         value: supabase
       - key: PORT
         value: "8080"
+      # Must stay consistent with Dockerfile: 75% heap OOMs Free 512 MB with Next+FFmpeg.
       - key: JAVA_TOOL_OPTIONS
-        value: "-XX:MaxRAMPercentage=75.0"
+        value: "-XX:MaxRAMPercentage=40.0 -XX:+UseContainerSupport -Xms32m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+ExitOnOutOfMemoryError"
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=160"
+      - key: AI_VIDEO_COMPOSE_ENABLED
+        value: "false"
+      - key: AI_VIDEO_MAX_RAW_MB
+        value: "12"
       - key: API_AUTH_REQUIRED
         value: "true"
       - key: SUPABASE_URL
@@ -139,8 +146,17 @@ services:
         value: supabase
       - key: PORT
         value: "8080"
+      # Must stay consistent with Dockerfile: 75% heap OOMs Free 512 MB with Next+FFmpeg.
       - key: JAVA_TOOL_OPTIONS
-        value: "-XX:MaxRAMPercentage=75.0"
+        value: "-XX:MaxRAMPercentage=40.0 -XX:+UseContainerSupport -Xms32m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:+ExitOnOutOfMemoryError"
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=160"
+      - key: AI_VIDEO_COMPOSE_ENABLED
+        value: "false"
+      - key: AI_VIDEO_MAX_RAW_MB
+        value: "12"
+      - key: AI_COMPOSE_CONCURRENCY
+        value: "1"
       - key: API_AUTH_REQUIRED
         value: "true"
       - key: SUPABASE_URL
