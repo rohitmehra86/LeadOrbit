@@ -14,11 +14,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -37,7 +39,10 @@ public class AiJobProcessor {
   private final AiCreatorStore creators;
   private final AiUsageStore usage;
   private final VideoComposeWorker composeWorker;
+  private final VideoRawCompletionService rawCompletion;
   private final ObjectMapper mapper;
+  private final boolean videoComposeEnabled;
+  private final int maxRawMb;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
 
@@ -52,7 +57,10 @@ public class AiJobProcessor {
       AiCreatorStore creators,
       AiUsageStore usage,
       VideoComposeWorker composeWorker,
-      ObjectMapper mapper) {
+      VideoRawCompletionService rawCompletion,
+      ObjectMapper mapper,
+      @Value("${leadorbit.ai.compose.enabled:false}") boolean videoComposeEnabled,
+      @Value("${leadorbit.ai.compose.max-raw-mb:12}") int maxRawMb) {
     this.jobs = jobs;
     this.gateway = gateway;
     this.geminiVideo = geminiVideo;
@@ -63,7 +71,10 @@ public class AiJobProcessor {
     this.creators = creators;
     this.usage = usage;
     this.composeWorker = composeWorker;
+    this.rawCompletion = rawCompletion;
     this.mapper = mapper;
+    this.videoComposeEnabled = videoComposeEnabled;
+    this.maxRawMb = Math.max(1, Math.min(40, maxRawMb));
   }
 
   @Scheduled(fixedDelayString = "${leadorbit.ai.jobs.poll-ms:3000}")
@@ -295,13 +306,16 @@ public class AiJobProcessor {
     JsonNode prior =
         mapper.readTree(job.resultJson() == null || job.resultJson().isBlank() ? "{}" : job.resultJson());
     Map<String, Object> checkpoint = VideoJobCheckpoint.baseFrom(prior);
+    JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
 
     // Restart recovery: only skip Gemini when raw bytes were durably persisted.
-    // Phase-only markers without rawStoragePath must not suppress generation.
     if (VideoJobCheckpoint.hasRawVideo(prior)) {
+      if (!videoComposeEnabled) {
+        rawCompletion.completeFromCheckpoint(job, checkpoint, input);
+        return;
+      }
       Map<String, Object> handoff =
-          VideoJobCheckpoint.withPhase(
-              checkpoint, VideoPipelinePhase.COMPOSING, java.time.Instant.now());
+          VideoJobCheckpoint.withPhase(checkpoint, VideoPipelinePhase.COMPOSING, Instant.now());
       jobs.markProgressResult(
           job.id(),
           VideoPipelinePhase.COMPOSING.defaultProgress(),
@@ -314,7 +328,6 @@ public class AiJobProcessor {
       return;
     }
 
-    JsonNode input = mapper.readTree(job.inputJson() == null ? "{}" : job.inputJson());
     String prompt = input.path("prompt").asText("");
     if (prompt.isBlank()) {
       prompt = input.path("script").asText("");
@@ -336,13 +349,13 @@ public class AiJobProcessor {
           "Supabase Storage is required to persist Gemini videos — configure SUPABASE_SERVICE_ROLE_KEY");
     }
 
+    ProcessMemoryDiagnostics.logStage("video-generate-start-" + job.id());
     checkpoint.put("phase", VideoPipelinePhase.GENERATING.wire());
     jobs.markProgressResult(
         job.id(),
         VideoPipelinePhase.GENERATING.defaultProgress(),
         mapper.writeValueAsString(
-            VideoJobCheckpoint.withPhase(
-                checkpoint, VideoPipelinePhase.GENERATING, java.time.Instant.now())));
+            VideoJobCheckpoint.withPhase(checkpoint, VideoPipelinePhase.GENERATING, Instant.now())));
 
     GeminiVideoClient.GeminiVideo video;
     try {
@@ -359,8 +372,22 @@ public class AiJobProcessor {
           e.getMessage() == null ? "Gemini video generation failed" : e.getMessage());
     }
 
+    long maxBytes = maxRawMb * 1024L * 1024L;
+    if (video.bytes() == null || video.bytes().length == 0) {
+      throw StudioJobException.provider("Gemini returned empty video bytes");
+    }
+    if (video.bytes().length > maxBytes) {
+      throw StudioJobException.storage(
+          "Raw Gemini video exceeds Free-tier limit of "
+              + maxRawMb
+              + "MB (got "
+              + (video.bytes().length / (1024 * 1024))
+              + "MB) — refuse to buffer for composition on this host");
+    }
+    ProcessMemoryDiagnostics.logStage(
+        "video-generate-bytes-" + job.id() + "-mb-" + (video.bytes().length / (1024 * 1024)));
+
     // Durable raw checkpoint BEFORE compose — recovery must never re-bill Gemini.
-    // Deterministic path + upsert so retries overwrite the same object.
     var rawUploaded =
         storage.uploadFixed(
             job.orgId(),
@@ -384,15 +411,19 @@ public class AiJobProcessor {
       checkpoint.put("campaignId", campaignId);
     }
 
+    // Free-tier safety: skip FFmpeg; publish raw video as the library asset.
+    if (!videoComposeEnabled) {
+      rawCompletion.completeFromCheckpoint(job, checkpoint, input);
+      return;
+    }
+
     Map<String, Object> handoff =
-        VideoJobCheckpoint.withPhase(
-            checkpoint, VideoPipelinePhase.COMPOSING, java.time.Instant.now());
+        VideoJobCheckpoint.withPhase(checkpoint, VideoPipelinePhase.COMPOSING, Instant.now());
     jobs.markProgressResult(
         job.id(),
         VideoPipelinePhase.COMPOSING.defaultProgress(),
         mapper.writeValueAsString(handoff));
 
-    // FFmpeg + final upload run on the dedicated compose worker — not this scheduler thread.
     if (!composeWorker.enqueue(job.id())) {
       log.info(
           "AI job {} queued for compose reclaim (worker unavailable at handoff)", job.id());
@@ -400,6 +431,11 @@ public class AiJobProcessor {
   }
 
   private void processCompose(AiJob job) throws Exception {
+    if (!videoComposeEnabled) {
+      throw StudioJobException.infra(
+          "FFmpeg composition disabled on this host (AI_VIDEO_COMPOSE_ENABLED=false) — "
+              + "upload raw footage via video_generate or enable compose on a larger instance");
+    }
     JsonNode prior =
         mapper.readTree(job.resultJson() == null || job.resultJson().isBlank() ? "{}" : job.resultJson());
     if (VideoJobCheckpoint.hasRawVideo(prior)
@@ -409,7 +445,7 @@ public class AiJobProcessor {
           VideoJobCheckpoint.withPhase(
               VideoJobCheckpoint.baseFrom(prior),
               VideoPipelinePhase.COMPOSING,
-              java.time.Instant.now());
+              Instant.now());
       jobs.markProgressResult(
           job.id(),
           VideoPipelinePhase.COMPOSING.defaultProgress(),
