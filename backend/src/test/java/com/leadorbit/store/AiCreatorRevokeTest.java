@@ -58,6 +58,38 @@ class AiCreatorRevokeTest {
   }
 
   @Test
+  void attachReferenceMediaUnblocksPendingCreator() {
+    String org = "org-creator-attach-" + System.nanoTime();
+    var created =
+        creators.create(
+            org,
+            "manager-1",
+            "Presenter B",
+            null,
+            null,
+            null,
+            null,
+            "en",
+            "host",
+            true,
+            "I consent.");
+    assertThat(created.status()).isEqualTo("pending_provider");
+    assertThat(created.referenceMediaUrl()).isNull();
+
+    var attached =
+        creators.attachReferenceMedia(
+            org,
+            created.id(),
+            "https://example/photo.jpg",
+            "https://example/ref.jpg",
+            org + "/creators/ref.jpg");
+    assertThat(attached.referenceMediaUrl()).isEqualTo("https://example/ref.jpg");
+    assertThat(attached.profilePhotoUrl()).isEqualTo("https://example/photo.jpg");
+    assertThat(attached.referenceMediaPath()).isEqualTo(org + "/creators/ref.jpg");
+    assertThat(attached.status()).isEqualTo("pending_provider");
+  }
+
+  @Test
   void revokeIsOrgScoped() {
     String orgA = "org-a-" + System.nanoTime();
     String orgB = "org-b-" + System.nanoTime();

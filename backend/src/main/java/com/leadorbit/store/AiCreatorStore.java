@@ -116,6 +116,45 @@ public class AiCreatorStore {
         Math.min(100, Math.max(1, limit)));
   }
 
+  /**
+   * Attaches reference media for a non-revoked creator so HeyGen provisioning can run. Used when a
+   * creator was saved without a photo and the operator uploads later.
+   */
+  public Creator attachReferenceMedia(
+      String orgId, String id, String profilePhotoUrl, String referenceMediaUrl, String referenceMediaPath) {
+    if ((profilePhotoUrl == null || profilePhotoUrl.isBlank())
+        && (referenceMediaUrl == null || referenceMediaUrl.isBlank())) {
+      throw new IllegalArgumentException("Reference photo URL is required");
+    }
+    String url =
+        blank(referenceMediaUrl) != null ? blank(referenceMediaUrl) : blank(profilePhotoUrl);
+    int updated =
+        jdbc.update(
+            """
+            UPDATE lo_ai_creators
+            SET profile_photo_url = COALESCE(?, profile_photo_url),
+                reference_media_url = ?,
+                reference_media_path = COALESCE(?, reference_media_path),
+                status = CASE
+                  WHEN status = 'revoked' THEN status
+                  WHEN provider_avatar_id IS NOT NULL AND provider_avatar_id <> '' THEN status
+                  ELSE 'pending_provider'
+                END,
+                error_message = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ? AND status <> 'revoked'
+            """,
+            blank(profilePhotoUrl) != null ? blank(profilePhotoUrl) : url,
+            url,
+            blank(referenceMediaPath),
+            orgId,
+            id);
+    if (updated == 0) {
+      throw new IllegalArgumentException("Creator not found or revoked");
+    }
+    return find(orgId, id).orElseThrow();
+  }
+
   public Creator markProvider(
       String orgId, String id, String providerAvatarId, String status, String error) {
     jdbc.update(
