@@ -90,6 +90,9 @@ public class AiJobProcessor {
     for (AiJob job : batch) {
       try {
         process(job);
+      } catch (StudioJobException.AwaitingProvider awaiting) {
+        log.info("AI job {} awaiting provider: {}", job.id(), awaiting.getMessage());
+        jobs.requeueAwaitingProvider(job.id());
       } catch (Exception e) {
         String raw =
             e instanceof org.springframework.web.server.ResponseStatusException rse
@@ -698,15 +701,16 @@ public class AiJobProcessor {
     }
 
     HeyGenClient.VideoResult latest = started;
-    for (int i = 0; i < 60; i++) {
+    // ~8 minutes per worker claim; soft-requeue if HeyGen needs longer (videoId is checkpointed).
+    for (int i = 0; i < 120; i++) {
       // Webhook may finish the job while we poll — stop without creating a duplicate asset.
       var live = jobs.findAny(job.id()).orElse(job);
       if ("completed".equals(live.status()) || "failed".equals(live.status())) {
         log.info("AI job {} finished via webhook during poll", job.id());
         return;
       }
-      jobs.markProgress(job.id(), Math.min(85, 40 + i));
-      Thread.sleep(3000);
+      jobs.markProgress(job.id(), Math.min(85, 40 + (i / 2)));
+      Thread.sleep(4000);
       latest = heygen.getVideoStatus(started.videoId());
       String st = latest.status() == null ? "" : latest.status().toLowerCase();
       if ("completed".equals(st) || "success".equals(st)) {
@@ -717,8 +721,13 @@ public class AiJobProcessor {
       }
     }
     if (latest.videoUrl() == null || latest.videoUrl().isBlank()) {
-      throw new IllegalStateException(
-          "HeyGen video still processing — retry later with videoId " + started.videoId());
+      Map<String, Object> waiting = new LinkedHashMap<>();
+      waiting.put("videoId", started.videoId());
+      waiting.put("phase", "awaiting_provider");
+      waiting.put("provider", "heygen");
+      jobs.markPartialResult(job.id(), mapper.writeValueAsString(waiting));
+      throw new StudioJobException.AwaitingProvider(
+          "HeyGen is still rendering videoId " + started.videoId());
     }
 
     String publicUrl = latest.videoUrl();

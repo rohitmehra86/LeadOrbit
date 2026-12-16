@@ -143,7 +143,7 @@ public class AiJobStore {
           jdbc.update(
               """
               UPDATE lo_ai_jobs SET status = 'processing', started_at = now(), attempts = attempts + 1,
-                progress = 10, updated_at = now()
+                progress = GREATEST(progress, 10), error_message = NULL, updated_at = now()
               WHERE id = ? AND status = 'queued'
               """,
               j.id());
@@ -316,6 +316,20 @@ public class AiJobStore {
         WHERE id = ? AND status IN ('processing', 'queued')
         """,
         error,
+        id);
+  }
+
+  /**
+   * Soft requeue while an external provider (e.g. HeyGen) is still rendering. Clears any prior
+   * error text and refunds the attempt so long polls do not exhaust {@code max_attempts}.
+   */
+  public void requeueAwaitingProvider(String id) {
+    jdbc.update(
+        """
+        UPDATE lo_ai_jobs SET status = 'queued', error_message = NULL,
+          attempts = GREATEST(attempts - 1, 0), updated_at = now()
+        WHERE id = ? AND status = 'processing'
+        """,
         id);
   }
 

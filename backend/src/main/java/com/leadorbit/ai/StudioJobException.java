@@ -42,4 +42,14 @@ public class StudioJobException extends RuntimeException {
   public static StudioJobException infra(String message) {
     return new StudioJobException(StudioJobErrorKind.INFRA, message);
   }
+
+  /**
+   * Provider render is still in flight — soft-requeue without marking the job failed or recording
+   * usage failure.
+   */
+  public static final class AwaitingProvider extends RuntimeException {
+    public AwaitingProvider(String message) {
+      super(message);
+    }
+  }
 }
