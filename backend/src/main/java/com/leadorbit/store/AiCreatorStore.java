@@ -155,6 +155,27 @@ public class AiCreatorStore {
     return find(orgId, id).orElseThrow();
   }
 
+  /** Updates the HeyGen voice used for presenter videos (photo avatars need an explicit voice). */
+  public Creator updateVoiceId(String orgId, String id, String voiceId) {
+    if (voiceId == null || voiceId.isBlank()) {
+      throw new IllegalArgumentException("voiceId is required");
+    }
+    int updated =
+        jdbc.update(
+            """
+            UPDATE lo_ai_creators
+            SET voice_id = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ? AND status <> 'revoked'
+            """,
+            voiceId.trim(),
+            orgId,
+            id);
+    if (updated == 0) {
+      throw new IllegalArgumentException("Creator not found or revoked");
+    }
+    return find(orgId, id).orElseThrow();
+  }
+
   public Creator markProvider(
       String orgId, String id, String providerAvatarId, String status, String error) {
     jdbc.update(
