@@ -15,6 +15,11 @@ type Props = {
   heygenConfigured: boolean | null;
 };
 
+function creatorNeedsProvision(c: Creator): boolean {
+  if (c.status === "revoked" || c.status === "ready") return false;
+  return c.status === "pending_provider" || c.status === "failed" || !c.providerAvatarId;
+}
+
 export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }: Props) {
   const [items, setItems] = useState<Creator[]>([]);
   const [displayName, setDisplayName] = useState("");
@@ -23,6 +28,7 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
   const [voiceId, setVoiceId] = useState("");
   const [consent, setConsent] = useState(false);
   const [photoUrl, setPhotoUrl] = useState("");
+  const [fileChosen, setFileChosen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -56,13 +62,21 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
         setJob(j);
         if (j.status === "completed") {
           try {
-            const result = JSON.parse(j.resultJson || "{}") as { url?: string };
+            const result = JSON.parse(j.resultJson || "{}") as { url?: string; status?: string };
             if (result.url) setPreviewUrl(result.url);
+            if (j.jobType === "avatar_create") {
+              setNote(
+                result.status === "ready"
+                  ? "Avatar ready — you can generate presenter videos"
+                  : "Avatar job completed",
+              );
+            } else {
+              setNote("Job completed");
+            }
           } catch {
-            /* ignore */
+            setNote("Job completed");
           }
           void reload();
-          setNote("Job completed");
         }
         if (j.status === "failed") setError(j.errorMessage || "Job failed");
       },
@@ -100,7 +114,8 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
       });
       if (!data.url) throw new Error("Upload returned no URL");
       setPhotoUrl(data.url);
-      setNote("Reference media uploaded to private storage");
+      setFileChosen(false);
+      setNote("Reference media uploaded — create a creator or Provision an existing pending one");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Upload failed");
     } finally {
@@ -115,6 +130,14 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
     }
     if (!consent) {
       setError("Explicit likeness consent is required");
+      return;
+    }
+    if (heygenConfigured && !photoUrl) {
+      setError(
+        fileChosen
+          ? "Click Upload reference first — choosing a file alone does not upload it"
+          : "Upload a reference photo before creating (required when HeyGen is configured)",
+      );
       return;
     }
     setBusy(true);
@@ -140,12 +163,60 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
       );
       if (res.job) setJob(res.job);
       setNote(res.note || `Creator ${res.creator.displayName} saved (${res.creator.status})`);
+      setSelectedId(res.creator.id);
       setDisplayName("");
       setDescription("");
       setConsent(false);
+      setPhotoUrl("");
       await reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not register creator");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function provisionSelected() {
+    if (!selectedId) {
+      setError("Select a pending creator in the list first");
+      return;
+    }
+    const selected = items.find((c) => c.id === selectedId);
+    if (!selected) {
+      setError("Selected creator not found");
+      return;
+    }
+    if (!creatorNeedsProvision(selected) && selected.status === "ready") {
+      setNote("Avatar already ready");
+      return;
+    }
+    if (!photoUrl && !selected.referenceMediaUrl && !selected.profilePhotoUrl) {
+      setError(
+        fileChosen
+          ? "Click Upload reference first, then Provision avatar"
+          : "Upload a reference photo, then click Provision avatar",
+      );
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api<{ creator: Creator; job?: AiJob; note?: string }>(
+        `/api/v1/orgs/${orgId}/creative-studio/creators/${selectedId}/provision`,
+        {
+          method: "POST",
+          token,
+          body: photoUrl
+            ? { referenceMediaUrl: photoUrl, profilePhotoUrl: photoUrl }
+            : {},
+        },
+      );
+      if (res.job) setJob(res.job);
+      setNote(res.note || "Avatar provisioning queued");
+      setPhotoUrl("");
+      await reload();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not provision avatar");
     } finally {
       setBusy(false);
     }
@@ -160,6 +231,7 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
         body: {},
       });
       setNote("Creator consent revoked");
+      if (selectedId === id) setSelectedId("");
       await reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Revoke failed");
@@ -171,6 +243,13 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
   async function generatePresenterVideo() {
     if (!selectedId) {
       setError("Select a ready creator");
+      return;
+    }
+    const selected = items.find((c) => c.id === selectedId);
+    if (selected && creatorNeedsProvision(selected)) {
+      setError(
+        `Creator avatar is not ready (status=${selected.status}). Upload a reference photo and click Provision avatar first.`,
+      );
       return;
     }
     if (!script.trim()) {
@@ -204,6 +283,8 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
   }
 
   const property = properties.find((p) => p.id === propertyId);
+  const selected = items.find((c) => c.id === selectedId);
+  const canProvision = !!selected && creatorNeedsProvision(selected);
 
   return (
     <div className="space-y-4">
@@ -255,11 +336,25 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
           </div>
           <form className="space-y-2" onSubmit={uploadReference}>
             <p className="label">Reference photo / still</p>
-            <input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/*" className="text-xs" />
+            <input
+              name="file"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,video/*"
+              className="text-xs"
+              onChange={(e) => {
+                setFileChosen(!!e.target.files?.length);
+                if (!e.target.files?.length) setPhotoUrl("");
+              }}
+            />
             <button type="submit" className="btn-ghost w-full" disabled={busy}>
               Upload reference
             </button>
           </form>
+          {fileChosen && !photoUrl ? (
+            <p className="text-xs font-semibold text-amber-700">
+              File selected — click Upload reference before Create or Provision.
+            </p>
+          ) : null}
           {photoUrl ? (
             <p className="truncate text-xs text-ink-mute">Uploaded: {photoUrl}</p>
           ) : null}
@@ -278,11 +373,21 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
           <button
             type="button"
             className="btn-signal w-full"
-            disabled={busy || !consent}
+            disabled={busy || !consent || (heygenConfigured === true && !photoUrl)}
             onClick={() => void registerCreator()}
           >
             Create AI Creator
           </button>
+          {canProvision ? (
+            <button
+              type="button"
+              className="btn-ghost w-full"
+              disabled={busy || heygenConfigured === false}
+              onClick={() => void provisionSelected()}
+            >
+              Provision avatar for selected creator
+            </button>
+          ) : null}
         </section>
 
         <section className="panel space-y-3 p-4">
@@ -297,13 +402,24 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
                   <button
                     type="button"
                     className="text-left"
-                    onClick={() => setSelectedId(c.id)}
+                    onClick={() => {
+                      setSelectedId(c.id);
+                      setError("");
+                      if (creatorNeedsProvision(c)) {
+                        setNote(
+                          c.referenceMediaUrl || c.profilePhotoUrl
+                            ? `Selected ${c.displayName} — click Provision avatar to finish HeyGen setup`
+                            : `Selected ${c.displayName} — upload a reference photo, then Provision avatar`,
+                        );
+                      }
+                    }}
                   >
                     <span className="font-semibold">{c.displayName}</span>
                     <span className="block text-xs text-ink-mute">
                       {c.status}
                       {c.language ? ` · ${c.language}` : ""}
                       {selectedId === c.id ? " · selected" : ""}
+                      {creatorNeedsProvision(c) ? " · needs photo/provision" : ""}
                     </span>
                   </button>
                   {c.status !== "revoked" ? (
@@ -368,11 +484,21 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
         <button
           type="button"
           className="btn-signal"
-          disabled={busy || heygenConfigured === false}
+          disabled={
+            busy ||
+            heygenConfigured === false ||
+            !selectedId ||
+            !!(selected && creatorNeedsProvision(selected))
+          }
           onClick={() => void generatePresenterVideo()}
         >
           Generate with AI Creator
         </button>
+        {selected && creatorNeedsProvision(selected) ? (
+          <p className="text-xs text-ink-mute">
+            Finish provisioning this creator before generating a presenter video.
+          </p>
+        ) : null}
         {job ? (
           <div className="rounded-lg bg-mist/80 p-3 text-sm">
             <p className="font-semibold">

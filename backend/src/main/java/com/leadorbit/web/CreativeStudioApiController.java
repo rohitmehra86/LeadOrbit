@@ -539,17 +539,7 @@ public class CreativeStudioApiController {
     users.audit(orgId, userId, "studio.creator.create", creator.id());
     if (heygen.configured()
         && (creator.referenceMediaUrl() != null || creator.profilePhotoUrl() != null)) {
-      Map<String, Object> input = Map.of("creatorId", creator.id());
-      var job =
-          jobs.enqueue(
-              orgId,
-              userId,
-              "avatar_create",
-              "heygen",
-              "photo_avatar",
-              "avatar-create-" + creator.id(),
-              mapper.writeValueAsString(input),
-              null);
+      var job = enqueueAvatarCreateJob(orgId, userId, creator.id());
       return Map.of("creator", creator, "job", toJobMap(job));
     }
     return Map.of(
@@ -557,8 +547,105 @@ public class CreativeStudioApiController {
         creator,
         "note",
         heygen.configured()
-            ? "Creator saved — add a reference photo to provision the avatar"
+            ? "Creator saved — upload a reference photo, select this creator, then Provision avatar"
             : "Creator saved locally — set HEYGEN_API_KEY to provision avatars");
+  }
+
+  /**
+   * Attach a reference photo to an existing creator and enqueue HeyGen avatar provisioning. Fixes
+   * creators stuck at {@code pending_provider} after create-without-photo.
+   */
+  @PostMapping("/creators/{creatorId}/provision")
+  public Map<String, Object> provisionCreator(
+      @PathVariable String orgId,
+      @PathVariable String creatorId,
+      @RequestBody(required = false) Map<String, Object> body)
+      throws Exception {
+    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    if (!heygen.configured()) {
+      throw new ResponseStatusException(HttpStatus.FAILED_DEPENDENCY, "HEYGEN_API_KEY required");
+    }
+    var creator =
+        creators
+            .find(orgId, creatorId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Creator not found"));
+    if ("revoked".equals(creator.status())) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Creator consent was revoked");
+    }
+    if ("ready".equals(creator.status())
+        && creator.providerAvatarId() != null
+        && !creator.providerAvatarId().isBlank()) {
+      return Map.of("creator", creator, "note", "Avatar already ready");
+    }
+
+    Map<String, Object> req = body == null ? Map.of() : body;
+    String photoUrl = str(req, "referenceMediaUrl", null);
+    if (photoUrl == null || photoUrl.isBlank()) {
+      photoUrl = str(req, "profilePhotoUrl", null);
+    }
+    String refPath = str(req, "referenceMediaPath", null);
+    if (refPath != null && !refPath.isBlank() && !refPath.startsWith(orgId + "/")) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cross-tenant media path rejected");
+    }
+
+    boolean hasMedia =
+        (creator.referenceMediaUrl() != null && !creator.referenceMediaUrl().isBlank())
+            || (creator.profilePhotoUrl() != null && !creator.profilePhotoUrl().isBlank());
+    if (photoUrl != null && !photoUrl.isBlank()) {
+      creator =
+          creators.attachReferenceMedia(orgId, creatorId, photoUrl, photoUrl, refPath);
+      hasMedia = true;
+    }
+    if (!hasMedia) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST,
+          "Upload a reference photo first, then provision this creator");
+    }
+
+    var job = enqueueAvatarCreateJob(orgId, userId, creatorId);
+    users.audit(orgId, userId, "studio.creator.provision", creatorId);
+    creator = creators.find(orgId, creatorId).orElse(creator);
+    return Map.of(
+        "creator",
+        creator,
+        "job",
+        toJobMap(job),
+        "note",
+        "Avatar provisioning queued with HeyGen");
+  }
+
+  private AiJobStore.AiJob enqueueAvatarCreateJob(String orgId, String userId, String creatorId)
+      throws Exception {
+    String baseKey = "avatar-create-" + creatorId;
+    var existing = jobs.findByIdempotency(orgId, baseKey);
+    if (existing.isPresent()) {
+      String status = existing.get().status();
+      if ("queued".equals(status) || "processing".equals(status)) {
+        return existing.get();
+      }
+      // Prior attempt finished (completed/failed) — allow a new paid attempt only via explicit
+      // provision with a distinct idempotency key (never silently duplicate an in-flight job).
+      if ("completed".equals(status)) {
+        var creator = creators.find(orgId, creatorId).orElse(null);
+        if (creator != null
+            && "ready".equals(creator.status())
+            && creator.providerAvatarId() != null
+            && !creator.providerAvatarId().isBlank()) {
+          return existing.get();
+        }
+      }
+      baseKey = "avatar-create-" + creatorId + "-r" + System.currentTimeMillis();
+    }
+    Map<String, Object> input = Map.of("creatorId", creatorId);
+    return jobs.enqueue(
+        orgId,
+        userId,
+        "avatar_create",
+        "heygen",
+        "photo_avatar",
+        baseKey,
+        mapper.writeValueAsString(input),
+        null);
   }
 
   @PostMapping("/creators/{creatorId}/revoke")
