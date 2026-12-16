@@ -20,6 +20,16 @@ function creatorNeedsProvision(c: Creator): boolean {
   return c.status === "pending_provider" || c.status === "failed" || !c.providerAvatarId;
 }
 
+function formatAvatarJobError(message: string): string {
+  if (/insufficient.?credit|HTTP 402/i.test(message)) {
+    return "HeyGen has no API credits left. Top up API credits in the HeyGen dashboard, then click Provision avatar again.";
+  }
+  if (/authentication failed|HTTP 401|HTTP 403/i.test(message)) {
+    return "HeyGen rejected the API key. Check HEYGEN_API_KEY on Render, then Provision avatar again.";
+  }
+  return message;
+}
+
 export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }: Props) {
   const [items, setItems] = useState<Creator[]>([]);
   const [displayName, setDisplayName] = useState("");
@@ -78,7 +88,10 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
           }
           void reload();
         }
-        if (j.status === "failed") setError(j.errorMessage || "Job failed");
+        if (j.status === "failed") {
+          setError(formatAvatarJobError(j.errorMessage || "Job failed"));
+          void reload();
+        }
       },
       onTransientError: (err) => {
         if (err.cloudflareChallenge || err.status === 429) {
@@ -448,8 +461,13 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
                       {c.status}
                       {c.language ? ` · ${c.language}` : ""}
                       {selectedId === c.id ? " · selected" : ""}
-                      {creatorNeedsProvision(c) ? " · needs photo/provision" : ""}
+                      {creatorNeedsProvision(c) ? " · needs provision" : ""}
                     </span>
+                    {c.status === "failed" && c.errorMessage ? (
+                      <span className="mt-1 block text-xs text-danger">
+                        {formatAvatarJobError(c.errorMessage)}
+                      </span>
+                    ) : null}
                   </button>
                   <button
                     type="button"

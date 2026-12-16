@@ -109,6 +109,17 @@ class HeyGenClientV3Test {
   }
 
   @Test
+  void httpFailureMapsInsufficientCreditClearly() {
+    String msg =
+        HeyGenClient.httpFailure(
+            402,
+            "{\"error\":{\"code\":\"insufficient_credit\",\"message\":\"Insufficient credit.\"}}");
+    assertTrue(msg.contains("insufficient API credits"));
+    assertTrue(msg.contains("402"));
+    assertFalse(msg.contains("request_id"));
+  }
+
+  @Test
   void createAvatarAndPollVideoViaV3() throws Exception {
     HeyGenClient client = new HeyGenClient("test-key", base, new ObjectMapper());
     assertTrue(client.configured());
