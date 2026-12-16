@@ -5,7 +5,12 @@ import { api, ApiError } from "@/lib/api";
 import { startJobPoller } from "@/lib/jobPoll";
 import type { Campaign, Property } from "@/lib/types";
 import type { AiJob } from "./types";
-import { VIDEO_ERROR_KIND_LABELS, VIDEO_PHASE_LABELS, VIDEO_TYPES } from "./types";
+import {
+  VIDEO_ERROR_KIND_LABELS,
+  VIDEO_PHASE_LABELS,
+  VIDEO_TYPES,
+  isRawVideoResult,
+} from "./types";
 import { ErrorBanner } from "@/components/ui";
 
 function phaseLabel(job: AiJob): string {
@@ -70,12 +75,18 @@ export function VideosWorkspace({
             const result = JSON.parse(j.resultJson || "{}") as {
               url?: string;
               estimatedCostUsd?: number;
+              videoKind?: string;
             };
             if (result.url) setPreviewUrl(result.url);
-            setNote(
+            const raw = isRawVideoResult(j.resultJson);
+            const cost =
               result.estimatedCostUsd != null
-                ? `Video ready · est. $${result.estimatedCostUsd.toFixed(3)}`
-                : "Video ready",
+                ? ` · est. $${result.estimatedCostUsd.toFixed(3)}`
+                : "";
+            setNote(
+              raw
+                ? `Raw Gemini video saved (composition skipped on this host)${cost}`
+                : `Composed video ready${cost}`,
             );
             onAssetCreated?.();
           } catch {
