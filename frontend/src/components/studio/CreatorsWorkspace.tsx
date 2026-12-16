@@ -439,9 +439,9 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
             </select>
             <select
               className="field"
-              value={voiceId}
+              value={voices.some((v) => v.id === voiceId) ? voiceId : ""}
               onChange={(e) => setVoiceId(e.target.value)}
-              required={heygenConfigured === true}
+              required={heygenConfigured === true && !voiceId.trim()}
             >
               <option value="">Voice (required for videos)</option>
               {voices.map((v) => (
@@ -453,25 +453,30 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
               ))}
             </select>
           </div>
-          {heygenConfigured && !voices.length ? (
-            <p className="text-xs text-ink-mute">
-              Could not load the HeyGen voice list. Paste a voice ID from the{" "}
-              <a
-                className="font-semibold text-signal underline"
-                href="https://app.heygen.com/voices"
-                target="_blank"
-                rel="noreferrer"
-              >
-                HeyGen voice library
-              </a>
-              .
+          {heygenConfigured ? (
+            <div className="space-y-1">
               <input
-                className="field mt-2"
-                placeholder="Paste voice ID"
+                className="field font-mono text-xs"
+                placeholder="Or paste HeyGen voice ID"
                 value={voiceId}
-                onChange={(e) => setVoiceId(e.target.value)}
+                onChange={(e) => setVoiceId(e.target.value.trim())}
+                aria-label="HeyGen voice ID"
               />
-            </p>
+              {!voices.length ? (
+                <p className="text-xs text-ink-mute">
+                  Voice list did not load — paste an ID from the{" "}
+                  <a
+                    className="font-semibold text-signal underline"
+                    href="https://app.heygen.com/voices"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    HeyGen voice library
+                  </a>
+                  .
+                </p>
+              ) : null}
+            </div>
           ) : null}
           {selected && selected.status === "ready" && !selected.voiceId ? (
             <button
