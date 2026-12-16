@@ -125,6 +125,10 @@ export function CreatorsWorkspace({ orgId, token, properties, heygenConfigured }
       onTransientError: (err) => {
         if (err.cloudflareChallenge || err.status === 429) {
           setNote("Waiting on edge rate limit — job still running; retrying…");
+        } else if (err.status === 502 || err.status === 503 || err.status === 500) {
+          setNote(
+            "Render/API briefly unavailable (502/500) — HeyGen job is still running; polling will resume…",
+          );
         }
       },
     });
