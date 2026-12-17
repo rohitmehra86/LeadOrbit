@@ -788,6 +788,16 @@ public class CampaignWizardService {
         if (!thumb.isBlank()) {
           draft.put("creativeThumbnailId", thumb);
         }
+        // "Upload project photo": extra designs for Meta to test, and 9:16 Stories versions.
+        // MetaLaunchService validates and limits them; ownership is checked at publish.
+        if ("image".equals(mediaType)) {
+          if (creative.get("alternateMediaIds") != null) {
+            draft.put("creativeAlternateIds", creative.get("alternateMediaIds"));
+          }
+          if (creative.get("storyMediaIds") != null) {
+            draft.put("creativeStoryIds", creative.get("storyMediaIds"));
+          }
+        }
         // Reels-only placement is offered for videos only (Reels are full-screen video).
         if ("video".equals(mediaType) && "reels".equals(str(creative.get("placementMode"), ""))) {
           draft.put("placementMode", "reels");

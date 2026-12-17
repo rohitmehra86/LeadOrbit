@@ -77,9 +77,9 @@ export function applyStudioHandoffToChoice(
 export function launchCreativePayload(
   media: CreativeMedia | null | undefined,
   placementMode: CreativeChoice["placementMode"] = "all",
-): Record<string, string> | undefined {
+): Record<string, string | string[]> | undefined {
   if (!media?.mediaId && !media?.studioAssetId) return undefined;
-  const out: Record<string, string> = {
+  const out: Record<string, string | string[]> = {
     mode: "upload",
     mediaType: media.kind || "image",
     placementMode: media.kind === "video" ? placementMode : "all",
@@ -87,6 +87,9 @@ export function launchCreativePayload(
   if (media.mediaId) out.mediaId = media.mediaId;
   if (media.thumbnailId) out.thumbnailId = media.thumbnailId;
   if (media.studioAssetId) out.studioAssetId = media.studioAssetId;
+  // Photo designs Meta tests (one ad each) and their 9:16 Stories versions.
+  if (media.kind === "image" && media.alternateIds?.length) out.alternateMediaIds = media.alternateIds;
+  if (media.kind === "image" && media.storyIds?.some(Boolean)) out.storyMediaIds = media.storyIds;
   return out;
 }
 

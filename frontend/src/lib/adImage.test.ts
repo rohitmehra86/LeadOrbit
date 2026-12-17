@@ -3,6 +3,7 @@ import {
   AD_LAYOUTS,
   adTextFor,
   applyTextEdits,
+  designsToTest,
   luminance,
   parseTextEdits,
   paletteFromPixels,
@@ -188,5 +189,21 @@ describe("paletteFromPixels", () => {
     const grey: [number, number, number][] = Array.from({ length: 200 }, () => [128, 128, 128]);
     const n = parseInt(paletteFromPixels(grey).accent.slice(1), 16);
     expect((n >> 16) & 255).toBeGreaterThan(n & 255); // warm: more red than blue
+  });
+});
+
+describe("designsToTest", () => {
+  it("keeps the user's pick first and adds designs with other layouts", () => {
+    const s = suggestDesigns("Dev state|a.jpg", true, 0);
+    const chosen = s[2];
+    const out = designsToTest(chosen, s);
+    expect(out).toHaveLength(3);
+    expect(out[0]).toEqual(chosen);
+    expect(new Set(out.map((d) => d.layout)).size).toBe(3);
+  });
+
+  it("can send just one", () => {
+    const s = suggestDesigns("x", false, 0);
+    expect(designsToTest(s[0], s, 1)).toEqual([s[0]]);
   });
 });

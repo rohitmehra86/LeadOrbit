@@ -236,3 +236,22 @@ describe("uploadCreativeMediaDirect", () => {
     ).rejects.toMatchObject({ message: expect.stringMatching(/larger than storage allows/) });
   });
 });
+
+describe("parseCreativeChoice with several designs", () => {
+  const media = { kind: "image", mediaId: "m1", contentType: "image/jpeg", fileName: "a.jpg", sizeBytes: 1 };
+
+  it("keeps clean design and Stories ids", () => {
+    const c = parseCreativeChoice({ mode: "template", media: { ...media, alternateIds: ["m2", "m3"], storyIds: ["s1", "", "s3"] } });
+    expect(c.media?.alternateIds).toEqual(["m2", "m3"]);
+    expect(c.media?.storyIds).toEqual(["s1", "", "s3"]);
+  });
+
+  it("drops bad ids and caps the lists", () => {
+    const c = parseCreativeChoice({
+      mode: "template",
+      media: { ...media, alternateIds: ["m2", "bad id!", 7, "m4", "m5"], storyIds: ["../x", "", ""] },
+    });
+    expect(c.media?.alternateIds).toEqual(["m2"]);
+    expect(c.media?.storyIds).toBeUndefined();
+  });
+});

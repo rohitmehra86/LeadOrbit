@@ -18,11 +18,13 @@ import {
   TEXT_FIELDS,
   adTextFor,
   applyTextEdits,
+  designsToTest,
   drawAdImage,
   loadImage,
   normalizeImageFile,
   paletteFromPhoto,
   renderAdImageFile,
+  renderStoryImageFile,
   suggestDesigns,
 } from "@/lib/adImage";
 
@@ -94,6 +96,8 @@ export function AdImageMaker({
   const [savedKey, setSavedKey] = useState("");
   const [fontsReady, setFontsReady] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // Several designs → several ads; Meta shows the one people respond to most.
+  const [testDesigns, setTestDesigns] = useState(true);
 
   // Canvas can't wait for web fonts by itself: load them, then redraw.
   useEffect(() => {
@@ -114,7 +118,10 @@ export function AdImageMaker({
     [brief.project, photoName, photo, round],
   );
   const chosen = design && designs.some((d) => same(d, design)) ? design : designs[0];
-  const currentKey = JSON.stringify([text, chosen, photoName, useDrawing]);
+  const toSend = testDesigns ? designsToTest(chosen, designs) : [chosen];
+  // Meta only takes a separate Stories picture for lead-page ads (see MetaLaunchService).
+  const withStories = brief.leadDestination === "website";
+  const currentKey = JSON.stringify([text, toSend, photoName, useDrawing, withStories]);
   const saved = savedKey !== "" && savedKey === currentKey;
 
   // Thumbnails: every suggestion drawn with the real photo and text.
@@ -195,22 +202,43 @@ export function AdImageMaker({
     }
     setError("");
     const key = currentKey;
+    const list = toSend;
     try {
-      busyLabel("Making your ad image…");
-      const file = await renderAdImageFile(photo, text, chosen, brief.ptype, photoPalette, FONTS);
-      busyLabel("Saving…");
-      const up = await uploadCreativeMedia({ orgId, token, file, fileName: file.name, kind: "image", propertyId });
+      const feed: { id: string; url: string; file: File; contentType?: string; fileName?: string; sizeBytes?: number }[] = [];
+      const stories: string[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const step = list.length > 1 ? ` (design ${i + 1} of ${list.length})` : "";
+        busyLabel(`Making your ad image${step}…`);
+        const file = await renderAdImageFile(photo, text, list[i], brief.ptype, photoPalette, FONTS);
+        busyLabel(`Saving${step}…`);
+        const up = await uploadCreativeMedia({ orgId, token, file, fileName: file.name, kind: "image", propertyId });
+        feed.push({ id: up.id, url: up.url, file, contentType: up.contentType, fileName: up.fileName, sizeBytes: up.sizeBytes });
+        if (withStories) {
+          // A Stories version is a bonus: if it fails, the feed picture is still used there.
+          try {
+            busyLabel(`Making the Stories version${step}…`);
+            const story = await renderStoryImageFile(photo, text, list[i], brief.ptype, photoPalette, FONTS);
+            const su = await uploadCreativeMedia({ orgId, token, file: story, fileName: story.name, kind: "image", propertyId });
+            stories.push(su.id);
+          } catch {
+            stories.push("");
+          }
+        }
+      }
+      const main = feed[0];
       onUploaded(
         {
           kind: "image",
-          mediaId: up.id,
-          contentType: up.contentType || "image/jpeg",
-          fileName: up.fileName || file.name,
-          sizeBytes: up.sizeBytes || file.size,
+          mediaId: main.id,
+          contentType: main.contentType || "image/jpeg",
+          fileName: main.fileName || main.file.name,
+          sizeBytes: main.sizeBytes || main.file.size,
           width: AD_WIDTH,
           height: AD_HEIGHT,
+          ...(feed.length > 1 ? { alternateIds: feed.slice(1).map((x) => x.id) } : {}),
+          ...(stories.some(Boolean) ? { storyIds: stories } : {}),
         },
-        up.url,
+        main.url,
       );
       setSavedKey(key);
     } catch (e) {
@@ -472,6 +500,33 @@ export function AdImageMaker({
             <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
               You changed the image. Press <b>Use this image</b> again to update the ad.
             </p>
+          ) : null}
+
+          <label className="flex items-start gap-2 rounded-xl bg-signal/5 px-3 py-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={testDesigns}
+              onChange={(e) => setTestDesigns(e.target.checked)}
+            />
+            <span>
+              <b>Let Meta test {designsToTest(chosen, designs).length} designs (recommended)</b>
+              <span className="block text-ink-mute">
+                {testDesigns
+                  ? `We send your design plus ${toSend.length - 1} more with the same text. Meta shows the one that gets the most leads, at no extra cost.`
+                  : "Only the design above is sent."}
+                {withStories ? " Each one also gets a tall Stories version, made for you." : ""}
+              </span>
+            </span>
+          </label>
+          {testDesigns && toSend.length > 1 ? (
+            <div className="flex gap-2" aria-label="Designs Meta will test">
+              {toSend.map((d, i) => (
+                <span key={i} className="rounded-full border border-ink/15 px-2.5 py-0.5 text-xs font-semibold text-ink-mute">
+                  {i === 0 ? "Yours" : `Design ${i + 1}`}: {d.layout}
+                </span>
+              ))}
+            </div>
           ) : null}
 
           <div className="flex flex-wrap gap-2">

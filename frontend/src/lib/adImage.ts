@@ -178,6 +178,11 @@ export async function normalizeImageFile(
 
 export const AD_WIDTH = 1080;
 export const AD_HEIGHT = 1350;
+/** Stories / Reels image (9:16). */
+export const STORY_HEIGHT = 1920;
+/** Instagram / Facebook cover the top ~13% (profile) and bottom ~18% (reply bar, button) of Stories. */
+export const STORY_SAFE_TOP = 250;
+export const STORY_SAFE_BOTTOM = 340;
 
 /**
  * Layouts differ in structure, not just colour, so two campaigns rarely look alike:
@@ -460,7 +465,8 @@ type Img = CanvasImageSource & { width: number; height: number };
 type Family = "display" | "sans";
 
 const W = AD_WIDTH;
-const H = AD_HEIGHT;
+/** Canvas height of the image being drawn (feed 1350, Stories 1920). */
+let H = AD_HEIGHT;
 const PAD = 72;
 
 function setFont(ctx: CanvasRenderingContext2D, weight: number, size: number, family: Family = "sans") {
@@ -1023,6 +1029,48 @@ function layoutPoster(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdTex
   footer(ctx, t, !!photo, k.muted, cx, "center");
 }
 
+/**
+ * Stories / Reels (1080×1920): the photo fills the screen and the design's colours carry over, so
+ * it matches its feed design. Text stays out of the areas the apps cover at the top and bottom.
+ */
+function layoutStory(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdText, p: Palette, ptype: string) {
+  picture(ctx, photo, 0, 0, W, H, ptype);
+  shade(ctx, 0, 560, 0.62, 0);
+  shade(ctx, H * 0.4, H, 0, 0.93);
+  const acc = lightAccent(p);
+  const accText = readableOn(p.accentText, acc);
+  let ty = STORY_SAFE_TOP + 10;
+  if (text(ctx, t.developer.replace(/^by /, "").toUpperCase(), PAD, ty, { size: 26, weight: 700, color: "#ffffff", maxW: W - PAD * 2, track: 4, shadow: true })) ty += 50;
+  pill(ctx, t.unit, PAD, ty, { size: 32, bg: acc, fg: accText, maxW: W - PAD * 2 });
+  if (t.offer) pill(ctx, t.offer, PAD, ty + 80, { size: 28, bg: "#ffffff", fg: "#111111", maxW: W - PAD * 2 });
+
+  // Bottom block, laid out upwards from the bottom safe line. The RERA line sits inside the
+  // safe area too (it is required on the ad, and the reply bar would cover it below that line).
+  const foot = [t.rera, photo ? "" : "Illustration for reference. Actual project may differ."].filter(Boolean).join("   ·   ");
+  const bottom = H - STORY_SAFE_BOTTOM - (foot ? 46 : 0);
+  setFont(ctx, 600, 40);
+  const headLines = t.headline ? Math.min(2, Math.ceil(ctx.measureText(t.headline).width / (W - PAD * 2))) : 0;
+  const blockH =
+    (t.project ? 140 : 0) +
+    (headLines ? headLines * 50 + 20 : 0) +
+    30 +
+    (t.price ? 80 : 0) +
+    (t.location ? 52 : 0) +
+    (t.highlights.length ? 50 : 0) +
+    90;
+  let y = bottom - blockH;
+  if (text(ctx, t.project, PAD, y, { size: 116, weight: 800, family: "display", color: "#ffffff", maxW: W - PAD * 2, shadow: true })) y += 140;
+  const hh = para(ctx, t.headline, PAD, y, { size: 40, weight: 600, color: "#ffffff", maxW: W - PAD * 2, lines: 2, shadow: true });
+  if (hh) y += hh + 20;
+  rule(ctx, PAD, y, 120, acc);
+  y += 30;
+  if (text(ctx, t.price, PAD, y, { size: 62, weight: 800, color: acc, maxW: W - PAD * 2, shadow: true })) y += 80;
+  y += locationLine(ctx, t.location, PAD, y, { size: 36, weight: 600, color: "#ffffff", maxW: W - PAD * 2, shadow: true });
+  y += featureRow(ctx, t.highlights, PAD, y, W - PAD * 2, 30, "#ffffff", acc);
+  button(ctx, t.cta, PAD, Math.min(y + 8, bottom - 80), { size: 34, bg: acc, fg: accText, maxW: W - PAD * 2 });
+  text(ctx, foot, PAD, bottom + 16, { size: 22, weight: 500, color: "rgba(255,255,255,0.8)", maxW: W - PAD * 2 });
+}
+
 const LAYOUTS: Record<AdLayout, typeof layoutBand> = {
   band: layoutBand,
   overlay: layoutOverlay,
@@ -1049,6 +1097,7 @@ export function drawAdImage(
   photoPalette?: Palette | null,
   fonts?: AdFonts,
 ) {
+  H = AD_HEIGHT;
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
@@ -1060,6 +1109,64 @@ export function drawAdImage(
   ctx.fillStyle = p.bg;
   ctx.fillRect(0, 0, W, H);
   LAYOUTS[design.layout](ctx, photo, t, p, ptype);
+}
+
+/** Draws the 9:16 Stories version of a design (same colours, full-screen photo). */
+export function drawStoryImage(
+  canvas: HTMLCanvasElement,
+  photo: Img | null,
+  t: AdText,
+  design: AdDesign,
+  ptype = "Flat",
+  photoPalette?: Palette | null,
+  fonts?: AdFonts,
+) {
+  H = STORY_HEIGHT;
+  try {
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    F = fonts || FALLBACK_FONTS;
+    const p = paletteOf(design.palette, photoPalette);
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, W, H);
+    layoutStory(ctx, photo, t, p, ptype);
+  } finally {
+    H = AD_HEIGHT;
+  }
+}
+
+/** Renders the Stories version as a JPG file ready for upload. */
+export async function renderStoryImageFile(
+  photo: Img | null,
+  t: AdText,
+  design: AdDesign,
+  ptype?: string,
+  photoPalette?: Palette | null,
+  fonts?: AdFonts,
+): Promise<File> {
+  const canvas = document.createElement("canvas");
+  drawStoryImage(canvas, photo, t, design, ptype, photoPalette, fonts);
+  const blob = await canvasToJpeg(canvas, 0.9);
+  const slug = (t.project || "ad").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ad";
+  return new File([blob], `${slug}-${design.layout}-story.jpg`, { type: "image/jpeg" });
+}
+
+/**
+ * The designs Meta tests: the user's pick first, then up to two more from the suggestions, each
+ * with a different layout so Meta compares genuinely different looks.
+ */
+export function designsToTest(chosen: AdDesign, suggestions: AdDesign[], count = 3): AdDesign[] {
+  const out: AdDesign[] = [chosen];
+  for (const d of suggestions) {
+    if (out.length >= count) break;
+    if (out.some((o) => o.layout === d.layout)) continue;
+    out.push(d);
+  }
+  return out;
 }
 
 /** Renders the ad and returns it as a JPG file ready for upload. */

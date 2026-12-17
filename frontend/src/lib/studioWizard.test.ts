@@ -117,3 +117,19 @@ describe("wizardUrlAfterExport", () => {
     expect(wizardUrlAfterExport("org-abc")).toBe("/app/org-abc/wizard?new=1");
   });
 });
+
+describe("launchCreativePayload with several designs", () => {
+  const base = { kind: "image" as const, mediaId: "m1", contentType: "image/jpeg", fileName: "a.jpg", sizeBytes: 1 };
+
+  it("sends the extra designs and Stories versions", () => {
+    const p = launchCreativePayload({ ...base, alternateIds: ["m2", "m3"], storyIds: ["s1", "", "s3"] });
+    expect(p?.alternateMediaIds).toEqual(["m2", "m3"]);
+    expect(p?.storyMediaIds).toEqual(["s1", "", "s3"]);
+  });
+
+  it("leaves them out for a single photo", () => {
+    const p = launchCreativePayload(base);
+    expect(p).not.toHaveProperty("alternateMediaIds");
+    expect(p).not.toHaveProperty("storyMediaIds");
+  });
+});

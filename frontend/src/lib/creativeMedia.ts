@@ -25,7 +25,21 @@ export type CreativeMedia = {
   thumbnailId?: string;
   /** Provenance when media came from an approved Creative Studio export. */
   studioAssetId?: string;
+  /** "Upload project photo": up to 2 more designs Meta tests alongside this one (one ad each). */
+  alternateIds?: string[];
+  /** 9:16 Stories versions, lined up with [this, ...alternateIds]; "" where there is none. */
+  storyIds?: string[];
 };
+
+/** Keeps plain media ids only (drafts are user-editable JSON). */
+function idList(raw: unknown, max: number, keepBlanks: boolean): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw
+    .slice(0, max)
+    .map((x) => (typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x) ? x : ""))
+    .filter((x) => keepBlanks || x);
+  return out.some(Boolean) ? out : undefined;
+}
 
 export type CreativeChoice = {
   mode: CreativeMode;
@@ -111,6 +125,8 @@ export function parseCreativeChoice(raw: unknown): CreativeChoice {
           thumbnailId: m.thumbnailId,
           studioAssetId:
             typeof m.studioAssetId === "string" && m.studioAssetId ? m.studioAssetId : undefined,
+          ...(m.kind === "image" && idList(m.alternateIds, 2, false) ? { alternateIds: idList(m.alternateIds, 2, false) } : {}),
+          ...(m.kind === "image" && idList(m.storyIds, 3, true) ? { storyIds: idList(m.storyIds, 3, true) } : {}),
         } satisfies CreativeMedia)
       : null;
   const placementMode: PlacementMode = r.placementMode === "reels" ? "reels" : "all";

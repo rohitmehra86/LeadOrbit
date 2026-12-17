@@ -13,6 +13,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -168,6 +170,20 @@ public class MetaLaunchService {
       if ("video".equals(creativeMediaType) && "reels".equals(str(input.get("placementMode"), ""))) {
         plan.put("placementMode", "reels");
       }
+      // Photo ads: up to 2 more designs (one ad each, Meta favours the best) and 9:16 Stories
+      // versions lined up with the designs (main first).
+      if (CreativeMediaService.KIND_IMAGE.equals(creativeMediaType)) {
+        List<String> alternates =
+            MetaAdVariants.ids(input.get("creativeAlternateIds"), MetaAdVariants.MAX_DESIGNS - 1, false);
+        if (!alternates.isEmpty()) {
+          plan.put("creativeAlternateIds", alternates);
+        }
+        List<String> stories =
+            MetaAdVariants.ids(input.get("creativeStoryIds"), MetaAdVariants.MAX_DESIGNS, true);
+        if (stories.stream().anyMatch(s -> !s.isBlank())) {
+          plan.put("creativeStoryIds", stories);
+        }
+      }
     }
     // Where leads go: our landing page (website lead ads) or a WhatsApp chat (click-to-WhatsApp).
     if (MetaInstantForms.DESTINATION.equals(str(input.get("leadDestination"), ""))) {
@@ -189,6 +205,16 @@ public class MetaLaunchService {
     plan.put("status", "prepared");
     return plan;
   }
+
+  private static final Logger log = LoggerFactory.getLogger(MetaLaunchService.class);
+
+  /** Supported Advantage+ Creative enhancements only — not a prompt-to-image API. */
+  static final String ADVANTAGE_PLUS_SPEC =
+      "{\"creative_features_spec\":{"
+          + "\"text_optimizations\":{\"enroll_status\":\"OPT_IN\"},"
+          + "\"image_uncrop\":{\"enroll_status\":\"OPT_IN\"},"
+          + "\"inline_comment\":{\"enroll_status\":\"OPT_IN\"}"
+          + "}}";
 
   static final java.time.ZoneOffset IST = java.time.ZoneOffset.ofHoursMinutes(5, 30);
 
@@ -291,7 +317,10 @@ public class MetaLaunchService {
       saved.put("metaAdId", adId);
       saved.put("status", "demo_paused");
       // Still verify the creative belongs to this org so demo mirrors production authorization.
-      resolveCreativeAssets(orgId, plan);
+      CreativeAssets demoAssets = resolveCreativeAssets(orgId, plan);
+      if (demoAssets.image() != null) {
+        resolveImageDesigns(orgId, plan, demoAssets.image());
+      }
       leads.saveLaunchPlan(saved);
       Map<String, Object> result = new LinkedHashMap<>();
       result.put("status", "demo_paused");
@@ -339,6 +368,9 @@ public class MetaLaunchService {
     // Upload customer media FIRST: if Meta rejects or can't process it, nothing has been created
     // in the ad account yet (no orphan PAUSED campaigns).
     CreativeAssets assets = resolveCreativeAssets(orgId, plan);
+    // Checked before anything exists in the ad account: every design must belong to this org.
+    List<ImageDesign> designs =
+        assets.image() != null ? resolveImageDesigns(orgId, plan, assets.image()) : List.of();
     // "Reels only" (wizard, videos only): Facebook + Instagram Reels; Meta's Reels rules enforced.
     boolean reelsOnly = "reels".equals(str(plan.get("placementMode"), "")) && assets.video() != null;
     String videoId = null;
@@ -447,24 +479,102 @@ public class MetaLaunchService {
     String adsetId;
     String imageHash = null;
     String adId;
+    List<String> adIds = new java.util.ArrayList<>();
+    boolean storiesUsed = false;
+    boolean storiesRefused = false;
     // Anything failing after the campaign exists would leave an empty PAUSED campaign in the
     // customer's ad account (one per retry). Roll it back so a retry starts clean.
     try {
     adsetId = graph.createObject(act + "/adsets", conn.accessToken(), adsetBody);
 
-    if (imageBase64 != null && !imageBase64.isBlank()) {
-      imageHash = graph.uploadAdImage(act, conn.accessToken(), imageBase64, imageName);
-    }
-
-    Map<String, Object> creativeBody = new LinkedHashMap<>();
-    creativeBody.put("name", name + " creative");
     String welcome =
         whatsapp
             ? MetaWhatsAppAds.welcomeMessage(
                 str(plan.get("whatsappGreeting"), ""),
                 MetaWhatsAppAds.questions(plan.get("whatsappQuestions")))
             : null;
-    if (videoId != null) {
+    boolean advantagePlus =
+        Boolean.TRUE.equals(plan.get("advantagePlusCreative"))
+            || "true".equalsIgnoreCase(str(plan.get("advantagePlusCreative"), "false"));
+
+    if (videoId == null) {
+      // Photo ads: one ad per design in this ad set; Meta then favours the design that performs.
+      int count = Math.max(1, designs.size());
+      for (int i = 0; i < count; i++) {
+        ImageDesign design = designs.isEmpty() ? null : designs.get(i);
+        String feedBase64 =
+            design == null || i == 0
+                ? imageBase64
+                : Base64.getEncoder().encodeToString(media.readBytes(design.feed()));
+        String feedName = design == null ? imageName : design.feed().fileName();
+        String hash =
+            feedBase64 != null && !feedBase64.isBlank()
+                ? graph.uploadAdImage(act, conn.accessToken(), feedBase64, feedName)
+                : null;
+        if (i == 0) {
+          imageHash = hash;
+        }
+        String creativeId = null;
+        // Website lead ads: 9:16 image in Stories via placement rules (documented for website
+        // destinations only). If Meta refuses, fall back to the plain ad for every design.
+        if (!whatsapp && !instantForm && !storiesRefused && hash != null && design != null
+            && design.story() != null) {
+          try {
+            String storyHash =
+                graph.uploadAdImage(
+                    act,
+                    conn.accessToken(),
+                    Base64.getEncoder().encodeToString(media.readBytes(design.story())),
+                    design.story().fileName());
+            Map<String, Object> pac = new LinkedHashMap<>();
+            pac.put("name", name + " creative" + MetaAdVariants.suffix(i));
+            pac.put("object_story_spec", MetaAdVariants.identitySpec(conn.pageId(), conn.igUserId()));
+            pac.put(
+                "asset_feed_spec",
+                MetaAdVariants.storiesAssetFeedSpec(
+                    primary, headline, description, cta, landing, hash, storyHash));
+            creativeId = graph.createObject(act + "/adcreatives", conn.accessToken(), pac);
+            storiesUsed = true;
+          } catch (Exception e) {
+            storiesRefused = true;
+            log.warn("Stories version not accepted by Meta; using the feed design everywhere: {}", e.getMessage());
+          }
+        }
+        if (creativeId == null) {
+          Map<String, Object> body = new LinkedHashMap<>();
+          body.put("name", name + " creative" + MetaAdVariants.suffix(i));
+          String linkData =
+              whatsapp
+                  ? MetaWhatsAppAds.linkData(primary, headline, description, hash, imageUrl, welcome)
+                  : instantForm
+                      ? MetaInstantForms.linkData(
+                          primary, headline, description, cta, hash, imageUrl, leadFormId)
+                      : buildLinkData(landing, primary, headline, description, cta, hash, imageUrl);
+          body.put("object_story_spec", objectStorySpec(conn.pageId(), conn.igUserId(), "link_data", linkData));
+          if (advantagePlus) {
+            body.put("degrees_of_freedom_spec", ADVANTAGE_PLUS_SPEC);
+          }
+          creativeId = graph.createObject(act + "/adcreatives", conn.accessToken(), body);
+        }
+        adIds.add(
+            graph.createObject(
+                act + "/ads",
+                conn.accessToken(),
+                Map.of(
+                    "name",
+                    name + " ad" + MetaAdVariants.suffix(i),
+                    "adset_id",
+                    adsetId,
+                    "creative",
+                    "{\"creative_id\":\"" + creativeId + "\"}",
+                    "status",
+                    "PAUSED")));
+      }
+      adId = adIds.get(0);
+    } else {
+      // Video ads: one ad (unchanged).
+      Map<String, Object> creativeBody = new LinkedHashMap<>();
+      creativeBody.put("name", name + " creative");
       String videoData =
           whatsapp
               ? MetaWhatsAppAds.videoData(
@@ -477,44 +587,25 @@ public class MetaLaunchService {
       creativeBody.put(
           "object_story_spec",
           objectStorySpec(conn.pageId(), conn.igUserId(), "video_data", videoData));
-    } else {
-      String linkData =
-          whatsapp
-              ? MetaWhatsAppAds.linkData(primary, headline, description, imageHash, imageUrl, welcome)
-              : instantForm
-                  ? MetaInstantForms.linkData(
-                      primary, headline, description, cta, imageHash, imageUrl, leadFormId)
-                  : buildLinkData(landing, primary, headline, description, cta, imageHash, imageUrl);
-      creativeBody.put(
-          "object_story_spec",
-          objectStorySpec(conn.pageId(), conn.igUserId(), "link_data", linkData));
+      if (advantagePlus) {
+        creativeBody.put("degrees_of_freedom_spec", ADVANTAGE_PLUS_SPEC);
+      }
+      String creativeId = graph.createObject(act + "/adcreatives", conn.accessToken(), creativeBody);
+      adId =
+          graph.createObject(
+              act + "/ads",
+              conn.accessToken(),
+              Map.of(
+                  "name",
+                  name + " ad",
+                  "adset_id",
+                  adsetId,
+                  "creative",
+                  "{\"creative_id\":\"" + creativeId + "\"}",
+                  "status",
+                  "PAUSED"));
+      adIds.add(adId);
     }
-    // Supported Advantage+ Creative enhancements only — not a prompt-to-image API.
-    if (Boolean.TRUE.equals(plan.get("advantagePlusCreative"))
-        || "true".equalsIgnoreCase(str(plan.get("advantagePlusCreative"), "false"))) {
-      creativeBody.put(
-          "degrees_of_freedom_spec",
-          "{\"creative_features_spec\":{"
-              + "\"text_optimizations\":{\"enroll_status\":\"OPT_IN\"},"
-              + "\"image_uncrop\":{\"enroll_status\":\"OPT_IN\"},"
-              + "\"inline_comment\":{\"enroll_status\":\"OPT_IN\"}"
-              + "}}");
-    }
-    String creativeId = graph.createObject(act + "/adcreatives", conn.accessToken(), creativeBody);
-
-    adId =
-        graph.createObject(
-            act + "/ads",
-            conn.accessToken(),
-            Map.of(
-                "name",
-                name + " ad",
-                "adset_id",
-                adsetId,
-                "creative",
-                "{\"creative_id\":\"" + creativeId + "\"}",
-                "status",
-                "PAUSED"));
     } catch (Exception e) {
       if (!graph.deleteObject(campaignId, conn.accessToken())) {
         throw new IllegalStateException(
@@ -533,6 +624,7 @@ public class MetaLaunchService {
     saved.put("metaCampaignId", campaignId);
     saved.put("metaAdsetId", adsetId);
     saved.put("metaAdId", adId);
+    saved.put("metaAdIds", adIds);
     saved.put("metaImageHash", imageHash);
     saved.put("metaVideoId", videoId);
     saved.put("metaLeadFormId", leadFormId);
@@ -559,6 +651,10 @@ public class MetaLaunchService {
     result.put("campaign_id", campaignId);
     result.put("adset_id", adsetId);
     result.put("ad_id", adId);
+    result.put("metaAdIds", adIds);
+    // Designs Meta will test (one ad each) and whether Stories got the 9:16 version.
+    result.put("designs", adIds.size());
+    result.put("storiesVersion", storiesUsed);
     result.put("metaCampaignId", campaignId);
     result.put("metaAdsetId", adsetId);
     result.put("metaAdId", adId);
@@ -641,11 +737,24 @@ public class MetaLaunchService {
       // The ad set and ad are created PAUSED too; a campaign switched on alone never delivers.
       // Turn them on first so the campaign is the single switch that controls spend.
       var plan = leads.findLaunchPlan(orgId, metaCampaignId).orElse(Map.of());
-      for (String child : new String[] {"metaAdsetId", "metaAdId"}) {
-        Object id = plan.get(child);
-        if (id != null && !String.valueOf(id).isBlank()) {
-          graph.updateObject(String.valueOf(id), conn.accessToken(), Map.of("status", "ACTIVE"));
+      String adsetId = str(plan.get("metaAdsetId"), null);
+      java.util.LinkedHashSet<String> ads = new java.util.LinkedHashSet<>();
+      String savedAd = str(plan.get("metaAdId"), null);
+      if (savedAd != null) {
+        ads.add(savedAd);
+      }
+      if (adsetId != null) {
+        graph.updateObject(adsetId, conn.accessToken(), Map.of("status", "ACTIVE"));
+        // Photo campaigns can have up to 3 ads (one per design); only the first id is stored,
+        // so ask Meta for all ads in the ad set.
+        try {
+          ads.addAll(MetaAdVariants.adIdsFrom(graph.getObject(adsetId, conn.accessToken(), "ads.limit(25){id}")));
+        } catch (Exception e) {
+          log.warn("Could not list ads in ad set {}; activating the saved ad only: {}", adsetId, e.getMessage());
         }
+      }
+      for (String ad : ads) {
+        graph.updateObject(ad, conn.accessToken(), Map.of("status", "ACTIVE"));
       }
     }
     // Pausing only the campaign is enough to stop all spend underneath it.
@@ -692,6 +801,34 @@ public class MetaLaunchService {
   }
 
   record CreativeAssets(MediaAsset image, MediaAsset video, MediaAsset thumbnail) {}
+
+  /** One photo design: the 4:5 feed image and, optionally, its 9:16 Stories version. */
+  record ImageDesign(MediaAsset feed, MediaAsset story) {}
+
+  /**
+   * The main photo plus any extra designs, each with its Stories image when given. Every id must
+   * be an image of this org ({@link CreativeMediaService#require} throws otherwise).
+   */
+  List<ImageDesign> resolveImageDesigns(String orgId, Map<String, Object> plan, MediaAsset main) {
+    List<MediaAsset> feeds = new java.util.ArrayList<>();
+    feeds.add(main);
+    for (String id :
+        MetaAdVariants.ids(plan.get("creativeAlternateIds"), MetaAdVariants.MAX_DESIGNS - 1, false)) {
+      if (!id.equals(main.id())) {
+        feeds.add(media.require(orgId, id, CreativeMediaService.KIND_IMAGE));
+      }
+    }
+    List<String> stories =
+        MetaAdVariants.ids(plan.get("creativeStoryIds"), MetaAdVariants.MAX_DESIGNS, true);
+    List<ImageDesign> out = new java.util.ArrayList<>();
+    for (int i = 0; i < feeds.size(); i++) {
+      String storyId = i < stories.size() ? stories.get(i) : "";
+      MediaAsset story =
+          storyId.isBlank() ? null : media.require(orgId, storyId, CreativeMediaService.KIND_IMAGE);
+      out.add(new ImageDesign(feeds.get(i), story));
+    }
+    return out;
+  }
 
   /**
    * Resolves the plan's uploaded creative to org-owned assets. Asset ids from another org are
