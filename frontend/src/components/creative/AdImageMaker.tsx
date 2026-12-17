@@ -81,7 +81,6 @@ export function AdImageMaker({
   const [useDrawing, setUseDrawing] = useState(false);
   const [round, setRound] = useState(0);
   const [design, setDesign] = useState<AdDesign | null>(null);
-  const [rightsOk, setRightsOk] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   /** What was last saved to the campaign, to tell the user when the image has changed since. */
@@ -160,10 +159,6 @@ export function AdImageMaker({
 
   async function saveImage() {
     if (!token || !ready) return;
-    if (photo && !rightsOk) {
-      setError("Please tick the box to confirm this photo is yours or you have permission to use it.");
-      return;
-    }
     setError("");
     const key = currentKey;
     const list = toSend;
@@ -306,18 +301,10 @@ export function AdImageMaker({
       </div>
 
       {photo ? (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-4 w-4"
-            checked={rightsOk}
-            onChange={(e) => setRightsOk(e.target.checked)}
-          />
-          <span>
-            This is a photo of my own project, or I have permission to use it.{" "}
-            <span className="text-ink-mute">Don&apos;t use other builders&apos; photos or downloaded templates.</span>
-          </span>
-        </label>
+        <p className="text-xs text-ink-mute">
+          Use a photo of your own project, or one you have permission to use. Don&apos;t use other builders&apos;
+          photos or downloaded templates.
+        </p>
       ) : null}
       {useDrawing && !photo ? (
         <p className="text-sm text-ink-mute">
@@ -354,10 +341,17 @@ export function AdImageMaker({
                     aria-label={`${LAYOUT_NAMES[d.layout]}${d.palette === "photo" ? ", colours from your photo" : ""}`}
                     onClick={() => setDesign(d)}
                     className={clsx(
-                      "overflow-hidden rounded-lg border-2 text-left transition",
-                      on ? "border-signal-dim" : "border-transparent hover:border-signal/50",
+                      "relative overflow-hidden rounded-lg border-2 text-left transition",
+                      on
+                        ? "border-signal-dim shadow-lg ring-4 ring-signal/40"
+                        : "border-transparent opacity-80 hover:border-signal/50 hover:opacity-100",
                     )}
                   >
+                    {on ? (
+                      <span className="absolute right-1.5 top-1.5 rounded-full bg-signal-dim px-2 py-0.5 text-[11px] font-bold text-white shadow">
+                        ✓ Selected
+                      </span>
+                    ) : null}
                     <canvas
                       ref={(el) => {
                         thumbRefs.current[i] = el;

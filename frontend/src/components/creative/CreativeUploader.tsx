@@ -81,7 +81,6 @@ export function CreativeUploader({
   /** What we fixed automatically in the last photo (shown as reassurance, not as a warning). */
   const [fixed, setFixed] = useState<string[]>([]);
   /** The user confirms the photo is theirs or licensed (Meta's intellectual-property rules). */
-  const [rightsOk, setRightsOk] = useState(false);
   const busy = progress !== null;
 
   function setBusy(label: string | null, p: number | null) {
@@ -98,10 +97,6 @@ export function CreativeUploader({
     const basic = validateFileBasic(file, kind);
     if (basic) {
       setError(basic);
-      return;
-    }
-    if (kind === "image" && !rightsOk) {
-      setError("Please tick the box to confirm this photo is yours or you have permission to use it.");
       return;
     }
     const controller = new AbortController();
@@ -257,22 +252,11 @@ export function CreativeUploader({
         }}
       />
 
-      {kind === "image" && (!media || !rightsOk) ? (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-4 w-4"
-            checked={rightsOk}
-            onChange={(e) => {
-              setRightsOk(e.target.checked);
-              if (e.target.checked) setError("");
-            }}
-          />
-          <span>
-            This is a photo of my own project, or I have permission to use it.{" "}
-            <span className="text-ink-mute">Don&apos;t use other builders&apos; photos or downloaded templates.</span>
-          </span>
-        </label>
+      {kind === "image" && !media ? (
+        <p className="text-xs text-ink-mute">
+          Use a photo of your own project, or one you have permission to use. Don&apos;t use other builders&apos;
+          photos or downloaded templates.
+        </p>
       ) : null}
 
       {media ? (

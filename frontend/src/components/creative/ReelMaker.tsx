@@ -94,7 +94,6 @@ export function ReelMaker({
   const [mute, setMute] = useState(false);
   const [colour, setColour] = useState<PaletteId>("photo");
   const [videoPalette, setVideoPalette] = useState<Palette | null>(null);
-  const [rightsOk, setRightsOk] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
@@ -175,7 +174,6 @@ export function ReelMaker({
       setMute(false);
       setVideoPalette(null);
       setColour("photo");
-      setRightsOk(false);
       setSavedKey("");
       setResultUrl("");
       setPlaying(false);
@@ -222,10 +220,6 @@ export function ReelMaker({
 
   async function saveReel() {
     if (!token || !file || !info) return;
-    if (!rightsOk) {
-      setError("Please tick the box to confirm this video is yours or you have permission to use it.");
-      return;
-    }
     setError("");
     setNotes([]);
     videoRef.current?.pause();
@@ -531,13 +525,10 @@ export function ReelMaker({
             hint="Change any line. Clear a box to remove that line from the Reel."
           />
 
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={rightsOk} onChange={(e) => setRightsOk(e.target.checked)} />
-            <span>
-              This is a video of my own project, or I have permission to use it.{" "}
-              <span className="text-ink-mute">Don&apos;t use other builders&apos; videos or downloaded clips.</span>
-            </span>
-          </label>
+          <p className="text-xs text-ink-mute">
+            Use a video of your own project, or one you have permission to use. Don&apos;t use other builders&apos;
+            videos or downloaded clips.
+          </p>
 
           {savedKey && !saved ? (
             <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
