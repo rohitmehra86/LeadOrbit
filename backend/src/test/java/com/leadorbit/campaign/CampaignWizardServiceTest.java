@@ -18,6 +18,25 @@ class CampaignWizardServiceTest {
   }
 
   @Test
+  void flatAdTextListsOnlyFilledAreas() {
+    assertEquals(
+        "Carpet 650–1,100 sq ft · Built-up 800 sq ft · Super 1,000–1,600 sq ft",
+        CampaignWizardService.flatAreaText(
+            Map.of(
+                "areaFrom", "650", "areaTo", "1100",
+                "builtFrom", "800",
+                "superFrom", "1000", "superTo", "1600")));
+    assertEquals("", CampaignWizardService.flatAreaText(Map.of()));
+    CampaignWizardService svc =
+        new CampaignWizardService(null, null, null, null, null, null, null, null);
+    String text =
+        String.valueOf(
+            svc.buildPack(Map.of("project", "Dev State", "ptype", "Flat", "price", "45", "city", "Kharar"))
+                .get("primaryText"));
+    assertTrue(!text.contains("0–0") && !text.contains("sq ft"), text);
+  }
+
+  @Test
   void buildPackProducesThreeVariants() {
     CampaignWizardService svc =
         new CampaignWizardService(null, null, null, null, null, null, null, null);

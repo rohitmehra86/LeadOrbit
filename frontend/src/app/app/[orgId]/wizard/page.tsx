@@ -1742,6 +1742,38 @@ function WizardEditor({
                         value={brief.areaTo}
                         onChange={(v) => set("areaTo", v)}
                       />
+                      {brief.ptype === "Flat" ? (
+                        <>
+                          <NumField
+                            id="builtFrom"
+                            label="Built-up area from (sq ft)"
+                            placeholder="e.g. 800"
+                            value={brief.builtFrom}
+                            onChange={(v) => set("builtFrom", v)}
+                          />
+                          <NumField
+                            id="builtTo"
+                            label="Built-up area up to (sq ft)"
+                            placeholder="e.g. 1350"
+                            value={brief.builtTo}
+                            onChange={(v) => set("builtTo", v)}
+                          />
+                          <NumField
+                            id="superFrom"
+                            label="Super area from (sq ft)"
+                            placeholder="e.g. 1000"
+                            value={brief.superFrom}
+                            onChange={(v) => set("superFrom", v)}
+                          />
+                          <NumField
+                            id="superTo"
+                            label="Super area up to (sq ft)"
+                            placeholder="e.g. 1600"
+                            value={brief.superTo}
+                            onChange={(v) => set("superTo", v)}
+                          />
+                        </>
+                      ) : null}
                     </>
                   ) : null}
                   {brief.ptype === "Flat" || brief.ptype === "Villa" ? (

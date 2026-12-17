@@ -21,6 +21,12 @@ export type WizardBrief = {
   /** Flat carpet area or commercial area, in sq ft */
   areaFrom: string;
   areaTo: string;
+  /** Flat built-up area range in sq ft (optional) */
+  builtFrom: string;
+  builtTo: string;
+  /** Flat super (saleable) area range in sq ft (optional) */
+  superFrom: string;
+  superTo: string;
   /** Plot rate per gaj, or commercial rate per sq ft, in rupees */
   rateFrom: string;
   rateTo: string;
@@ -242,6 +248,10 @@ export function defaultBrief(): WizardBrief {
     vBhk: ["4 BHK"],
     areaFrom: "",
     areaTo: "",
+    builtFrom: "",
+    builtTo: "",
+    superFrom: "",
+    superTo: "",
     rateFrom: "",
     rateTo: "",
     areaShow: "Both",
@@ -477,7 +487,11 @@ export function describeProperty(b: WizardBrief): PropertyDescription {
     from = num(b.price);
     to = num(b.priceHigh) || from;
     checkPair(b.price, b.priceHigh, "price");
-    if (T === "Flat") checkPair(b.areaFrom, b.areaTo, "carpet area");
+    if (T === "Flat") {
+      checkPair(b.areaFrom, b.areaTo, "carpet area");
+      checkPair(b.builtFrom, b.builtTo, "built-up area");
+      checkPair(b.superFrom, b.superTo, "super area");
+    }
   }
   const priceRange = from === to || !to ? money(from) : `${money(from)} to ${money(to)}`;
   const emi = emiFromLakh(from);
@@ -517,7 +531,28 @@ export function describeProperty(b: WizardBrief): PropertyDescription {
   }
   const bhk = joinBhk(sizes);
   const hook = `From ${money(from)}, EMI from ${emi}/month. `;
-  return { unit: `${bhk} Flats`, area: `${b.areaFrom}–${b.areaTo || b.areaFrom} sq ft carpet area`, noun: "flats", hook, priceHeadline: `From ${money(from)} · EMI from ${emi}`, sizeQ: `size (${bhk})`, fromLakh: from, toLakh: to, priceRange, rangeError };
+  return { unit: `${bhk} Flats`, area: flatAreaText(b), noun: "flats", hook, priceHeadline: `From ${money(from)} · EMI from ${emi}`, sizeQ: `size (${bhk})`, fromLakh: from, toLakh: to, priceRange, rangeError };
+}
+
+/** "650–1,100 sq ft", "650 sq ft" or "" when not filled. */
+function sqftRange(lo: string, hi: string): string {
+  const a = num(lo);
+  const z = num(hi);
+  if (a <= 0 && z <= 0) return "";
+  if (a <= 0 || z <= 0 || a === z) return `${inr(a > 0 ? a : z)} sq ft`;
+  return `${inr(a)}–${inr(z)} sq ft`;
+}
+
+/** Flat sizes for the ad: only the areas the dealer filled, e.g. "Carpet 650–1,100 sq ft · Super 1,000–1,600 sq ft". */
+export function flatAreaText(b: Pick<WizardBrief, "areaFrom" | "areaTo" | "builtFrom" | "builtTo" | "superFrom" | "superTo">): string {
+  return [
+    ["Carpet", sqftRange(b.areaFrom, b.areaTo)],
+    ["Built-up", sqftRange(b.builtFrom || "", b.builtTo || "")],
+    ["Super", sqftRange(b.superFrom || "", b.superTo || "")],
+  ]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k} ${v}`)
+    .join(" · ");
 }
 
 /** Planning-only cost per lead range (₹). Seeded; replace with the dealer's own results over time. */
@@ -624,7 +659,7 @@ export function captionFor(tone: CopyTone, b: WizardBrief, d: PropertyDescriptio
   const amenities = feats ? `✨ ${feats}` : "";
   const lines = [
     hookFor(tone, b, d),
-    `${d.unit} in ${b.city} · ${d.area}`,
+    [`${d.unit} in ${b.city}`, d.area].filter(Boolean).join(" · "),
     d.fromLakh > 0 ? `${d.priceHeadline} · ${b.status}` : b.status,
     [near, amenities].filter(Boolean).join(" | "),
     b.offer.trim() ? `🎁 ${offerText(b).trim()}` : "",

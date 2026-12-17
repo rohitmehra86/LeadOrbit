@@ -401,7 +401,7 @@ public class CampaignWizardService {
         String emi = emiFromLakh(String.valueOf(from));
         return new Desc(
             bhk + " Flats",
-            inr(areaFrom) + "–" + inr(areaTo) + " sq ft carpet area",
+            flatAreaText(brief),
             "flats",
             "From " + money(from) + ", EMI from " + emi + "/month. ",
             "From " + money(from) + " · EMI from " + emi,
@@ -454,6 +454,27 @@ public class CampaignWizardService {
 
   private static String trim1(double v) {
     return v == Math.floor(v) ? String.valueOf((long) v) : String.valueOf(v);
+  }
+
+  /** "650–1,100 sq ft", "650 sq ft" or "" when not filled. */
+  static String sqftRange(Object lo, Object hi) {
+    double a = dbl(lo);
+    double z = dbl(hi);
+    if (a <= 0 && z <= 0) return "";
+    if (a <= 0 || z <= 0 || a == z) return inr(a > 0 ? a : z) + " sq ft";
+    return inr(a) + "–" + inr(z) + " sq ft";
+  }
+
+  /** Flat sizes for the ad: only the areas the dealer filled (carpet, built-up, super). */
+  static String flatAreaText(Map<String, Object> brief) {
+    List<String> parts = new ArrayList<>();
+    String carpet = sqftRange(brief.get("areaFrom"), brief.get("areaTo"));
+    String built = sqftRange(brief.get("builtFrom"), brief.get("builtTo"));
+    String sup = sqftRange(brief.get("superFrom"), brief.get("superTo"));
+    if (!carpet.isEmpty()) parts.add("Carpet " + carpet);
+    if (!built.isEmpty()) parts.add("Built-up " + built);
+    if (!sup.isEmpty()) parts.add("Super " + sup);
+    return String.join(" · ", parts);
   }
 
   private static String inr(double v) {
@@ -576,7 +597,7 @@ public class CampaignWizardService {
       List<String> lines =
           List.of(
               hook(tone),
-              d.unit() + " in " + city + " · " + d.area(),
+              d.area().isBlank() ? d.unit() + " in " + city : d.unit() + " in " + city + " · " + d.area(),
               d.priceHeadline() + " · " + status,
               spots,
               offer.isBlank() ? "" : "🎁 " + offerText(offer, offerEnd).trim(),

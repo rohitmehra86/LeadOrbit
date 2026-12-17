@@ -8,7 +8,9 @@ import {
   buildPack,
   defaultBrief,
   defaultWaGreeting,
+  describeProperty,
   fitText,
+  flatAreaText,
   formatDisplayRange,
   formatTime12,
   normalizeTone,
@@ -145,5 +147,30 @@ describe("WhatsApp lead destination", () => {
       "Hi! Thanks for your interest in Gilco Flats. How can we help you?",
     );
     expect(defaultWaGreeting("")).toContain("our project");
+  });
+});
+
+describe("flat areas", () => {
+  const flat = { ...defaultBrief(), ptype: "Flat", project: "Dev State", city: "Kharar", price: "45" };
+
+  it("shows only the areas the dealer filled", () => {
+    expect(flatAreaText({ ...flat, areaFrom: "650", areaTo: "1100", superFrom: "1000", superTo: "1600" })).toBe(
+      "Carpet 650–1,100 sq ft · Super 1,000–1,600 sq ft",
+    );
+    expect(flatAreaText({ ...flat, builtFrom: "800" })).toBe("Built-up 800 sq ft");
+    expect(flatAreaText(flat)).toBe("");
+  });
+
+  it("puts all three in the ad text, and never '0–0 sq ft'", () => {
+    const full = buildPack({ ...flat, areaFrom: "650", areaTo: "1100", builtFrom: "800", builtTo: "1350", superFrom: "1000", superTo: "1600" });
+    expect(full.variants[0].primaryText).toContain(
+      "in Kharar · Carpet 650–1,100 sq ft · Built-up 800–1,350 sq ft · Super 1,000–1,600 sq ft",
+    );
+    const empty = buildPack(flat).variants.map((v) => v.primaryText).join("\n");
+    expect(empty).not.toMatch(/0–0|sq ft/);
+  });
+
+  it("flags a super area range that goes backwards", () => {
+    expect(describeProperty({ ...flat, superFrom: "1600", superTo: "1000" }).rangeError).toContain("super area");
   });
 });
