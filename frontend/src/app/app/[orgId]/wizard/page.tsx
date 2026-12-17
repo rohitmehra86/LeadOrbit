@@ -11,6 +11,7 @@ import { adopt, initialNav, onUrl, wizardView } from "@/lib/wizardNav";
 import { AdPreview, type PreviewMedia } from "@/components/creative/AdPreview";
 import { CreativeUploader } from "@/components/creative/CreativeUploader";
 import { AdImageMaker } from "@/components/creative/AdImageMaker";
+import { ReelMaker } from "@/components/creative/ReelMaker";
 import { VideoPlacementChoice } from "@/components/creative/VideoPlacementChoice";
 import { LeadDestinationChoice } from "@/components/campaign/LeadDestinationChoice";
 import { normalizeWhatsApp } from "@/lib/whatsapp";
@@ -210,8 +211,8 @@ function StepPill({
 const CREATIVE_OPTIONS: { mode: CreativeMode; title: string; body: string; available: boolean }[] = [
   {
     mode: "template",
-    title: "Upload project photo",
-    body: "Recommended. We turn your photo into a ready ad with your text, for Facebook and Instagram.",
+    title: "Upload project photo or video",
+    body: "Recommended. We turn your photo into a ready ad, or your video into a Reel, with your text.",
     available: true,
   },
   {
@@ -2278,6 +2279,53 @@ function WizardEditor({
 
                 <div className="min-w-0 space-y-6">
                   {creative.mode === "template" ? (
+                    <div className="flex gap-2" role="radiogroup" aria-label="Photo or video">
+                      {(
+                        [
+                          ["image", "Photo ad"],
+                          ["video", "Video Reel"],
+                        ] as const
+                      ).map(([k, label]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          role="radio"
+                          aria-checked={creative.mediaKind === k}
+                          disabled={Boolean(mediaBusy)}
+                          onClick={() => setCreative((c) => ({ ...c, mediaKind: k }))}
+                          className={clsx(
+                            "rounded-full border-2 px-4 py-1.5 text-sm font-semibold",
+                            creative.mediaKind === k ? "border-signal-dim bg-signal/10 text-signal-dim" : "border-ink/15",
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {creative.mode === "template" && creative.mediaKind === "video" ? (
+                    <ReelMaker
+                      orgId={orgId}
+                      token={token}
+                      propertyId={brief.propertyId || undefined}
+                      brief={brief}
+                      headline={preview.headline}
+                      copyName={`your “${preview.tag}” ad text`}
+                      edits={creative.imageText}
+                      onEditsChange={(e) => setCreative((c) => ({ ...c, imageText: e }))}
+                      attachedUrl={
+                        creative.media?.kind === "video" && mediaUrls?.id === creative.media.mediaId
+                          ? mediaUrls.url
+                          : undefined
+                      }
+                      attachedPoster={mediaUrls?.id === creative.media?.mediaId ? mediaUrls?.posterUrl : undefined}
+                      onBusyChange={setMediaBusy}
+                      onUploaded={(m, url, posterUrl) => {
+                        setMediaUrls({ id: m.mediaId, url, posterUrl });
+                        setCreative((c) => ({ ...c, mode: "template", mediaKind: "video", media: m, placement: "story_9_16" }));
+                      }}
+                    />
+                  ) : creative.mode === "template" ? (
                     <AdImageMaker
                       orgId={orgId}
                       token={token}

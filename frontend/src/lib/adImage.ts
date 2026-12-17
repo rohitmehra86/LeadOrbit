@@ -1184,3 +1184,166 @@ export async function renderAdImageFile(
   const slug = (t.project || "ad").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ad";
   return new File([blob], `${slug}-${design.layout}-ad.jpg`, { type: "image/jpeg" });
 }
+
+// ---- Reels (1080×1920 video frames)
+
+/** Meta covers these parts of a Reel (profile and caption at the bottom, header at the top, buttons on the right). */
+export const REEL_SAFE = { top: 0.14, bottom: 0.35, side: 0.06 } as const;
+/** The last seconds of the Reel show the call-to-action card. */
+export const REEL_END_SEC = 3;
+/** Shorter clips skip the end card (it would cover most of the video). */
+export const REEL_END_MIN_CLIP = 8;
+
+/** A video frame, or any drawable, with its display size. */
+export type ReelSource = { src: CanvasImageSource; width: number; height: number };
+
+let blurCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+
+/** True when the frame is close enough to 9:16 to fill the screen. */
+export function fillsReel(width: number, height: number): boolean {
+  if (!width || !height) return false;
+  return Math.abs(width / height - 9 / 16) / (9 / 16) <= 0.08;
+}
+
+/** Frame background: full screen when it is 9:16, else the whole frame over a soft blurred copy. */
+function reelBackground(ctx: CanvasRenderingContext2D, f: ReelSource | null, p: Palette) {
+  ctx.fillStyle = p.bg;
+  ctx.fillRect(0, 0, W, H);
+  if (!f || !f.width || !f.height) return;
+  const img = f.src;
+  if (fillsReel(f.width, f.height)) {
+    const s = Math.max(W / f.width, H / f.height);
+    ctx.drawImage(img, (f.width - W / s) / 2, (f.height - H / s) / 2, W / s, H / s, 0, 0, W, H);
+    return;
+  }
+  // Cheap blur: draw tiny, then scale up smoothly (a CSS blur filter is too slow per frame).
+  if (!blurCanvas) {
+    blurCanvas =
+      typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(27, 48) : Object.assign(document.createElement("canvas"), { width: 27, height: 48 });
+  }
+  const b = blurCanvas.getContext("2d") as CanvasRenderingContext2D | null;
+  if (b) {
+    const s = Math.max(27 / f.width, 48 / f.height);
+    b.drawImage(img, (f.width - 27 / s) / 2, (f.height - 48 / s) / 2, 27 / s, 48 / s, 0, 0, 27, 48);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(blurCanvas as CanvasImageSource, 0, 0, W, H);
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+  // Whole frame, as wide as the screen, centred in the clear middle area.
+  const scale = Math.min(W / f.width, (H * 0.62) / f.height);
+  const w = f.width * scale;
+  const h = f.height * scale;
+  const mid = H * REEL_SAFE.top + (H * (1 - REEL_SAFE.bottom - REEL_SAFE.top)) / 2;
+  const y = Math.max(0, Math.min(H - h, mid - h / 2));
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = 30;
+  ctx.drawImage(img, 0, 0, f.width, f.height, (W - w) / 2, y, w, h);
+  ctx.restore();
+}
+
+/** Project, price, place and RERA, laid upwards from the bottom safe line. */
+function reelLowerThird(ctx: CanvasRenderingContext2D, t: AdText, p: Palette, maxW: number) {
+  const bottom = Math.round(H * (1 - REEL_SAFE.bottom)) - 16;
+  const acc = lightAccent(p);
+  setFont(ctx, 600, 36);
+  const headLines = t.headline ? Math.min(2, Math.ceil(ctx.measureText(t.headline).width / maxW)) : 0;
+  const blockH =
+    (t.project ? 112 : 0) + (headLines ? headLines * 46 + 14 : 0) + (t.price ? 72 : 0) + (t.location ? 48 : 0) + (t.rera ? 34 : 0);
+  let y = bottom - blockH;
+  shade(ctx, Math.max(0, y - 260), H, 0, 0.82);
+  if (text(ctx, t.project, PAD, y, { size: 96, weight: 800, family: "display", color: "#ffffff", maxW, shadow: true })) y += 112;
+  const hh = para(ctx, t.headline, PAD, y, { size: 36, weight: 600, color: "#ffffff", maxW, lines: 2, shadow: true });
+  if (hh) y += hh + 14;
+  if (text(ctx, t.price, PAD, y, { size: 56, weight: 800, color: acc, maxW, shadow: true })) y += 72;
+  y += locationLine(ctx, t.location, PAD, y, { size: 34, weight: 600, color: "#ffffff", maxW, shadow: true });
+  text(ctx, t.rera, PAD, y + 4, { size: 22, weight: 500, color: "rgba(255,255,255,0.85)", maxW, shadow: true });
+}
+
+/** Developer and unit at the top, under Meta's header. */
+function reelTop(ctx: CanvasRenderingContext2D, t: AdText, p: Palette, maxW: number) {
+  shade(ctx, 0, H * REEL_SAFE.top + 300, 0.55, 0);
+  const acc = lightAccent(p);
+  let y = Math.round(H * REEL_SAFE.top) + 10;
+  if (text(ctx, t.developer.replace(/^by /, "").toUpperCase(), PAD, y, { size: 26, weight: 700, color: "#ffffff", maxW, track: 4, shadow: true })) y += 50;
+  const ph = pill(ctx, t.unit, PAD, y, { size: 32, bg: acc, fg: readableOn(p.accentText, acc), maxW });
+  if (t.offer) pill(ctx, t.offer, PAD, y + (ph ? ph + 16 : 0), { size: 28, bg: "#ffffff", fg: "#111111", maxW });
+}
+
+/** Closing card: everything a buyer needs, then the button, all inside the safe area. */
+function reelEndCard(ctx: CanvasRenderingContext2D, t: AdText, p: Palette, maxW: number) {
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(0, 0, W, H);
+  const top = Math.round(H * REEL_SAFE.top) + 20;
+  const bottom = Math.round(H * (1 - REEL_SAFE.bottom)) - 10;
+  // Palette panel behind the text.
+  ctx.save();
+  ctx.globalAlpha = 0.92;
+  ctx.fillStyle = p.band;
+  roundRect(ctx, PAD - 24, top, W - (PAD - 24) * 2, bottom - top, 36);
+  ctx.fill();
+  ctx.restore();
+  const ink = inkOn(p, p.band);
+  const cx = W / 2;
+  const inner = maxW - 40;
+  let y = top + 60;
+  if (text(ctx, t.developer.replace(/^by /, "").toUpperCase(), cx, y, { size: 26, weight: 700, color: ink.muted, maxW: inner, align: "center", track: 4 })) y += 56;
+  if (text(ctx, t.project, cx, y, { size: 104, weight: 800, family: "display", color: ink.title, maxW: inner, align: "center" })) y += 128;
+  const hh = para(ctx, t.headline, cx, y, { size: 38, weight: 600, color: ink.body, maxW: inner, lines: 2, align: "center" });
+  if (hh) y += hh + 22;
+  rule(ctx, cx, y, 120, ink.accent, "center");
+  y += 34;
+  if (text(ctx, t.price, cx, y, { size: 60, weight: 800, color: ink.accent, maxW: inner, align: "center" })) y += 84;
+  y += locationLine(ctx, t.location, cx, y, { size: 34, weight: 600, color: ink.body, maxW: inner, align: "center" });
+  y += 8;
+  y += featureRow(ctx, t.highlights, cx, y, inner, 30, ink.body, ink.accent, "center");
+  const reraH = t.rera ? 40 : 0;
+  const btnY = Math.min(y + 30, bottom - 110 - reraH);
+  button(ctx, t.cta, cx, btnY, { size: 36, bg: ink.button, fg: ink.buttonText, maxW: inner, align: "center" });
+  text(ctx, t.rera, cx, bottom - 30 - reraH / 2, { size: 22, weight: 500, color: ink.muted, maxW: inner, align: "center" });
+}
+
+/**
+ * Draws one 1080×1920 Reel frame: the video frame, the project details at the top and bottom,
+ * and a closing call-to-action card for the last {@link REEL_END_SEC} seconds. `tSec` is the time
+ * from the start of the Reel; text fades in over the first half second.
+ */
+export function drawReelFrame(
+  ctx: CanvasRenderingContext2D,
+  frame: ReelSource | null,
+  t: AdText,
+  design: AdDesign,
+  tSec: number,
+  totalSec: number,
+  photoPalette?: Palette | null,
+  fonts?: AdFonts,
+) {
+  H = STORY_HEIGHT;
+  try {
+    F = fonts || FALLBACK_FONTS;
+    const p = paletteOf(design.palette, photoPalette);
+    ctx.save();
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    reelBackground(ctx, frame, p);
+    // Meta's like/comment buttons sit on the right edge.
+    const maxW = W - PAD * 2 - Math.round(W * REEL_SAFE.side);
+    const endAt = totalSec - REEL_END_SEC;
+    const showEnd = totalSec >= REEL_END_MIN_CLIP && tSec >= endAt;
+    if (showEnd) {
+      ctx.globalAlpha = Math.min(1, (tSec - endAt) / 0.4);
+      reelEndCard(ctx, t, p, maxW);
+    } else {
+      ctx.globalAlpha = Math.min(1, Math.max(0, tSec) / 0.5);
+      reelTop(ctx, t, p, maxW);
+      reelLowerThird(ctx, t, p, maxW);
+    }
+    ctx.restore();
+  } finally {
+    H = AD_HEIGHT;
+  }
+}

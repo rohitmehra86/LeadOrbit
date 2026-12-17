@@ -1,21 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Montserrat, Playfair_Display } from "next/font/google";
 import clsx from "clsx";
 import { ApiError } from "@/lib/api";
 import type { WizardBrief } from "@/lib/campaignWizard";
 import { type CreativeMedia, uploadCreativeMedia } from "@/lib/creativeMedia";
+import { AdTextEditor } from "@/components/creative/AdTextEditor";
+import { AD_FONTS as FONTS, loadAdFonts } from "@/components/creative/adFonts";
 import {
   AD_HEIGHT,
   AD_WIDTH,
   type AdDesign,
-  type AdFonts,
   type AdTextEdits,
-  HIGHLIGHTS_MAX,
-  HIGHLIGHT_LEN,
   type Palette,
-  TEXT_FIELDS,
   adTextFor,
   applyTextEdits,
   designsToTest,
@@ -54,11 +51,6 @@ const LAYOUT_NAMES: Record<AdDesign["layout"], string> = {
   poster: "Poster",
 };
 
-// Self-hosted by next/font: an elegant serif for project names, a strong sans for prices and
-// buttons. These two are among the most common choices in property advertising.
-const displayFont = Playfair_Display({ subsets: ["latin"], weight: ["700", "800"], display: "swap" });
-const sansFont = Montserrat({ subsets: ["latin"], weight: ["500", "600", "700", "800"], display: "swap" });
-const FONTS: AdFonts = { display: displayFont.style.fontFamily, sans: sansFont.style.fontFamily };
 
 const same = (a: AdDesign, b: AdDesign) => a.layout === b.layout && a.palette === b.palette;
 
@@ -102,9 +94,7 @@ export function AdImageMaker({
   // Canvas can't wait for web fonts by itself: load them, then redraw.
   useEffect(() => {
     let live = true;
-    const loads = ["800 80px", "700 40px"].map((w) => document.fonts.load(`${w} ${FONTS.display}`));
-    const sans = ["500 30px", "600 30px", "700 30px", "800 60px"].map((w) => document.fonts.load(`${w} ${FONTS.sans}`));
-    Promise.allSettled([...loads, ...sans]).then(() => live && setFontsReady(true));
+    loadAdFonts().then(() => live && setFontsReady(true));
     return () => {
       live = false;
     };
@@ -140,32 +130,6 @@ export function AdImageMaker({
   function busyLabel(label: string) {
     setBusy(label);
     onBusyChange?.(label || null);
-  }
-
-  function setField(key: (typeof TEXT_FIELDS)[number]["key"], value: string) {
-    const next: AdTextEdits = { ...(edits || {}) };
-    if (value === base[key]) delete next[key];
-    else next[key] = value;
-    onEditsChange(Object.keys(next).length ? next : undefined);
-  }
-
-  function resetField(key: keyof AdTextEdits) {
-    const next: AdTextEdits = { ...(edits || {}) };
-    delete next[key];
-    onEditsChange(Object.keys(next).length ? next : undefined);
-  }
-
-  const featureInputs = Array.from({ length: HIGHLIGHTS_MAX }, (_, i) =>
-    edits?.highlights ? edits.highlights[i] || "" : base.highlights[i] || "",
-  );
-
-  function setFeature(i: number, value: string) {
-    const list = [...featureInputs];
-    list[i] = value;
-    const next: AdTextEdits = { ...(edits || {}) };
-    if (list.map((x) => x.trim()).filter(Boolean).join("|") === base.highlights.join("|")) delete next.highlights;
-    else next.highlights = list;
-    onEditsChange(Object.keys(next).length ? next : undefined);
   }
 
   async function pickPhoto(file: File) {
@@ -421,79 +385,7 @@ export function AdImageMaker({
               aria-label="Chosen ad image"
             />
 
-            <fieldset className="min-w-0 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <legend className="text-sm font-semibold">Text on the image</legend>
-                {edits ? (
-                  <button
-                    type="button"
-                    className="text-xs font-semibold text-signal-dim hover:underline"
-                    onClick={() => onEditsChange(undefined)}
-                  >
-                    ↺ Use campaign text
-                  </button>
-                ) : null}
-              </div>
-              <p className="text-xs text-ink-mute">Change any line. Clear a box to remove that line from the image.</p>
-              {TEXT_FIELDS.map(({ key, label, max }) => {
-                const value = edits?.[key] ?? base[key];
-                const changed = edits?.[key] !== undefined;
-                const name = key === "headline" && copyName ? `Headline (from ${copyName})` : label;
-                return (
-                  <label key={key} className="block">
-                    <span className="flex items-center justify-between text-xs font-semibold text-ink-mute">
-                      <span>{name}</span>
-                      {changed ? (
-                        <button
-                          type="button"
-                          className="font-semibold text-signal-dim hover:underline"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            resetField(key);
-                          }}
-                        >
-                          ↺ Reset
-                        </button>
-                      ) : null}
-                    </span>
-                    <input
-                      className="field mt-0.5 w-full"
-                      value={value}
-                      maxLength={max}
-                      placeholder="Not shown"
-                      onChange={(e) => setField(key, e.target.value)}
-                    />
-                  </label>
-                );
-              })}
-              <div>
-                <span className="flex items-center justify-between text-xs font-semibold text-ink-mute">
-                  <span>Features (up to {HIGHLIGHTS_MAX})</span>
-                  {edits?.highlights ? (
-                    <button
-                      type="button"
-                      className="font-semibold text-signal-dim hover:underline"
-                      onClick={() => resetField("highlights")}
-                    >
-                      ↺ Reset
-                    </button>
-                  ) : null}
-                </span>
-                <div className="mt-0.5 grid gap-1.5">
-                  {featureInputs.map((v, i) => (
-                    <input
-                      key={i}
-                      className="field w-full"
-                      value={v}
-                      maxLength={HIGHLIGHT_LEN}
-                      placeholder={`Feature ${i + 1} (e.g. Gated society)`}
-                      aria-label={`Feature ${i + 1}`}
-                      onChange={(e) => setFeature(i, e.target.value)}
-                    />
-                  ))}
-                </div>
-              </div>
-            </fieldset>
+            <AdTextEditor base={base} edits={edits} onEditsChange={onEditsChange} copyName={copyName} />
           </div>
 
           {savedKey && !saved ? (
