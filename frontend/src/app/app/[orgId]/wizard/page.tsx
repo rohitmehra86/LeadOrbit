@@ -10,6 +10,7 @@ import { DraftsHome } from "@/components/CampaignDrafts";
 import { adopt, initialNav, onUrl, wizardView } from "@/lib/wizardNav";
 import { AdPreview, type PreviewMedia } from "@/components/creative/AdPreview";
 import { CreativeUploader } from "@/components/creative/CreativeUploader";
+import { AdImageMaker } from "@/components/creative/AdImageMaker";
 import { VideoPlacementChoice } from "@/components/creative/VideoPlacementChoice";
 import { LeadDestinationChoice } from "@/components/campaign/LeadDestinationChoice";
 import { normalizeWhatsApp } from "@/lib/whatsapp";
@@ -208,21 +209,21 @@ function StepPill({
 
 const CREATIVE_OPTIONS: { mode: CreativeMode; title: string; body: string; available: boolean }[] = [
   {
+    mode: "template",
+    title: "Upload project photo",
+    body: "Recommended. We turn your photo into a ready ad with your text, for Facebook and Instagram.",
+    available: true,
+  },
+  {
     mode: "upload",
-    title: "Upload my photo or video",
-    body: "Best results. Real site photos build the most trust.",
+    title: "Upload a ready ad or video",
+    body: "Already have a finished ad image or a video? Use it as it is.",
     available: true,
   },
   {
     mode: "ai",
     title: "Create with AI",
     body: "Image concepts from your project details, in one click.",
-    available: false,
-  },
-  {
-    mode: "template",
-    title: "Use a ready template",
-    body: "A proven ad layout filled with your details.",
     available: false,
   },
 ];
@@ -2244,6 +2245,28 @@ function WizardEditor({
                 </div>
 
                 <div className="min-w-0 space-y-6">
+                  {creative.mode === "template" ? (
+                    <AdImageMaker
+                      orgId={orgId}
+                      token={token}
+                      propertyId={brief.propertyId || undefined}
+                      brief={brief}
+                      headline={preview.headline}
+                      copyName={`your “${preview.tag}” ad text`}
+                      edits={creative.imageText}
+                      onEditsChange={(e) => setCreative((c) => ({ ...c, imageText: e }))}
+                      attachedUrl={
+                        creative.media?.kind === "image" && mediaUrls?.id === creative.media.mediaId
+                          ? mediaUrls.url
+                          : undefined
+                      }
+                      onBusyChange={setMediaBusy}
+                      onUploaded={(m, url) => {
+                        setMediaUrls({ id: m.mediaId, url });
+                        setCreative((c) => ({ ...c, mode: "template", mediaKind: "image", media: m, placement: "feed_4_5" }));
+                      }}
+                    />
+                  ) : (
                   <CreativeUploader
                     orgId={orgId}
                     token={token}
@@ -2271,6 +2294,7 @@ function WizardEditor({
                     }}
                     onBusyChange={setMediaBusy}
                   />
+                  )}
 
                   {creative.media?.kind === "video" ? (
                     <VideoPlacementChoice

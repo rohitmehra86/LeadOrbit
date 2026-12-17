@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { ApiError } from "@/lib/api";
 import {
   ACCEPT,
+  IMAGE_MAX_BYTES,
   type CreativeMedia,
   type MediaKind,
   type Placement,
@@ -13,7 +14,6 @@ import {
   formatBytes,
   formatDuration,
   mediaWarnings,
-  probeImage,
   probeVideo,
   uploadCreativeMedia,
   uploadCreativeMediaDirect,
@@ -21,6 +21,7 @@ import {
   validateProbed,
 } from "@/lib/creativeMedia";
 import { reelsIssues } from "@/lib/metaReels";
+import { normalizeImageFile } from "@/lib/adImage";
 
 type Props = {
   orgId: string;
@@ -42,10 +43,10 @@ type Props = {
 
 const TIPS: Record<MediaKind, string[]> = {
   image: [
-    "Recommended at least 1080 px wide, JPG or PNG, up to 15 MB.",
+    "Any phone photo works (JPG, PNG, WebP, iPhone). We convert and resize it for Meta.",
     "For Reels and Stories use 9:16 (1080×1920). Keep text out of the top 14% and bottom 35%.",
     "Use a real photo of the project, or the layout map for plots.",
-    "Keep text on the image short. Put the details in the copy.",
+    "Only have a plain project photo? Choose Option 1, Upload project photo, and we design the ad for you.",
   ],
   video: [
     `MP4 or MOV (iPhone) up to ${formatBytes(VIDEO_MAX_BYTES)}. 15–60 seconds works best.`,
@@ -77,6 +78,10 @@ export function CreativeUploader({
   const [stage, setStage] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  /** What we fixed automatically in the last photo (shown as reassurance, not as a warning). */
+  const [fixed, setFixed] = useState<string[]>([]);
+  /** The user confirms the photo is theirs or licensed (Meta's intellectual-property rules). */
+  const [rightsOk, setRightsOk] = useState(false);
   const busy = progress !== null;
 
   function setBusy(label: string | null, p: number | null) {
@@ -89,9 +94,14 @@ export function CreativeUploader({
     if (!token || busy) return;
     setError("");
     setNote("");
+    setFixed([]);
     const basic = validateFileBasic(file, kind);
     if (basic) {
       setError(basic);
+      return;
+    }
+    if (kind === "image" && !rightsOk) {
+      setError("Please tick the box to confirm this photo is yours or you have permission to use it.");
       return;
     }
     const controller = new AbortController();
@@ -102,8 +112,20 @@ export function CreativeUploader({
       let height = 0;
       let durationSec: number | undefined;
       let thumbnail: Blob | null = null;
+      let upload: File = file;
+      let fixes: string[] = [];
       if (kind === "image") {
-        ({ width, height } = await probeImage(file));
+        // Any photo the browser can open becomes a Meta-ready JPG, without asking the user.
+        setBusy("Preparing photo…", 0);
+        const n = await normalizeImageFile(file);
+        ({ width, height } = n);
+        upload = n.file;
+        fixes = n.notes;
+        if (upload.size > IMAGE_MAX_BYTES) {
+          setError(`Photo is still ${formatBytes(upload.size)} after compressing. The limit is 15 MB.`);
+          setBusy(null, null);
+          return;
+        }
       } else {
         const v = await probeVideo(file);
         ({ width, height, thumbnail } = v);
@@ -122,8 +144,8 @@ export function CreativeUploader({
       const up = await uploadCreativeMediaDirect({
         orgId,
         token,
-        file,
-        fileName: file.name,
+        file: upload,
+        fileName: upload.name,
         kind,
         propertyId,
         signal: controller.signal,
@@ -159,8 +181,8 @@ export function CreativeUploader({
           kind,
           mediaId: up.id,
           contentType: up.contentType,
-          fileName: up.fileName || file.name,
-          sizeBytes: up.sizeBytes || file.size,
+          fileName: up.fileName || upload.name,
+          sizeBytes: up.sizeBytes || upload.size,
           width: width || undefined,
           height: height || undefined,
           durationSec,
@@ -169,6 +191,7 @@ export function CreativeUploader({
         up.url,
         thumbUrl,
       );
+      setFixed(fixes);
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 499)) {
         setError(
@@ -234,6 +257,24 @@ export function CreativeUploader({
         }}
       />
 
+      {kind === "image" && (!media || !rightsOk) ? (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4"
+            checked={rightsOk}
+            onChange={(e) => {
+              setRightsOk(e.target.checked);
+              if (e.target.checked) setError("");
+            }}
+          />
+          <span>
+            This is a photo of my own project, or I have permission to use it.{" "}
+            <span className="text-ink-mute">Don&apos;t use other builders&apos; photos or downloaded templates.</span>
+          </span>
+        </label>
+      ) : null}
+
       {media ? (
         <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-ink/15 bg-white p-4">
           <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-mist">
@@ -277,6 +318,7 @@ export function CreativeUploader({
               disabled={busy}
               onClick={() => {
                 setNote("");
+                setFixed([]);
                 onRemove();
               }}
             >
@@ -308,7 +350,7 @@ export function CreativeUploader({
             </p>
             <p className="text-sm text-ink-mute">
               {kind === "image"
-                ? "JPG or PNG. A real site photo works best."
+                ? "Any photo from your phone or computer. We make it Meta-ready. A real site photo works best."
                 : `MP4 or MOV, up to ${formatBytes(VIDEO_MAX_BYTES)}. Vertical reels work best.`}
             </p>
             <p className="mt-1 text-sm font-semibold text-signal-dim">
@@ -338,6 +380,13 @@ export function CreativeUploader({
         </p>
       ) : null}
       {note ? <p className="text-sm text-ink-mute">{note}</p> : null}
+      {media && fixed.length ? (
+        <ul className="space-y-1 rounded-xl border border-signal/40 bg-signal/10 p-3 text-sm text-signal-dim">
+          {fixed.map((t) => (
+            <li key={t}>✓ {t}</li>
+          ))}
+        </ul>
+      ) : null}
       {warnings.length ? (
         <ul className="space-y-1 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           {warnings.map((w) => (

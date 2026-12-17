@@ -4,6 +4,7 @@
  * Drafts persist asset ids (never URLs: signed links expire). Preview URLs are fetched fresh.
  */
 import { ApiError, apiBase } from "@/lib/api";
+import type { AdTextEdits } from "@/lib/adImage";
 
 export type MediaKind = "image" | "video";
 export type Placement = "feed_1_1" | "feed_4_5" | "feed_1_91" | "story_9_16";
@@ -33,6 +34,8 @@ export type CreativeChoice = {
   placement: Placement;
   /** Video only; photos always run everywhere. */
   placementMode: PlacementMode;
+  /** "Make my ad image": the user's own changes to the text on the image (kept with the draft). */
+  imageText?: AdTextEdits;
 };
 
 export const PLACEMENTS: { id: Placement; label: string; ratio: number }[] = [
@@ -63,15 +66,27 @@ export const IMAGE_RECOMMENDED_WIDTH = 1080;
 export const VIDEO_RECOMMENDED_MAX_SEC = 60;
 export const VIDEO_MAX_SEC = 240 * 60;
 
+/** What Meta and our server take. Other photo formats are converted in the browser first (adImage.ts). */
 export const IMAGE_TYPES = ["image/jpeg", "image/png"];
+/** Photo formats we try to open and convert to JPG before upload. */
+export const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "avif", "tif", "tiff"];
+/** Biggest photo we try to fix in the browser; the converted result must still fit 15 MB. */
+export const IMAGE_RAW_MAX_BYTES = 40 * 1024 * 1024;
+
+/** True for files we will try to open, even if they aren't JPG/PNG yet. */
+export function looksLikeImage(file: Pick<File, "type" | "name">): boolean {
+  if ((file.type || "").toLowerCase().startsWith("image/")) return true;
+  return IMAGE_EXTENSIONS.includes(file.name.toLowerCase().split(".").pop() || "");
+}
 export const VIDEO_TYPES = ["video/mp4", "video/quicktime"];
 export const ACCEPT: Record<MediaKind, string> = {
-  image: ".jpg,.jpeg,.png,image/jpeg,image/png",
+  image: "image/*,.jpg,.jpeg,.png,.webp,.heic,.heif",
   video: ".mp4,.mov,video/mp4,video/quicktime",
 };
 
 export function defaultCreativeChoice(): CreativeChoice {
-  return { mode: "upload", mediaKind: "image", media: null, placement: "feed_1_1", placementMode: "all" };
+  // New campaigns start with "upload a project photo, we design the ad" (Make my ad image).
+  return { mode: "template", mediaKind: "image", media: null, placement: "feed_4_5", placementMode: "all" };
 }
 
 /** Restores a choice from draft JSON, tolerating older drafts and partial data. */
@@ -99,7 +114,14 @@ export function parseCreativeChoice(raw: unknown): CreativeChoice {
         } satisfies CreativeMedia)
       : null;
   const placementMode: PlacementMode = r.placementMode === "reels" ? "reels" : "all";
-  return { mode: "upload", mediaKind: media ? media.kind : mediaKind, media, placement, placementMode };
+  // "template" = Make my ad image. Drafts saved with an upload keep it; AI mode isn't available
+  // yet, so it falls back to upload. Nothing saved → the default.
+  const mode: CreativeMode =
+    r.mode === "template" ? "template" : r.mode === "upload" || r.mode === "ai" || media ? "upload" : base.mode;
+  // Field values are clipped again when drawn (applyTextEdits), so a shallow check is enough here.
+  const imageText =
+    r.imageText && typeof r.imageText === "object" && !Array.isArray(r.imageText) ? (r.imageText as AdTextEdits) : undefined;
+  return { mode, mediaKind: media ? media.kind : mediaKind, media, placement, placementMode, ...(imageText ? { imageText } : {}) };
 }
 
 export function formatBytes(n: number): string {
@@ -126,8 +148,8 @@ export function typeOf(file: Pick<File, "type" | "name">): string {
 export function validateFileBasic(file: Pick<File, "type" | "name" | "size">, kind: MediaKind): string | null {
   const t = typeOf(file);
   if (kind === "image") {
-    if (!IMAGE_TYPES.includes(t)) return "Upload a JPG or PNG image.";
-    if (file.size > IMAGE_MAX_BYTES) return `Image is ${formatBytes(file.size)}. The limit is 15 MB.`;
+    if (!looksLikeImage(file)) return "Upload a photo (JPG, PNG, WebP or an iPhone photo).";
+    if (file.size > IMAGE_RAW_MAX_BYTES) return `Photo is ${formatBytes(file.size)}. The limit is 40 MB.`;
   } else {
     if (!VIDEO_TYPES.includes(t)) return "Upload an MP4 or MOV video.";
     if (file.size > VIDEO_MAX_BYTES)
@@ -140,7 +162,7 @@ export function validateFileBasic(file: Pick<File, "type" | "name" | "size">, ki
 /** Blocking problems found after reading dimensions / duration. */
 export function validateProbed(kind: MediaKind, p: { width: number; height: number; durationSec?: number }): string | null {
   if (kind === "image" && Math.min(p.width, p.height) < IMAGE_MIN_WIDTH) {
-    return `Image is ${p.width}×${p.height}px. Meta needs at least ${IMAGE_MIN_WIDTH}px on each side.`;
+    return `This photo is too small (${p.width}×${p.height}px). Meta needs at least ${IMAGE_MIN_WIDTH}px on each side. Use the original photo from your phone or camera, not a thumbnail or forwarded copy.`;
   }
   if (kind === "video" && p.durationSec !== undefined && p.durationSec > VIDEO_MAX_SEC) {
     return "Video is longer than Meta's 240-minute limit.";

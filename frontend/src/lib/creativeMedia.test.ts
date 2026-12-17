@@ -14,15 +14,20 @@ import {
 const MB = 1024 * 1024;
 
 describe("validateFileBasic", () => {
-  it("accepts JPG/PNG images within 15 MB", () => {
+  it("accepts any photo format we can convert, up to 40 MB before conversion", () => {
     expect(validateFileBasic({ name: "a.jpg", type: "image/jpeg", size: 2 * MB }, "image")).toBeNull();
     expect(validateFileBasic({ name: "a.png", type: "image/png", size: 15 * MB }, "image")).toBeNull();
+    expect(validateFileBasic({ name: "a.webp", type: "image/webp", size: MB }, "image")).toBeNull();
+    expect(validateFileBasic({ name: "IMG_1.HEIC", type: "", size: 3 * MB }, "image")).toBeNull();
+    expect(validateFileBasic({ name: "big.jpg", type: "image/jpeg", size: 30 * MB }, "image")).toBeNull();
   });
 
-  it("rejects wrong types, oversize and empty files", () => {
-    expect(validateFileBasic({ name: "a.webp", type: "image/webp", size: MB }, "image")).toMatch(/JPG or PNG/);
-    expect(validateFileBasic({ name: "a.jpg", type: "image/jpeg", size: 16 * MB }, "image")).toMatch(/15 MB/);
-    expect(validateFileBasic({ name: "a.mp4", type: "video/mp4", size: MB }, "image")).toMatch(/JPG or PNG/);
+  it("rejects non-photos, oversize and empty files", () => {
+    expect(validateFileBasic({ name: "a.jpg", type: "image/jpeg", size: 41 * MB }, "image")).toMatch(/40 MB/);
+    expect(validateFileBasic({ name: "a.mp4", type: "video/mp4", size: MB }, "image")).toMatch(/Upload a photo/);
+    expect(validateFileBasic({ name: "brochure.pdf", type: "application/pdf", size: MB }, "image")).toMatch(
+      /Upload a photo/,
+    );
     expect(validateFileBasic({ name: "a.jpg", type: "image/jpeg", size: 0 }, "image")).toMatch(/empty/);
   });
 
@@ -86,6 +91,16 @@ describe("parseCreativeChoice", () => {
     expect(parseCreativeChoice({ placementMode: "tv" }).placementMode).toBe("all");
   });
 
+  it("starts new campaigns on Make my ad image, but keeps saved uploads as uploads", () => {
+    expect(defaultCreativeChoice().mode).toBe("template");
+    expect(parseCreativeChoice({ mode: "upload" }).mode).toBe("upload");
+    expect(parseCreativeChoice({ mode: "ai" }).mode).toBe("upload");
+    expect(parseCreativeChoice({ mode: "template", imageText: { headline: "Hi" } })).toMatchObject({
+      mode: "template",
+      imageText: { headline: "Hi" },
+    });
+  });
+
   it("defaults for missing or legacy draft data", () => {
     expect(parseCreativeChoice(undefined)).toEqual(defaultCreativeChoice());
     expect(parseCreativeChoice({ tone: "premium" })).toEqual(defaultCreativeChoice());
@@ -113,7 +128,7 @@ describe("parseCreativeChoice", () => {
 
     const bad = parseCreativeChoice({ placement: "billboard", media: { kind: "gif", mediaId: "x" } });
     expect(bad.media).toBeNull();
-    expect(bad.placement).toBe("feed_1_1");
+    expect(bad.placement).toBe("feed_4_5");
   });
 });
 
