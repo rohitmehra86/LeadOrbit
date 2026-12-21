@@ -12,7 +12,7 @@ public class MetaLaunchProblem extends RuntimeException {
 
   /**
    * Wizard area that fixes the problem: audience, schedule, budget, creative, meta, whatsapp,
-   * whatsapp_business, lead_terms, instant_form, or none.
+   * whatsapp_business, lead_terms, instant_form, ad_rules, or none.
    */
   private final String fix;
 

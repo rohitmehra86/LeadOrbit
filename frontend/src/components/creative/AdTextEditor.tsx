@@ -6,7 +6,10 @@ import {
   HIGHLIGHTS_MAX,
   HIGHLIGHT_LEN,
   TEXT_FIELDS,
+  applyTextEdits,
 } from "@/lib/adImage";
+import { checkTexts } from "@/lib/adRules";
+import { AdRulesPanel } from "./AdRulesPanel";
 
 type Props = {
   /** The campaign's text (before the user's changes). */
@@ -40,6 +43,13 @@ export function AdTextEditor({
     delete next[key];
     onEditsChange(Object.keys(next).length ? next : undefined);
   }
+
+  // Only what the dealer changed: the campaign text itself is checked on the Review screen.
+  const shown = applyTextEdits(base, edits);
+  const ruleHits = checkTexts([
+    ...TEXT_FIELDS.filter((f) => edits?.[f.key] !== undefined).map((f) => ({ field: f.label, text: shown[f.key] })),
+    ...(edits?.highlights ? shown.highlights.map((h, i) => ({ field: `Feature ${i + 1}`, text: h })) : []),
+  ]);
 
   const featureInputs = Array.from({ length: HIGHLIGHTS_MAX }, (_, i) =>
     edits?.highlights ? edits.highlights[i] || "" : base.highlights[i] || "",
@@ -136,6 +146,7 @@ export function AdTextEditor({
           ))}
         </div>
       </div>
+      <AdRulesPanel hits={ruleHits} compact showPassed={false} />
     </fieldset>
   );
 }

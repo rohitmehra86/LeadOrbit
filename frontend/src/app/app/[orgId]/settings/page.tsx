@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { api, ApiError, apiBase } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ErrorBanner, LoadingBlock, PageHeader } from "@/components/ui";
+import { BrandKitCard } from "@/components/settings/BrandKitCard";
 
 export default function SettingsPage() {
   const { orgId } = useParams<{ orgId: string }>();
@@ -24,13 +25,22 @@ export default function SettingsPage() {
     <div>
       <PageHeader
         title="Organization settings"
-        subtitle="Tenant identity, role, API base, and Meta connection shortcuts."
+        subtitle="Your brand kit, organization details and shortcuts."
       />
       {error ? <ErrorBanner message={error} /> : null}
       {!settings ? (
         <LoadingBlock />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
+          {token ? (
+            <div className="lg:col-span-2">
+              <BrandKitCard
+                orgId={orgId}
+                token={token}
+                canEdit={["owner", "admin", "manager"].includes(String(settings.role).toLowerCase())}
+              />
+            </div>
+          ) : null}
           <div className="panel space-y-3 p-5 text-sm">
             <p><span className="label">Signed in as</span>{user?.fullName} ({user?.email})</p>
             <p><span className="label">Organization ID</span><code className="text-xs">{orgId}</code></p>

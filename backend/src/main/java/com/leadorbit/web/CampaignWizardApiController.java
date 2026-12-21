@@ -1,11 +1,13 @@
 package com.leadorbit.web;
 
+import com.leadorbit.campaign.AdRules;
 import com.leadorbit.campaign.CampaignWizardService;
 import com.leadorbit.meta.MetaLaunchProblem;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.CampaignDraftStore;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -58,6 +60,11 @@ public class CampaignWizardApiController {
     @SuppressWarnings("unchecked")
     Map<String, Object> creative =
         body.get("creative") instanceof Map<?, ?> c ? (Map<String, Object>) c : null;
+    // Phrases Meta rejects for housing ads (guaranteed returns, discrimination, ...) never reach Meta.
+    List<AdRules.Hit> blocked = AdRules.blocking(AdRules.briefTexts(brief));
+    if (approve && !blocked.isEmpty()) {
+      throw new MetaLaunchProblem(AdRules.message(blocked), "ad_rules", "", null);
+    }
     Map<String, Object> result;
     try {
       result = wizard.launch(orgId, brief, variantId, approve, approvePolygonConversion, creative);

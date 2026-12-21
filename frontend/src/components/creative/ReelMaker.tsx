@@ -19,6 +19,8 @@ import {
   paletteFromPhoto,
   paletteOf,
 } from "@/lib/adImage";
+import { imageTextBlocked } from "@/lib/adRules";
+import { BrandStrip, useAdBrand } from "./BrandStrip";
 import {
   REEL_DEFAULT_SEC,
   REEL_HEIGHT,
@@ -118,9 +120,13 @@ export function ReelMaker({
 
   const base = useMemo(() => adTextFor(brief, brief.leadDestination, { headline }), [brief, headline]);
   const text = useMemo(() => applyTextEdits(base, edits), [base, edits]);
+  // Wording Meta rejects (shown under the text editor) can't go on the image.
+  const textBlocked = useMemo(() => imageTextBlocked(text), [text]);
+  // Dealer's logo, name and phone from the brand kit: at the top and on the end card.
+  const { kit, brand, on: brandOn, setOn: setBrandOn, has: hasBrandKit } = useAdBrand(orgId, token);
   const trim = useMemo(() => planTrim(info?.durationSec || 0, start, length), [info, start, length]);
   const design = useMemo(() => ({ layout: "band" as const, palette: colour }), [colour]);
-  const currentKey = JSON.stringify([file?.name, file?.size, trim, mute, colour, text]);
+  const currentKey = JSON.stringify([file?.name, file?.size, trim, mute, colour, text, brand?.line ?? null, !!brand?.logo]);
   const saved = savedKey !== "" && savedKey === currentKey;
   const endCard = trim.length >= REEL_END_MIN_CLIP;
 
@@ -141,7 +147,7 @@ export function ReelMaker({
       if (v.readyState >= 2) {
         if (v.currentTime < trim.start - 0.05 || v.currentTime > trim.end) v.currentTime = trim.start;
         const tSec = Math.max(0, v.currentTime - trim.start);
-        drawReelFrame(ctx, { src: v, width: v.videoWidth, height: v.videoHeight }, text, design, tSec, trim.length, videoPalette, AD_FONTS);
+        drawReelFrame(ctx, { src: v, width: v.videoWidth, height: v.videoHeight }, text, design, tSec, trim.length, videoPalette, AD_FONTS, brand);
       }
       if (!v.paused) raf = requestAnimationFrame(draw);
     };
@@ -159,7 +165,7 @@ export function ReelMaker({
       v.removeEventListener("loadeddata", kick);
       v.removeEventListener("play", kick);
     };
-  }, [srcUrl, trim, text, design, videoPalette, fontsReady]);
+  }, [srcUrl, trim, text, design, videoPalette, fontsReady, brand]);
 
   async function pickVideo(f: File) {
     setError("");
@@ -236,7 +242,7 @@ export function ReelMaker({
         signal: controller.signal,
         fileName: brief.project || file.name,
         onProgress: (p) => busyLabel(`Making your Reel… ${Math.round(p * 100)}%`),
-        draw: (ctx, frame, tSec, total) => drawReelFrame(ctx, frame, text, design, tSec, total, videoPalette, AD_FONTS),
+        draw: (ctx, frame, tSec, total) => drawReelFrame(ctx, frame, text, design, tSec, total, videoPalette, AD_FONTS, brand),
       });
       const up = await uploadCreativeMediaDirect({
         orgId,
@@ -516,6 +522,15 @@ export function ReelMaker({
             </div>
           </div>
 
+          <BrandStrip
+            orgId={orgId}
+            has={hasBrandKit}
+            on={brandOn}
+            onChange={setBrandOn}
+            line={brand?.line || ""}
+            logoData={kit?.logoData || ""}
+          />
+
           <AdTextEditor
             base={base}
             edits={edits}
@@ -545,10 +560,10 @@ export function ReelMaker({
             <button
               type="button"
               className="btn-primary"
-              disabled={!token || Boolean(busy) || supported === false}
+              disabled={!token || Boolean(busy) || textBlocked || supported === false}
               onClick={() => void saveReel()}
             >
-              {busy || (saved ? "✓ Used in this campaign" : "Make my Reel")}
+              {busy || (textBlocked ? "Change the text marked 'Must change'" : saved ? "✓ Used in this campaign" : "Make my Reel")}
             </button>
             {busy && abortRef.current ? (
               <button type="button" className="btn-ghost" onClick={() => abortRef.current?.abort()}>

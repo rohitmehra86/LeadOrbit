@@ -24,6 +24,8 @@ import {
   renderStoryImageFile,
   suggestDesigns,
 } from "@/lib/adImage";
+import { imageTextBlocked } from "@/lib/adRules";
+import { BrandStrip, useAdBrand } from "./BrandStrip";
 
 type Props = {
   orgId: string;
@@ -89,6 +91,8 @@ export function AdImageMaker({
   const [dragging, setDragging] = useState(false);
   // Several designs → several ads; Meta shows the one people respond to most.
   const [testDesigns, setTestDesigns] = useState(true);
+  // Dealer's logo, name and phone from the brand kit (Settings), on every design.
+  const { kit, brand, on: brandOn, setOn: setBrandOn, has: hasBrandKit } = useAdBrand(orgId, token);
 
   // Canvas can't wait for web fonts by itself: load them, then redraw.
   useEffect(() => {
@@ -101,6 +105,8 @@ export function AdImageMaker({
 
   const base = useMemo(() => adTextFor(brief, brief.leadDestination, { headline }), [brief, headline]);
   const text = useMemo(() => applyTextEdits(base, edits), [base, edits]);
+  // Wording Meta rejects (shown under the text editor) can't go on the image.
+  const textBlocked = useMemo(() => imageTextBlocked(text), [text]);
   const ready = Boolean(photo || useDrawing);
   const designs = useMemo(
     () => suggestDesigns(`${brief.project}|${photoName || "drawing"}`, Boolean(photo), round),
@@ -110,7 +116,7 @@ export function AdImageMaker({
   const toSend = testDesigns ? designsToTest(chosen, designs) : [chosen];
   // Meta only takes a separate Stories picture for lead-page ads (see MetaLaunchService).
   const withStories = brief.leadDestination === "website";
-  const currentKey = JSON.stringify([text, toSend, photoName, useDrawing, withStories]);
+  const currentKey = JSON.stringify([text, toSend, photoName, useDrawing, withStories, brand?.line ?? null, !!brand?.logo]);
   const saved = savedKey !== "" && savedKey === currentKey;
 
   // Thumbnails: every suggestion drawn with the real photo and text.
@@ -118,13 +124,13 @@ export function AdImageMaker({
     if (!ready) return;
     designs.forEach((d, i) => {
       const c = thumbRefs.current[i];
-      if (c) drawAdImage(c, photo, text, d, brief.ptype, photoPalette, FONTS);
+      if (c) drawAdImage(c, photo, text, d, brief.ptype, photoPalette, FONTS, brand);
     });
-  }, [ready, designs, photo, text, brief.ptype, photoPalette, fontsReady]);
+  }, [ready, designs, photo, text, brief.ptype, photoPalette, fontsReady, brand]);
 
   useEffect(() => {
-    if (ready && bigRef.current) drawAdImage(bigRef.current, photo, text, chosen, brief.ptype, photoPalette, FONTS);
-  }, [ready, chosen, photo, text, brief.ptype, photoPalette, fontsReady]);
+    if (ready && bigRef.current) drawAdImage(bigRef.current, photo, text, chosen, brief.ptype, photoPalette, FONTS, brand);
+  }, [ready, chosen, photo, text, brief.ptype, photoPalette, fontsReady, brand]);
 
   function busyLabel(label: string) {
     setBusy(label);
@@ -168,7 +174,7 @@ export function AdImageMaker({
       for (let i = 0; i < list.length; i++) {
         const step = list.length > 1 ? ` (design ${i + 1} of ${list.length})` : "";
         busyLabel(`Making your ad image${step}…`);
-        const file = await renderAdImageFile(photo, text, list[i], brief.ptype, photoPalette, FONTS);
+        const file = await renderAdImageFile(photo, text, list[i], brief.ptype, photoPalette, FONTS, brand);
         busyLabel(`Saving${step}…`);
         const up = await uploadCreativeMedia({ orgId, token, file, fileName: file.name, kind: "image", propertyId });
         feed.push({ id: up.id, url: up.url, file, contentType: up.contentType, fileName: up.fileName, sizeBytes: up.sizeBytes });
@@ -176,7 +182,7 @@ export function AdImageMaker({
           // A Stories version is a bonus: if it fails, the feed picture is still used there.
           try {
             busyLabel(`Making the Stories version${step}…`);
-            const story = await renderStoryImageFile(photo, text, list[i], brief.ptype, photoPalette, FONTS);
+            const story = await renderStoryImageFile(photo, text, list[i], brief.ptype, photoPalette, FONTS, brand);
             const su = await uploadCreativeMedia({ orgId, token, file: story, fileName: story.name, kind: "image", propertyId });
             stories.push(su.id);
           } catch {
@@ -209,7 +215,7 @@ export function AdImageMaker({
 
   async function download() {
     if (!ready) return;
-    const file = await renderAdImageFile(photo, text, chosen, brief.ptype, photoPalette, FONTS);
+    const file = await renderAdImageFile(photo, text, chosen, brief.ptype, photoPalette, FONTS, brand);
     const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
@@ -382,6 +388,15 @@ export function AdImageMaker({
             <AdTextEditor base={base} edits={edits} onEditsChange={onEditsChange} copyName={copyName} />
           </div>
 
+          <BrandStrip
+            orgId={orgId}
+            has={hasBrandKit}
+            on={brandOn}
+            onChange={setBrandOn}
+            line={brand?.line || ""}
+            logoData={kit?.logoData || ""}
+          />
+
           {savedKey && !saved ? (
             <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
               You changed the image. Press <b>Use this image</b> again to update the ad.
@@ -416,8 +431,8 @@ export function AdImageMaker({
           ) : null}
 
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-primary" disabled={!token || Boolean(busy)} onClick={() => void saveImage()}>
-              {busy || (saved ? "✓ Used in this campaign" : "Use this image")}
+            <button type="button" className="btn-primary" disabled={!token || Boolean(busy) || textBlocked} onClick={() => void saveImage()}>
+              {busy || (textBlocked ? "Change the text marked 'Must change'" : saved ? "✓ Used in this campaign" : "Use this image")}
             </button>
             <button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={() => void download()}>
               Download

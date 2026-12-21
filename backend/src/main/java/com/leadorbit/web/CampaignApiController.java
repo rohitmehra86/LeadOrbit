@@ -1,11 +1,14 @@
 package com.leadorbit.web;
 
+import com.leadorbit.campaign.AdRules;
 import com.leadorbit.meta.CampaignOverviewService;
 import com.leadorbit.meta.MetaCampaignEditService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.LeadStore;
 import com.leadorbit.store.UserStore;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -67,6 +70,12 @@ public class CampaignApiController {
         edit.touchesSpend()
             ? access.requireAuthenticatedMinRole(orgId, OrgRole.MANAGER)
             : access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
+    Map<String, String> texts = new LinkedHashMap<>();
+    texts.put("Ad text", edit.primaryText());
+    texts.put("Headline", edit.headline());
+    texts.put("Description", edit.description());
+    List<AdRules.Hit> blocked = AdRules.blocking(texts);
+    if (!blocked.isEmpty()) throw new IllegalArgumentException(AdRules.message(blocked));
     Map<String, Object> result = edits.update(orgId, metaCampaignId, edit);
     users.audit(orgId, userId, "meta.campaign.edit", metaCampaignId + ":" + result.get("changed"));
     return result;

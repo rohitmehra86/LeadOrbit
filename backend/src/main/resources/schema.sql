@@ -605,3 +605,15 @@ VALUES
   ('cap_openai_gptimage25_sunburst', 'openai', 'gpt-image-2.5-sunburst', 'GPT Image 2.5 Sunburst', FALSE, FALSE, TRUE, TRUE, FALSE),
   ('cap_openai_gptimage25_flare', 'openai', 'gpt-image-2.5-flare', 'GPT Image 2.5 Flare', FALSE, FALSE, TRUE, TRUE, FALSE),
   ('cap_openrouter_gpt4omini', 'openrouter', 'openai/gpt-4o-mini', 'OpenRouter - GPT-4o mini', TRUE, TRUE, FALSE, FALSE, TRUE);
+
+-- Brand kit: the dealer's name, phone and logo, drawn on every ad design and Reel.
+-- logo_data is a small PNG data URL (resized in the browser), so canvases can draw it without CORS.
+CREATE TABLE IF NOT EXISTS lo_org_brand (
+  org_id VARCHAR(64) PRIMARY KEY,
+  business_name VARCHAR(80),
+  phone VARCHAR(32),
+  show_phone BOOLEAN DEFAULT TRUE NOT NULL,
+  logo_data CLOB,
+  updated_by VARCHAR(64),
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);

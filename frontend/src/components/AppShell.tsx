@@ -14,6 +14,7 @@ import {
   Link2,
   LogOut,
   Menu,
+  MessageCircle,
   MessageSquareText,
   Search,
   Settings,
@@ -54,6 +55,7 @@ const NAV: NavGroup[] = [
     title: "Sales",
     items: [
       { href: "leads", label: "Leads", icon: Users },
+      { href: "comments", label: "Ad comments", icon: MessageCircle },
       { href: "crm", label: "CRM Pipeline", icon: Workflow },
       { href: "sales-copilot", label: "Follow-ups", icon: MessageSquareText },
       { href: "properties", label: "Properties", icon: Building2 },

@@ -469,6 +469,66 @@ const W = AD_WIDTH;
 let H = AD_HEIGHT;
 const PAD = 72;
 
+/** The dealer's brand on the ad: logo and "Name · phone". Null = no brand kit. */
+export type AdBrand = { line: string; logo: Img | null };
+let B: AdBrand | null = null;
+/** Extra space the bottom of a feed design keeps free for the brand row. */
+let FOOT = 0;
+
+function setBrand(brand: AdBrand | null | undefined) {
+  B = brand && (brand.line.trim() || brand.logo) ? brand : null;
+  FOOT = B ? 44 : 0;
+}
+
+/**
+ * Logo on a white tile, then the brand line. Returns the row height (0 when there is no brand).
+ * `x` is the left edge, or the centre when align is "center".
+ */
+function brandRow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  o: { h: number; size: number; color: string; maxW: number; align?: "left" | "center"; shadow?: boolean },
+): number {
+  if (!B) return 0;
+  const gap = B.logo && B.line ? 16 : 0;
+  let tileW = 0;
+  let lw = 0;
+  let lh = 0;
+  if (B.logo) {
+    const k = Math.min((o.h - 12) / B.logo.height, (o.h * 2.6) / B.logo.width);
+    lw = Math.round(B.logo.width * k);
+    lh = Math.round(B.logo.height * k);
+    tileW = lw + 12;
+  }
+  setFont(ctx, 700, o.size);
+  const textMax = Math.max(0, o.maxW - tileW - gap);
+  const s = B.line ? fitFont(ctx, B.line, 700, o.size, textMax) : 0;
+  const tw = B.line ? Math.min(ctx.measureText(B.line).width, textMax) : 0;
+  const total = tileW + gap + tw;
+  const left = o.align === "center" ? x - total / 2 : x;
+  if (B.logo) {
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.25)";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = "#ffffff";
+    roundRect(ctx, left, y, tileW, o.h, 10);
+    ctx.fill();
+    ctx.restore();
+    ctx.drawImage(B.logo, left + 6, y + (o.h - lh) / 2, lw, lh);
+  }
+  if (B.line) {
+    text(ctx, B.line, left + tileW + gap, y + (o.h - s) / 2, {
+      size: s,
+      weight: 700,
+      color: o.color,
+      maxW: textMax,
+      shadow: o.shadow,
+    });
+  }
+  return o.h;
+}
+
 function setFont(ctx: CanvasRenderingContext2D, weight: number, size: number, family: Family = "sans") {
   ctx.font = `${weight} ${size}px ${F[family]}`;
 }
@@ -812,9 +872,19 @@ function picture(ctx: CanvasRenderingContext2D, photo: Img | null, x: number, y:
   else drawIllustration(ctx, x, y, w, h, ptype);
 }
 
-function footer(ctx: CanvasRenderingContext2D, t: AdText, hasPhoto: boolean, color: string, x = PAD, align: CanvasTextAlign = "left") {
+function footer(
+  ctx: CanvasRenderingContext2D,
+  t: AdText,
+  hasPhoto: boolean,
+  color: string,
+  x = PAD,
+  align: CanvasTextAlign = "left",
+  strong = color,
+  shadow = false,
+) {
   const foot = [t.rera, hasPhoto ? "" : "Illustration for reference. Actual project may differ."].filter(Boolean).join("   ·   ");
-  text(ctx, foot, x, H - 46, { size: 21, weight: 500, color, maxW: W - PAD * 2, align });
+  if (B) brandRow(ctx, x, H - 108, { h: 56, size: 27, color: strong, maxW: W - PAD * 2, align: align === "center" ? "center" : "left", shadow });
+  text(ctx, foot, x, B ? H - 40 : H - 46, { size: B ? 19 : 21, weight: 500, color, maxW: W - PAD * 2, align });
 }
 
 function shade(ctx: CanvasRenderingContext2D, y0: number, y1: number, from: number, to: number) {
@@ -889,8 +959,8 @@ function layoutBand(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdText,
   if (text(ctx, t.price, PAD, y, { size: hh ? 64 : 74, weight: 800, color: k.title, maxW: W - PAD * 2 })) y += hh ? 82 : 94;
   y += locationLine(ctx, t.location, PAD, y, { size: 36, weight: 600, color: k.body, maxW: W - PAD * 2 });
   y += featureRow(ctx, t.highlights, PAD, y + 4, W - PAD * 2, 28, k.body, k.accent);
-  button(ctx, t.cta, PAD, Math.max(y + 10, H - 196), { size: 32, bg: k.button, fg: k.buttonText, maxW: W - PAD * 2 });
-  footer(ctx, t, !!photo, k.muted);
+  button(ctx, t.cta, PAD, Math.max(y + 10, H - 196 - FOOT), { size: 32, bg: k.button, fg: k.buttonText, maxW: W - PAD * 2 });
+  footer(ctx, t, !!photo, k.muted, PAD, "left", k.title);
 }
 
 /** Full photo: the photo fills the ad, text sits on a deep fade at the bottom. */
@@ -911,8 +981,8 @@ function layoutOverlay(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdTe
   if (text(ctx, t.price, PAD, y, { size: 56, weight: 800, color: acc, maxW: W - PAD * 2, shadow: true })) y += 74;
   y += locationLine(ctx, t.location, PAD, y, { size: 34, weight: 600, color: "#ffffff", maxW: W - PAD * 2, shadow: true });
   y += featureRow(ctx, t.highlights, PAD, y + 4, W - PAD * 2, 28, "#ffffff", acc);
-  button(ctx, t.cta, PAD, Math.max(y + 10, H - 190), { size: 32, bg: acc, fg: readableOn(p.accentText, acc), maxW: W - PAD * 2 });
-  footer(ctx, t, !!photo, "rgba(255,255,255,0.78)");
+  button(ctx, t.cta, PAD, Math.max(y + 10, H - 190 - FOOT), { size: 32, bg: acc, fg: readableOn(p.accentText, acc), maxW: W - PAD * 2 });
+  footer(ctx, t, !!photo, "rgba(255,255,255,0.78)", PAD, "left", "#ffffff", true);
 }
 
 /** Framed: a centred, symmetric premium layout with the photo inside a fine border. */
@@ -944,8 +1014,8 @@ function layoutFrame(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdText
   if (text(ctx, t.price, cx, y, { size: 60, weight: 800, color: k.title, maxW: W - PAD * 2, align: "center" })) y += 76;
   y += locationLine(ctx, t.location, cx, y, { size: 32, weight: 600, color: k.body, maxW: W - PAD * 2, align: "center" });
   y += featureRow(ctx, t.highlights, cx, y, W - PAD * 2, 26, k.body, k.accent, "center");
-  button(ctx, t.cta, cx, Math.max(y + 6, H - 196), { size: 30, bg: k.button, fg: k.buttonText, maxW: W - PAD * 2 - 40, align: "center" });
-  footer(ctx, t, !!photo, k.muted, cx, "center");
+  button(ctx, t.cta, cx, Math.max(y + 6, H - 196 - FOOT), { size: 30, bg: k.button, fg: k.buttonText, maxW: W - PAD * 2 - 40, align: "center" });
+  footer(ctx, t, !!photo, k.muted, cx, "center", k.title);
 }
 
 /** Side by side: tall photo on the left, a clean column of details on the right. */
@@ -985,7 +1055,7 @@ function layoutSplit(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdText
   const half = fits ? -1 : cta.lastIndexOf(" ", Math.ceil(cta.length / 2) + 4);
   const [a, b] = half > 0 ? [cta.slice(0, half), cta.slice(half + 1)] : [cta, ""];
   const bh = b ? 116 : 74;
-  const by = Math.max(y + 14, H - 150 - bh);
+  const by = Math.max(y + 14, H - 150 - FOOT - bh);
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.25)";
   ctx.shadowBlur = 16;
@@ -997,6 +1067,7 @@ function layoutSplit(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdText
   text(ctx, a, x + 20, by + 20, { size: 30, weight: 800, color: k.buttonText, maxW: cw - 40 });
   if (b) text(ctx, b, x + 20, by + 62, { size: 30, weight: 800, color: k.buttonText, maxW: cw - 40 });
   const foot = [t.rera, photo ? "" : "Illustration for reference."].filter(Boolean).join(" · ");
+  brandRow(ctx, x, H - 160, { h: 52, size: 24, color: k.title, maxW: cw });
   para(ctx, foot, x, H - 84, { size: 19, weight: 500, color: k.muted, maxW: cw, lines: 2 });
 }
 
@@ -1025,8 +1096,8 @@ function layoutPoster(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdTex
   y += locationLine(ctx, t.location, cx, y, { size: 34, weight: 600, color: k.body, maxW: W - PAD * 2, align: "center" });
   y += featureRow(ctx, t.highlights, cx, y, W - PAD * 2, 27, k.body, k.accent, "center");
   if (t.offer && text(ctx, t.offer, cx, y, { size: 30, weight: 800, color: k.accent, maxW: W - PAD * 2, align: "center" })) y += 50;
-  button(ctx, t.cta, cx, Math.max(y + 8, H - 190), { size: 31, bg: k.button, fg: k.buttonText, maxW: W - PAD * 2, align: "center" });
-  footer(ctx, t, !!photo, k.muted, cx, "center");
+  button(ctx, t.cta, cx, Math.max(y + 8, H - 190 - FOOT), { size: 31, bg: k.button, fg: k.buttonText, maxW: W - PAD * 2, align: "center" });
+  footer(ctx, t, !!photo, k.muted, cx, "center", k.title);
 }
 
 /**
@@ -1047,7 +1118,8 @@ function layoutStory(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdText
   // Bottom block, laid out upwards from the bottom safe line. The RERA line sits inside the
   // safe area too (it is required on the ad, and the reply bar would cover it below that line).
   const foot = [t.rera, photo ? "" : "Illustration for reference. Actual project may differ."].filter(Boolean).join("   ·   ");
-  const bottom = H - STORY_SAFE_BOTTOM - (foot ? 46 : 0);
+  const brandH = B ? 76 : 0;
+  const bottom = H - STORY_SAFE_BOTTOM - (foot ? 46 : 0) - brandH;
   setFont(ctx, 600, 40);
   const headLines = t.headline ? Math.min(2, Math.ceil(ctx.measureText(t.headline).width / (W - PAD * 2))) : 0;
   const blockH =
@@ -1068,7 +1140,8 @@ function layoutStory(ctx: CanvasRenderingContext2D, photo: Img | null, t: AdText
   y += locationLine(ctx, t.location, PAD, y, { size: 36, weight: 600, color: "#ffffff", maxW: W - PAD * 2, shadow: true });
   y += featureRow(ctx, t.highlights, PAD, y, W - PAD * 2, 30, "#ffffff", acc);
   button(ctx, t.cta, PAD, Math.min(y + 8, bottom - 80), { size: 34, bg: acc, fg: accText, maxW: W - PAD * 2 });
-  text(ctx, foot, PAD, bottom + 16, { size: 22, weight: 500, color: "rgba(255,255,255,0.8)", maxW: W - PAD * 2 });
+  brandRow(ctx, PAD, bottom + 16, { h: 60, size: 30, color: "#ffffff", maxW: W - PAD * 2, shadow: true });
+  text(ctx, foot, PAD, bottom + 16 + brandH, { size: 22, weight: 500, color: "rgba(255,255,255,0.8)", maxW: W - PAD * 2 });
 }
 
 const LAYOUTS: Record<AdLayout, typeof layoutBand> = {
@@ -1096,6 +1169,7 @@ export function drawAdImage(
   ptype = "Flat",
   photoPalette?: Palette | null,
   fonts?: AdFonts,
+  brand?: AdBrand | null,
 ) {
   H = AD_HEIGHT;
   canvas.width = W;
@@ -1103,12 +1177,17 @@ export function drawAdImage(
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   F = fonts || FALLBACK_FONTS;
-  const p = paletteOf(design.palette, photoPalette);
-  ctx.textBaseline = "top";
-  ctx.textAlign = "left";
-  ctx.fillStyle = p.bg;
-  ctx.fillRect(0, 0, W, H);
-  LAYOUTS[design.layout](ctx, photo, t, p, ptype);
+  setBrand(brand);
+  try {
+    const p = paletteOf(design.palette, photoPalette);
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, W, H);
+    LAYOUTS[design.layout](ctx, photo, t, p, ptype);
+  } finally {
+    setBrand(null);
+  }
 }
 
 /** Draws the 9:16 Stories version of a design (same colours, full-screen photo). */
@@ -1120,8 +1199,10 @@ export function drawStoryImage(
   ptype = "Flat",
   photoPalette?: Palette | null,
   fonts?: AdFonts,
+  brand?: AdBrand | null,
 ) {
   H = STORY_HEIGHT;
+  setBrand(brand);
   try {
     canvas.width = W;
     canvas.height = H;
@@ -1136,6 +1217,7 @@ export function drawStoryImage(
     layoutStory(ctx, photo, t, p, ptype);
   } finally {
     H = AD_HEIGHT;
+    setBrand(null);
   }
 }
 
@@ -1147,9 +1229,10 @@ export async function renderStoryImageFile(
   ptype?: string,
   photoPalette?: Palette | null,
   fonts?: AdFonts,
+  brand?: AdBrand | null,
 ): Promise<File> {
   const canvas = document.createElement("canvas");
-  drawStoryImage(canvas, photo, t, design, ptype, photoPalette, fonts);
+  drawStoryImage(canvas, photo, t, design, ptype, photoPalette, fonts, brand);
   const blob = await canvasToJpeg(canvas, 0.9);
   const slug = (t.project || "ad").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ad";
   return new File([blob], `${slug}-${design.layout}-story.jpg`, { type: "image/jpeg" });
@@ -1177,9 +1260,10 @@ export async function renderAdImageFile(
   ptype?: string,
   photoPalette?: Palette | null,
   fonts?: AdFonts,
+  brand?: AdBrand | null,
 ): Promise<File> {
   const canvas = document.createElement("canvas");
-  drawAdImage(canvas, photo, t, design, ptype, photoPalette, fonts);
+  drawAdImage(canvas, photo, t, design, ptype, photoPalette, fonts, brand);
   const blob = await canvasToJpeg(canvas, 0.93);
   const slug = (t.project || "ad").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ad";
   return new File([blob], `${slug}-${design.layout}-ad.jpg`, { type: "image/jpeg" });
@@ -1269,6 +1353,7 @@ function reelTop(ctx: CanvasRenderingContext2D, t: AdText, p: Palette, maxW: num
   shade(ctx, 0, H * REEL_SAFE.top + 300, 0.55, 0);
   const acc = lightAccent(p);
   let y = Math.round(H * REEL_SAFE.top) + 10;
+  if (brandRow(ctx, PAD, y, { h: 60, size: 30, color: "#ffffff", maxW, shadow: true })) y += 80;
   if (text(ctx, t.developer.replace(/^by /, "").toUpperCase(), PAD, y, { size: 26, weight: 700, color: "#ffffff", maxW, track: 4, shadow: true })) y += 50;
   const ph = pill(ctx, t.unit, PAD, y, { size: 32, bg: acc, fg: readableOn(p.accentText, acc), maxW });
   if (t.offer) pill(ctx, t.offer, PAD, y + (ph ? ph + 16 : 0), { size: 28, bg: "#ffffff", fg: "#111111", maxW });
@@ -1290,7 +1375,8 @@ function reelEndCard(ctx: CanvasRenderingContext2D, t: AdText, p: Palette, maxW:
   const ink = inkOn(p, p.band);
   const cx = W / 2;
   const inner = maxW - 40;
-  let y = top + 60;
+  let y = top + (B ? 44 : 60);
+  if (brandRow(ctx, cx, y, { h: 76, size: 34, color: ink.title, maxW: inner, align: "center" })) y += 100;
   if (text(ctx, t.developer.replace(/^by /, "").toUpperCase(), cx, y, { size: 26, weight: 700, color: ink.muted, maxW: inner, align: "center", track: 4 })) y += 56;
   if (text(ctx, t.project, cx, y, { size: 104, weight: 800, family: "display", color: ink.title, maxW: inner, align: "center" })) y += 128;
   const hh = para(ctx, t.headline, cx, y, { size: 38, weight: 600, color: ink.body, maxW: inner, lines: 2, align: "center" });
@@ -1321,8 +1407,10 @@ export function drawReelFrame(
   totalSec: number,
   photoPalette?: Palette | null,
   fonts?: AdFonts,
+  brand?: AdBrand | null,
 ) {
   H = STORY_HEIGHT;
+  setBrand(brand);
   try {
     F = fonts || FALLBACK_FONTS;
     const p = paletteOf(design.palette, photoPalette);
@@ -1345,5 +1433,6 @@ export function drawReelFrame(
     ctx.restore();
   } finally {
     H = AD_HEIGHT;
+    setBrand(null);
   }
 }

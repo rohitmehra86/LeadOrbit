@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import clsx from "clsx";
 import { Facebook, ImageIcon, Instagram, MapPin, RefreshCw, Users, Wallet } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { explainReview } from "@/lib/metaReview";
 import { useAuth } from "@/lib/auth";
 import type { Campaign, DraftSummary } from "@/lib/types";
 import { visibleDrafts } from "@/lib/drafts";
@@ -350,7 +351,9 @@ function CampaignCard({
         ) : null}
 
         {phase === "rejected" && s?.reviewMessages?.length ? (
-          <p className="text-sm text-danger">{s.reviewMessages[0]}</p>
+          <p className="text-sm text-danger">
+            {explainReview(s.reviewMessages[0]).title}. Open the campaign to see how to fix it.
+          </p>
         ) : (
           <p className="text-xs text-slate-mute">{p.hint}</p>
         )}

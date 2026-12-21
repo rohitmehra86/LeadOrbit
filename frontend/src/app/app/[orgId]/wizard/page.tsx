@@ -13,6 +13,8 @@ import { CreativeUploader } from "@/components/creative/CreativeUploader";
 import { AdImageMaker } from "@/components/creative/AdImageMaker";
 import { ReelMaker } from "@/components/creative/ReelMaker";
 import { VideoPlacementChoice } from "@/components/creative/VideoPlacementChoice";
+import { AdRulesPanel } from "@/components/creative/AdRulesPanel";
+import { checkAd, hasBlocking, type RuleHit } from "@/lib/adRules";
 import { LeadDestinationChoice } from "@/components/campaign/LeadDestinationChoice";
 import { normalizeWhatsApp } from "@/lib/whatsapp";
 import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
@@ -288,6 +290,7 @@ type LaunchProblem = {
     | "whatsapp_business"
     | "lead_terms"
     | "instant_form"
+    | "ad_rules"
     | "none";
   technical: string;
 };
@@ -299,6 +302,7 @@ const FIX_ACTIONS: Record<string, { label: string; step: number }> = {
   creative: { label: "Change photo or video", step: 5 },
   whatsapp: { label: "Change where leads go", step: 4 },
   instant_form: { label: "Change where leads go", step: 4 },
+  ad_rules: { label: "Fix the ad wording", step: 1 },
 };
 
 const LEAD_TERMS_URL = "https://www.facebook.com/ads/leadgen/tos";
@@ -828,6 +832,9 @@ function WizardEditor({
     creative.media?.kind === "video" && creative.placementMode === "reels"
       ? blockingReelsIssues(reelsIssues(creative.media, "reels", preview.primaryText))
       : [];
+  // Wording Meta rejects for property ads (guaranteed returns, discrimination, ...) and RERA.
+  const ruleHits = useMemo(() => checkAd(brief, preview), [brief, preview]);
+  const rulesBlocked = hasBlocking(ruleHits);
   const adPreviewProps = {
     pageName: brief.developer || brief.project || "Your Page",
     primaryText: preview.primaryText,
@@ -1241,6 +1248,8 @@ function WizardEditor({
     const polyCount = regions.filter((r) => r.regionType === "polygon").length;
     const metaBlocked = metaReady === "missing" || metaReady === "incomplete" || metaReady === "unreadable";
     const briefBlocked = step1Missing.length > 0;
+    // WhatsApp texts are set in step 4; everything else the dealer types is in step 1.
+    const fixRule = (h: RuleHit) => editStep(h.field.startsWith("WhatsApp") ? 4 : 1);
     const reelsOnly = creative.media?.kind === "video" && creative.placementMode === "reels";
     const editStep = (n: number) => {
       setLaunchProblem(null);
@@ -1329,6 +1338,7 @@ function WizardEditor({
             </button>
           </div>
         ) : null}
+        <AdRulesPanel hits={ruleHits} onFix={fixRule} />
         {metaBlocked ? (
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             <p className="font-semibold">
@@ -1415,7 +1425,7 @@ function WizardEditor({
               <button
                 type="button"
                 className="btn-signal w-full justify-center"
-                disabled={busy || metaBlocked || briefBlocked || reelsBlocks.length > 0}
+                disabled={busy || metaBlocked || briefBlocked || rulesBlocked || reelsBlocks.length > 0}
                 onClick={approveLaunch}
               >
                 {busy
@@ -1424,6 +1434,8 @@ function WizardEditor({
                     : "Creating…"
                   : briefBlocked
                     ? "Complete property details"
+                    : rulesBlocked
+                      ? "Change the ad wording first"
                     : reelsBlocks.length
                       ? "Fix the video for Reels"
                     : metaReady === "incomplete"

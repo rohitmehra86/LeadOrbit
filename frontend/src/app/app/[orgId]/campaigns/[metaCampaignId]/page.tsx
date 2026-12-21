@@ -8,6 +8,8 @@ import { formatMoney, goLiveChecklist, readyToGoLive, type CheckItem } from "@/l
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { AdPreview } from "@/components/creative/AdPreview";
+import { CommentsInbox } from "@/components/campaign/CommentsInbox";
+import { ACCOUNT_QUALITY_URL, explainReviews } from "@/lib/metaReview";
 import {
   AGE_MAX,
   AGE_MIN,
@@ -454,11 +456,38 @@ function CampaignDetail() {
       </div>
 
       {item.ad?.review && item.ad.review.length > 0 ? (
-        <div className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
-          <p className="font-semibold">Meta&apos;s review feedback</p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            {item.ad.review.map((r) => (
-              <li key={r}>{r}</li>
+        <div className="space-y-2 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
+          <p className="font-semibold">Why Meta stopped this ad, and how to fix it</p>
+          <ul className="space-y-2">
+            {explainReviews(item.ad.review).map((r) => (
+              <li key={r.title} className="rounded-lg bg-white/70 p-3 text-ink">
+                <p className="font-semibold">{r.title}</p>
+                <p className="mt-0.5 text-slate-mute">{r.plain}</p>
+                <p className="mt-1">
+                  <span className="font-semibold">Fix: </span>
+                  {r.fix}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {r.area === "text" ? (
+                    <a href="#edit-ad" className="btn-ghost inline-flex">
+                      Edit the ad text below
+                    </a>
+                  ) : r.area === "image" ? (
+                    <Link href={`/app/${orgId}/wizard?new=1`} className="btn-ghost inline-flex">
+                      Make a new ad with your own photo
+                    </Link>
+                  ) : r.area === "landing" && item.landingPageUrl ? (
+                    <a href={item.landingPageUrl} target="_blank" rel="noopener noreferrer" className="btn-ghost inline-flex">
+                      Open my lead page
+                    </a>
+                  ) : (
+                    <a href={ACCOUNT_QUALITY_URL} target="_blank" rel="noopener noreferrer" className="btn-ghost inline-flex">
+                      Ask Meta for another review
+                    </a>
+                  )}
+                </div>
+                <p className="mt-2 text-xs text-slate-mute">Meta says: {r.raw}</p>
+              </li>
             ))}
           </ul>
         </div>
@@ -515,7 +544,7 @@ function CampaignDetail() {
       ) : null}
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,400px)]">
-        <form onSubmit={save} className="panel min-w-0 space-y-5 p-4 sm:p-5">
+        <form id="edit-ad" onSubmit={save} className="panel min-w-0 scroll-mt-24 space-y-5 p-4 sm:p-5">
           <div>
             <h2 className="section-title">Edit ad</h2>
             <p className="muted mt-0.5">
@@ -669,6 +698,18 @@ function CampaignDetail() {
           </div>
         </aside>
       </div>
+
+      {!item.demo && token ? (
+        <section className="panel space-y-3 p-4 sm:p-5" aria-labelledby="comments-title">
+          <div>
+            <h2 id="comments-title" className="section-title">
+              Comments on this ad
+            </h2>
+            <p className="muted mt-0.5">Answer here instead of opening Facebook. Each comment has a ready reply.</p>
+          </div>
+          <CommentsInbox orgId={orgId} token={token} campaignId={metaCampaignId} compact />
+        </section>
+      ) : null}
 
       <ConfirmDialog
         open={confirmActivate}
