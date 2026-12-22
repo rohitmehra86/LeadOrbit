@@ -38,6 +38,7 @@ LeadOrbit’s Campaign Wizard **Audience & location** step is a three-panel work
 - Polygons stay in LeadOrbit. Publish requires explicit **approve polygon conversion** on Review; otherwise launch returns 422.
 - Proposed radius is an enclosing centroid radius (never applied silently).
 - Housing Special Ad Category: `HOUSING`.
+- The Audience step also saves age, gender, and India household-income choices on the draft. Gender defaults to All genders, which is stored on the draft as `all`. Publish does not send age, gender, or income while the campaign is `HOUSING`, because Meta rejects custom age, gender, and demographic targeting on Housing ads. When Housing is off, All genders omits Meta's `genders` field, which means no gender restriction.
 - Campaigns remain **PAUSED** until explicit activation.
 
 ## Env

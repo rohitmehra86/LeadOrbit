@@ -1,3 +1,9 @@
+import {
+  defaultAudienceDemographics,
+  type AudienceGender,
+  type IncomeBracket,
+} from "@/lib/audienceTargeting";
+
 /** Dealer Campaign Wizard — pack builders matching the product UX brief. */
 
 export type WizardBrief = {
@@ -49,6 +55,13 @@ export type WizardBrief = {
   radius: number;
   /** Serialized AudienceFeatureCollection JSON string for persistence */
   audienceJson: string;
+  /** Inclusive minimum age saved with the draft. Meta housing ads still run 18–65+. */
+  ageMin: number;
+  /** Inclusive maximum age saved with the draft. 65 means 65+. */
+  ageMax: number;
+  gender: AudienceGender;
+  /** India household-income band, or "all". */
+  incomeBracket: IncomeBracket;
   budget: number;
   budgetType: "daily" | "lifetime";
   currency: string;
@@ -281,6 +294,7 @@ export function defaultBrief(): WizardBrief {
     city: "",
     radius: 5,
     audienceJson: "{\"type\":\"FeatureCollection\",\"features\":[]}",
+    ...defaultAudienceDemographics(),
     budget: 1000,
     budgetType: "daily",
     currency: "INR",

@@ -84,6 +84,10 @@ class CampaignWizardTargetingAndCopyTest {
 
     Map<String, Object> brief = baseBrief();
     brief.put("audienceJson", HIMACHAL);
+    brief.put("ageMin", 28);
+    brief.put("ageMax", 48);
+    brief.put("gender", "male");
+    brief.put("incomeBracket", "in_top_10");
     brief.put(
         "copyEdits",
         Map.of("A", Map.of("primaryText", "Edited Chirag caption", "headline", "Homes in Shimla")));
@@ -105,9 +109,13 @@ class CampaignWizardTargetingAndCopyTest {
     assertThat(locs).hasSize(4);
     assertThat(locs.stream().map(l -> l.get("name")).toList())
         .containsExactly("Shimla", "Solan", "Dharamshala", "Kangra");
-    String targetingJson = MetaLaunchService.buildTargetingJson(Map.of("metaTargeting", targeting), "IN", true);
+    String targetingJson = MetaLaunchService.buildTargetingJson(draft, "IN", true);
     assertThat(targetingJson).contains("custom_locations").doesNotContain("countries");
     assertThat(targetingJson).contains("31.1048").contains("32.0998");
+    assertThat(draft.get("ageMin")).isEqualTo(28);
+    assertThat(draft.get("gender")).isEqualTo("male");
+    assertThat(draft.get("incomeBracket")).isEqualTo("in_top_10");
+    assertThat(targetingJson).doesNotContain("age_min").doesNotContain("genders").doesNotContain("income");
   }
 
   @Test

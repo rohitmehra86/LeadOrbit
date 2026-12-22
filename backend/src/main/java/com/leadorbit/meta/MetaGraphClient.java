@@ -315,6 +315,33 @@ public class MetaGraphClient {
     return root;
   }
 
+  /**
+   * Income detailed-targeting options for the token's home country. Results differ by account geo;
+   * India returns Household income (India) bands when the account has them.
+   */
+  public List<Map<String, String>> listIncomeTargeting(String accessToken) throws Exception {
+    String url =
+        graphRoot()
+            + "/search?"
+            + encode(Map.of("type", "adTargetingCategory", "class", "income", "limit", "100"));
+    JsonNode root = getAuthed(url, accessToken);
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError("search", root.path("error")));
+    }
+    List<Map<String, String>> out = new ArrayList<>();
+    for (JsonNode n : root.path("data")) {
+      String id = textOrNull(n.path("id"));
+      String name = textOrNull(n.path("name"));
+      if (id != null && name != null) {
+        Map<String, String> row = new LinkedHashMap<>();
+        row.put("id", id);
+        row.put("name", name);
+        out.add(row);
+      }
+    }
+    return out;
+  }
+
   /** Reads a Graph object's fields (e.g. a launched ad set's budget). Throws on Meta errors. */
   public JsonNode getObject(String objectId, String accessToken, String fields) throws Exception {
     String url = graphRoot() + "/" + enc(objectId.trim()) + "?" + encode(Map.of("fields", fields));

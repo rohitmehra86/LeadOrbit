@@ -5,22 +5,7 @@ import clsx from "clsx";
 import { ApiError } from "@/lib/api";
 import type { WizardBrief } from "@/lib/campaignWizard";
 import { type CreativeMedia, uploadCreativeMedia, uploadCreativeMediaDirect } from "@/lib/creativeMedia";
-import {
-  type AdTextEdits,
-  type Palette,
-  type PaletteId,
-  PALETTES,
-  REEL_END_MIN_CLIP,
-  REEL_END_SEC,
-  adTextFor,
-  applyTextEdits,
-  drawReelFrame,
-  reelFrameFit,
-  paletteFromPhoto,
-  paletteOf,
-} from "@/lib/adImage";
-import { imageTextBlocked } from "@/lib/adRules";
-import { BrandStrip, useAdBrand } from "./BrandStrip";
+import { type Palette, drawReelFrame, reelFrameFit, paletteFromPhoto } from "@/lib/adImage";
 import {
   REEL_DEFAULT_SEC,
   REEL_HEIGHT,
@@ -33,19 +18,12 @@ import {
   planTrim,
   probeReelSource,
 } from "@/lib/reelMaker";
-import { AdTextEditor } from "@/components/creative/AdTextEditor";
-import { AD_FONTS, loadAdFonts } from "@/components/creative/adFonts";
 
 type Props = {
   orgId: string;
   token: string | null;
   propertyId?: string;
   brief: WizardBrief;
-  headline: string;
-  copyName?: string;
-  /** Same text changes as the photo maker (one set per campaign). */
-  edits?: AdTextEdits;
-  onEditsChange: (edits: AdTextEdits | undefined) => void;
   /** The Reel already attached to this campaign (e.g. after reopening a draft). */
   attachedUrl?: string;
   attachedPoster?: string;
@@ -53,31 +31,17 @@ type Props = {
   onBusyChange?: (label: string | null) => void;
 };
 
-const COLOURS: { id: PaletteId; name: string }[] = [
-  { id: "photo", name: "From your video" },
-  { id: "navy", name: "Navy & gold" },
-  { id: "emerald", name: "Green & gold" },
-  { id: "maroon", name: "Maroon" },
-  { id: "sunny", name: "Yellow" },
-  { id: "white", name: "White" },
-];
-
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /**
- * "Upload project video": any phone video becomes a branded 1080×1920 Reel (project name,
- * price, location, RERA and a closing call-to-action card) in the browser, then uploads like a
- * normal video, so launch works the same for WhatsApp, Instant form and lead-page ads.
+ * "Upload project video": any phone video becomes a 1080×1920 Reel in the browser, then uploads
+ * like a normal video. The image text overlay is not drawn on the video.
  */
 export function ReelMaker({
   orgId,
   token,
   propertyId,
   brief,
-  headline,
-  copyName,
-  edits,
-  onEditsChange,
   attachedUrl,
   attachedPoster,
   onUploaded,
@@ -94,21 +58,18 @@ export function ReelMaker({
   const [start, setStart] = useState(0);
   const [length, setLength] = useState<number>(REEL_DEFAULT_SEC);
   const [mute, setMute] = useState(false);
-  const [colour, setColour] = useState<PaletteId>("photo");
   const [videoPalette, setVideoPalette] = useState<Palette | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
   const [savedKey, setSavedKey] = useState("");
   const [resultUrl, setResultUrl] = useState("");
-  const [fontsReady, setFontsReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
     let live = true;
     void canMakeReels().then((ok) => live && setSupported(ok));
-    void loadAdFonts().then(() => live && setFontsReady(true));
     return () => {
       live = false;
     };
@@ -118,17 +79,10 @@ export function ReelMaker({
   useEffect(() => () => void (srcUrl && URL.revokeObjectURL(srcUrl)), [srcUrl]);
   useEffect(() => () => void (resultUrl && URL.revokeObjectURL(resultUrl)), [resultUrl]);
 
-  const base = useMemo(() => adTextFor(brief, brief.leadDestination, { headline }), [brief, headline]);
-  const text = useMemo(() => applyTextEdits(base, edits), [base, edits]);
-  // Wording Meta rejects (shown under the text editor) can't go on the image.
-  const textBlocked = useMemo(() => imageTextBlocked(text), [text]);
-  // Dealer's logo, name and phone from the brand kit: at the top and on the end card.
-  const { kit, brand, on: brandOn, setOn: setBrandOn, has: hasBrandKit } = useAdBrand(orgId, token);
   const trim = useMemo(() => planTrim(info?.durationSec || 0, start, length), [info, start, length]);
-  const design = useMemo(() => ({ layout: "band" as const, palette: colour }), [colour]);
-  const currentKey = JSON.stringify([file?.name, file?.size, trim, mute, colour, text, brand?.line ?? null, !!brand?.logo]);
+  const design = useMemo(() => ({ layout: "band" as const, palette: "photo" as const }), []);
+  const currentKey = JSON.stringify([file?.name, file?.size, trim, mute]);
   const saved = savedKey !== "" && savedKey === currentKey;
-  const endCard = trim.length >= REEL_END_MIN_CLIP;
 
   function busyLabel(label: string) {
     setBusy(label);
@@ -146,8 +100,7 @@ export function ReelMaker({
     const draw = () => {
       if (v.readyState >= 2) {
         if (v.currentTime < trim.start - 0.05 || v.currentTime > trim.end) v.currentTime = trim.start;
-        const tSec = Math.max(0, v.currentTime - trim.start);
-        drawReelFrame(ctx, { src: v, width: v.videoWidth, height: v.videoHeight }, text, design, tSec, trim.length, videoPalette, AD_FONTS, brand);
+        drawReelFrame(ctx, { src: v, width: v.videoWidth, height: v.videoHeight }, design, videoPalette);
       }
       if (!v.paused) raf = requestAnimationFrame(draw);
     };
@@ -165,7 +118,7 @@ export function ReelMaker({
       v.removeEventListener("loadeddata", kick);
       v.removeEventListener("play", kick);
     };
-  }, [srcUrl, trim, text, design, videoPalette, fontsReady, brand]);
+  }, [srcUrl, trim, design, videoPalette]);
 
   async function pickVideo(f: File) {
     setError("");
@@ -179,7 +132,6 @@ export function ReelMaker({
       setLength(Math.min(REEL_DEFAULT_SEC, Math.max(1, Math.floor(i.durationSec))));
       setMute(false);
       setVideoPalette(null);
-      setColour("photo");
       setSavedKey("");
       setResultUrl("");
       setPlaying(false);
@@ -242,7 +194,7 @@ export function ReelMaker({
         signal: controller.signal,
         fileName: brief.project || file.name,
         onProgress: (p) => busyLabel(`Making your Reel… ${Math.round(p * 100)}%`),
-        draw: (ctx, frame, tSec, total) => drawReelFrame(ctx, frame, text, design, tSec, total, videoPalette, AD_FONTS, brand),
+        draw: (ctx, frame) => drawReelFrame(ctx, frame, design, videoPalette),
       });
       const up = await uploadCreativeMediaDirect({
         orgId,
@@ -320,8 +272,8 @@ export function ReelMaker({
       <div>
         <p className="text-lg font-semibold">Your Reel</p>
         <p className="text-sm text-ink-mute">
-          Upload a walkthrough or site video from your phone. We make a full-screen Reel for Facebook and Instagram with
-          your project name, price, location and a closing &ldquo;{text.cta || "contact us"}&rdquo; card.
+          Upload a walkthrough or site video from your phone. We make a full-screen Reel for Facebook and Instagram.
+          The text overlay stays on photo ads only.
         </p>
       </div>
 
@@ -411,7 +363,7 @@ export function ReelMaker({
                 className="w-full max-w-[300px] rounded-xl border border-ink/10 bg-black"
                 aria-label="Reel preview"
               />
-              {/* Source for the preview; hidden, the canvas shows it with the text. */}
+              {/* Source for the preview; hidden, the canvas shows the video without a text overlay. */}
               <video
                 ref={videoRef}
                 src={srcUrl}
@@ -426,16 +378,6 @@ export function ReelMaker({
                 <button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={togglePlay}>
                   {playing ? "❚❚ Pause" : "▶ Play"}
                 </button>
-                {endCard ? (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={Boolean(busy)}
-                    onClick={() => seek(trim.end - REEL_END_SEC + 0.6)}
-                  >
-                    See the end card
-                  </button>
-                ) : null}
               </div>
             </div>
 
@@ -495,51 +437,8 @@ export function ReelMaker({
                 </label>
               ) : null}
 
-              <div>
-                <p className="text-sm font-semibold">Colours</p>
-                <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Reel colours">
-                  {COLOURS.map((c) => {
-                    const p = paletteOf(c.id, videoPalette);
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={colour === c.id}
-                        onClick={() => setColour(c.id)}
-                        className={clsx(
-                          "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold",
-                          colour === c.id ? "border-signal-dim bg-signal/10" : "border-ink/15",
-                        )}
-                      >
-                        <span className="h-3.5 w-3.5 rounded-full" style={{ background: c.id === "white" ? PALETTES.white.accent : p.band }} />
-                        <span className="h-3.5 w-3.5 rounded-full" style={{ background: p.accent }} />
-                        {c.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             </div>
           </div>
-
-          <BrandStrip
-            orgId={orgId}
-            has={hasBrandKit}
-            on={brandOn}
-            onChange={setBrandOn}
-            line={brand?.line || ""}
-            logoData={kit?.logoData || ""}
-          />
-
-          <AdTextEditor
-            base={base}
-            edits={edits}
-            onEditsChange={onEditsChange}
-            copyName={copyName}
-            title="Text on the video"
-            hint="Change any line. Clear a box to remove that line from the Reel."
-          />
 
           <p className="text-xs text-ink-mute">
             Use a video of your own project, or one you have permission to use. Don&apos;t use other builders&apos;
@@ -561,10 +460,10 @@ export function ReelMaker({
             <button
               type="button"
               className="btn-primary"
-              disabled={!token || Boolean(busy) || textBlocked || supported === false}
+              disabled={!token || Boolean(busy) || supported === false}
               onClick={() => void saveReel()}
             >
-              {busy || (textBlocked ? "Change the text marked 'Must change'" : saved ? "✓ Used in this campaign" : "Make my Reel")}
+              {busy || (saved ? "✓ Used in this campaign" : "Make my Reel")}
             </button>
             {busy && abortRef.current ? (
               <button type="button" className="btn-ghost" onClick={() => abortRef.current?.abort()}>
