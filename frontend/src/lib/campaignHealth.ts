@@ -436,6 +436,9 @@ export function moneyStatus(p: Performance, now = new Date()): { tone: HealthTon
   if (!a.hasPaymentMethod && !a.prepaid) return { tone: "bad", text: "No payment method added. Add a card or UPI so the ad can run." };
   if (a.available != null) {
     const d = daysOfFunds(a, p.budget, now);
+    if (d === 0 && p.budget) {
+      return { tone: "bad", text: `Only ${money(a.available)} balance left. That's less than one day of ads (${money(p.budget.amount)}${p.budget.type === "daily" ? " a day" : ""}).` };
+    }
     return {
       tone: d != null && d < 3 ? "warn" : "good",
       text: `${money(a.available)} balance left${d != null ? `: enough for about ${d} day${d === 1 ? "" : "s"} of ads` : ""}.`,

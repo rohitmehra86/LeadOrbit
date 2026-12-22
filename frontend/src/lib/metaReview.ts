@@ -11,13 +11,24 @@ export type ReviewExplained = {
   plain: string;
   fix: string;
   area: ReviewFixArea;
+  /** Also offer "ask for another review" (often Meta's mistake). */
+  appealToo?: boolean;
   /** Meta's own words, for reference. */
   raw: string;
 };
 
-type Rule = { re: RegExp; title: string; plain: string; fix: string; area: ReviewFixArea };
+type Rule = { re: RegExp; title: string; plain: string; fix: string; area: ReviewFixArea; appealToo?: boolean };
 
 const RULES: Rule[] = [
+  {
+    re: /social issue|election|politic/i,
+    title: "Meta thinks this is a political ad",
+    plain:
+      "Meta's computer read something in your ad as politics or a social issue. In property ads this is usually words like “government scheme”, “PM Awas Yojana”, “subsidy”, a minister's or party's name, or “affordable housing”. Political ads need a special ID check, so Meta stopped it.",
+    fix: "Remove those words from the text and the picture, then save. Meta reviews it again. If there are no such words, ask Meta for another review: a normal property ad is not political.",
+    area: "text",
+    appealToo: true,
+  },
   {
     re: /discriminat|special ad categor|housing/i,
     title: "Wording or audience that could exclude people",
@@ -93,7 +104,7 @@ const APPEAL: Omit<Rule, "re"> = {
 
 export function explainReview(raw: string): ReviewExplained {
   const r = RULES.find((x) => x.re.test(raw)) || APPEAL;
-  return { title: r.title, plain: r.plain, fix: r.fix, area: r.area, raw };
+  return { title: r.title, plain: r.plain, fix: r.fix, area: r.area, appealToo: r.appealToo, raw };
 }
 
 /** One explanation per distinct reason, in Meta's order. */

@@ -89,6 +89,13 @@ export const TEXT_RULES: TextRule[] = [
     fix: "Use a fact instead: price, size, distance, or what makes it different.",
   },
   {
+    rule: "politics",
+    level: "warn",
+    re: /\b(?:govt\.?|government|sarkari)\s+(?:scheme|yojana|subsidy)\b|\bpm\s*awas\b|\bpmay\b|\bawas\s+yojana\b|\b(?:minister|election|elections|political|politician|bjp|modi)\b/i,
+    why: "Words about government schemes, ministers, parties or elections make Meta treat the ad as political. It then rejects it unless your account is authorised for political ads.",
+    fix: "Remove the scheme, minister or party name. If the home qualifies for a subsidy, tell buyers on the call or WhatsApp instead.",
+  },
+  {
     rule: "shouting",
     level: "tip",
     re: /!{3,}|\?{3,}/,

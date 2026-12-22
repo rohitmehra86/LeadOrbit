@@ -486,6 +486,11 @@ function CampaignDetail() {
                       Ask Meta for another review
                     </a>
                   )}
+                  {r.appealToo ? (
+                    <a href={ACCOUNT_QUALITY_URL} target="_blank" rel="noopener noreferrer" className="btn-ghost inline-flex">
+                      Ask Meta for another review
+                    </a>
+                  ) : null}
                 </div>
                 <p className="mt-2 text-xs text-slate-mute">Meta says: {r.raw}</p>
               </li>
@@ -500,6 +505,7 @@ function CampaignDetail() {
           token={token}
           metaCampaignId={metaCampaignId}
           active={active}
+          rejected={item.ad?.effectiveStatus === "DISAPPROVED"}
           refreshKey={active ? 1 : 0}
           onChanged={() => void load(true)}
         />

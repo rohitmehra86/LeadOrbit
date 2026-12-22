@@ -111,6 +111,7 @@ export function PerformancePanel({
   token,
   metaCampaignId,
   active,
+  rejected = false,
   refreshKey = 0,
   onChanged,
 }: {
@@ -119,6 +120,8 @@ export function PerformancePanel({
   metaCampaignId: string;
   /** The campaign is switched on. */
   active: boolean;
+  /** Meta rejected the ad: it can't run until fixed. */
+  rejected?: boolean;
   /** Change to reload (e.g. after an edit). */
   refreshKey?: number;
   /** Called after a one-tap fix changed the campaign on Meta. */
@@ -202,7 +205,13 @@ export function PerformancePanel({
   const leadsToday = results(0, p.today);
   const cpl = costPerResult(spent, n);
   const preLaunch = !active && spent === 0;
-  const v = verdict(p, active);
+  const v = rejected
+    ? {
+        tone: "bad" as const,
+        title: "Meta stopped this ad",
+        detail: "Nobody is seeing it and nothing is spending. Fix the reason shown above and save. Meta checks it again, usually within a day.",
+      }
+    : verdict(p, active);
   const V = TONE[v.tone];
   const steps = funnel(p);
   const quick = quickActions(p, active);

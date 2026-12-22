@@ -161,6 +161,10 @@ describe("report card words", () => {
     expect(moneyStatus(perf({ account: { ...base, hasPaymentMethod: false, funding: null } }), NOW)?.tone).toBe("bad");
     const low = moneyStatus(perf({ account: { ...base, prepaid: true, available: 800 } }), NOW);
     expect(low).toEqual({ tone: "warn", text: "₹800 balance left: enough for about 1 day of ads." });
+    expect(moneyStatus(perf({ account: { ...base, prepaid: true, available: 99.99 }, budget: { ...perf().budget!, amount: 1000 } }), NOW)).toEqual({
+      tone: "bad",
+      text: "Only ₹99.99 balance left. That's less than one day of ads (₹1,000 a day).",
+    });
     expect(moneyStatus(perf({ account: { ...base, status: "payment", statusText: "Payment failed" } }), NOW)?.text).toMatch(/^Payment failed\. Your ads may stop/);
   });
 });

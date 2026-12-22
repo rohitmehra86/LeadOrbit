@@ -34,6 +34,10 @@ describe("meta review explanations", () => {
     expect(explainReview("Personal Attributes: Ads must not assert").title).toMatch(/personally/);
     expect(explainReview("Non-Functional Landing Page: The page doesn't load").area).toBe("landing");
     expect(explainReview("Something new").area).toBe("appeal");
+    const pol = explainReview("Ads about social issues, elections or politics: Your ad may have been rejected because it mentions politicians. Our policy requires you to become authorised first by confirming your identity");
+    expect(pol.title).toMatch(/political/);
+    expect(pol.area).toBe("text");
+    expect(pol.appealToo).toBe(true);
   });
 
   it("drops duplicate reasons", () => {

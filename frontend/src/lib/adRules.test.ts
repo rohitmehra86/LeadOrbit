@@ -28,6 +28,9 @@ describe("checkTexts", () => {
     expect(rules("Are you an NRI?")).toContain("personal_attributes");
     expect(rules("No.1 builder")).toContain("superlative");
     expect(rules("#1 choice")).toContain("superlative");
+    expect(rules("Eligible for PM Awas Yojana subsidy")).toContain("politics");
+    expect(rules("Govt scheme benefit")).toContain("politics");
+    expect(rules("Near MP Nagar, Bhopal")).not.toContain("politics");
   });
 
   it("passes ordinary property text", () => {
