@@ -9,6 +9,7 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { AdPreview } from "@/components/creative/AdPreview";
 import { CommentsInbox } from "@/components/campaign/CommentsInbox";
+import { PerformancePanel } from "@/components/campaign/PerformancePanel";
 import { ACCOUNT_QUALITY_URL, explainReviews } from "@/lib/metaReview";
 import {
   AGE_MAX,
@@ -491,6 +492,17 @@ function CampaignDetail() {
             ))}
           </ul>
         </div>
+      ) : null}
+
+      {token ? (
+        <PerformancePanel
+          orgId={orgId}
+          token={token}
+          metaCampaignId={metaCampaignId}
+          active={active}
+          refreshKey={active ? 1 : 0}
+          onChanged={() => void load(true)}
+        />
       ) : null}
 
       {!active && !item.demo ? (

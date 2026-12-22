@@ -3,6 +3,7 @@ package com.leadorbit.web;
 import com.leadorbit.campaign.AdRules;
 import com.leadorbit.meta.CampaignOverviewService;
 import com.leadorbit.meta.MetaCampaignEditService;
+import com.leadorbit.meta.MetaPerformanceService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.LeadStore;
@@ -24,18 +25,21 @@ public class CampaignApiController {
   private final MetaCampaignEditService edits;
   private final UserStore users;
   private final CampaignOverviewService overview;
+  private final MetaPerformanceService performance;
 
   public CampaignApiController(
       OrgAccessService access,
       LeadStore leads,
       MetaCampaignEditService edits,
       UserStore users,
-      CampaignOverviewService overview) {
+      CampaignOverviewService overview,
+      MetaPerformanceService performance) {
     this.access = access;
     this.leads = leads;
     this.edits = edits;
     this.users = users;
     this.overview = overview;
+    this.performance = performance;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/campaigns")
@@ -56,6 +60,13 @@ public class CampaignApiController {
   public Map<String, Object> detail(@PathVariable String orgId, @PathVariable String metaCampaignId) {
     access.requireMembership(orgId);
     return Map.of("item", edits.details(orgId, metaCampaignId));
+  }
+
+  /** Results, money spent, budget left and ad account payment health for one campaign. */
+  @GetMapping("/api/v1/orgs/{orgId}/campaigns/{metaCampaignId}/performance")
+  public Map<String, Object> performance(@PathVariable String orgId, @PathVariable String metaCampaignId) {
+    access.requireMembership(orgId);
+    return performance.performance(orgId, metaCampaignId.trim());
   }
 
   /** Edits name, budget, schedule, audience areas, age and ad copy on Meta. Budget/schedule: manager+. */
