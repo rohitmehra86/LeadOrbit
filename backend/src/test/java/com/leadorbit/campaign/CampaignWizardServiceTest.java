@@ -100,4 +100,41 @@ class CampaignWizardServiceTest {
     assertEquals(variants.get(2).get("headline"), pack.get("headline"));
     assertEquals("Premium flats near", CampaignWizardService.fitText(List.of("Premium flats near the airport road"), 20));
   }
+
+  @Test
+  void applyCopyEditsKeepsGeneratedCopyUntilTheDealerChangesIt() {
+    Map<String, Object> chosen = new java.util.LinkedHashMap<>();
+    chosen.put("id", "A");
+    chosen.put("primaryText", "Generated caption");
+    chosen.put("headline", "Generated headline");
+    chosen.put("description", "Generated desc");
+
+    Map<String, Object> untouched = CampaignWizardService.applyCopyEdits(Map.of(), chosen);
+    assertEquals("Generated caption", untouched.get("primaryText"));
+
+    Map<String, Object> edits = Map.of("A", Map.of("primaryText", "Edited Shimla caption", "headline", "Visit Shimla"));
+    Map<String, Object> edited = CampaignWizardService.applyCopyEdits(Map.of("copyEdits", edits), chosen);
+    assertEquals("Edited Shimla caption", edited.get("primaryText"));
+    assertEquals("Visit Shimla", edited.get("headline"));
+    assertEquals("Generated desc", edited.get("description"));
+  }
+
+  @Test
+  void himachalCirclesCountAsMappedAreas() {
+    String json =
+        """
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"regionType":"radius","name":"Shimla"}},
+          {"type":"Feature","properties":{"regionType":"radius","name":"Solan"}},
+          {"type":"Feature","properties":{"regionType":"radius","name":"Dharamshala"}},
+          {"type":"Feature","properties":{"regionType":"radius","name":"Kangra"}}
+        ]}
+        """;
+    assertEquals(4, CampaignWizardService.audienceFeatureCount(json));
+    assertEquals(0, CampaignWizardService.audienceFeatureCount("{}"));
+    assertEquals(
+        2,
+        CampaignWizardService.customLocationCount(
+            Map.of("geoLocations", Map.of("custom_locations", List.of(Map.of(), Map.of())))));
+  }
 }

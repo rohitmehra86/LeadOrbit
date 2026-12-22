@@ -52,6 +52,15 @@ class AdRulesTest {
   }
 
   @Test
+  void readsEditedAdCopy() {
+    Map<String, Object> brief = new LinkedHashMap<>();
+    brief.put("project", "Chirag Premium Heights");
+    brief.put("copyEdits", Map.of("A", Map.of("primaryText", "Guaranteed returns in Shimla")));
+    List<AdRules.Hit> hits = AdRules.blocking(AdRules.briefTexts(brief));
+    assertThat(hits).extracting(AdRules.Hit::rule).contains("guaranteed_returns");
+  }
+
+  @Test
   void messageNamesTheFieldAndPhrase() {
     List<AdRules.Hit> hits = AdRules.blocking(Map.of("Offer", "Assured returns, zero risk"));
     assertThat(AdRules.message(hits))

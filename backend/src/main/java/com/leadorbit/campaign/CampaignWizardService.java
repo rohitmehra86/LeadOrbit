@@ -760,6 +760,19 @@ public class CampaignWizardService {
         break;
       }
     }
+    chosen = applyCopyEdits(brief, chosen);
+    if (approve) {
+      List<AdRules.Hit> copyBlocked =
+          AdRules.blocking(
+              Map.of(
+                  "Ad text", str(chosen.get("primaryText"), ""),
+                  "Headline", str(chosen.get("headline"), ""),
+                  "Description", str(chosen.get("description"), "")));
+      if (!copyBlocked.isEmpty()) {
+        throw new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.BAD_REQUEST, AdRules.message(copyBlocked));
+      }
+    }
 
     String audienceJson = str(brief.get("audienceJson"), "");
     Map<String, Object> targeting =
@@ -770,6 +783,12 @@ public class CampaignWizardService {
       throw new org.springframework.web.server.ResponseStatusException(
           org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
           "Audience contains polygons that Meta cannot target. Approve a radius conversion or remove polygons before publish.");
+    }
+    int mappedAreas = audienceFeatureCount(audienceJson);
+    if (mappedAreas > 0 && customLocationCount(targeting) == 0) {
+      throw new org.springframework.web.server.ResponseStatusException(
+          org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+          "The selected map areas could not be sent to Meta. Re-open Audience & location, check each circle or drawn area, then publish again.");
     }
 
     Map<String, Object> draft = new LinkedHashMap<>((Map<String, Object>) pack.get("metaLaunchDraft"));
@@ -891,6 +910,68 @@ public class CampaignWizardService {
 
     out.put("status", status);
     return out;
+  }
+
+  /**
+   * Overlay the dealer's edited ad text onto the generated variant. Blank edits keep the
+   * generated copy so a half-filled form cannot publish an empty ad.
+   */
+  @SuppressWarnings("unchecked")
+  static Map<String, Object> applyCopyEdits(Map<String, Object> brief, Map<String, Object> chosen) {
+    Map<String, Object> next = new LinkedHashMap<>(chosen);
+    String variantId = str(chosen.get("id"), "A");
+    Map<String, Object> edits = Map.of();
+    if (brief.get("copyEdits") instanceof Map<?, ?> all && all.get(variantId) instanceof Map<?, ?> one) {
+      edits = (Map<String, Object>) one;
+    }
+    boolean hasVariantEdits = !edits.isEmpty();
+    overlayCopy(
+        next,
+        "primaryText",
+        edits.get("primaryText"),
+        hasVariantEdits ? null : brief.get("copyPrimaryText"));
+    overlayCopy(
+        next, "headline", edits.get("headline"), hasVariantEdits ? null : brief.get("copyHeadline"));
+    overlayCopy(
+        next,
+        "description",
+        edits.get("description"),
+        hasVariantEdits ? null : brief.get("copyDescription"));
+    return next;
+  }
+
+  private static void overlayCopy(
+      Map<String, Object> chosen, String field, Object variantEdit, Object fallbackEdit) {
+    String edited = str(variantEdit, "");
+    if (edited.isBlank()) {
+      edited = str(fallbackEdit, "");
+    }
+    if (!edited.isBlank()) {
+      chosen.put(field, edited);
+    }
+  }
+
+  static int audienceFeatureCount(String audienceJson) {
+    if (audienceJson == null || audienceJson.isBlank()) {
+      return 0;
+    }
+    try {
+      com.fasterxml.jackson.databind.JsonNode features =
+          new ObjectMapper().readTree(audienceJson).path("features");
+      return features.isArray() ? features.size() : 0;
+    } catch (Exception e) {
+      return 0;
+    }
+  }
+
+  static int customLocationCount(Map<String, Object> targeting) {
+    if (targeting == null || !(targeting.get("geoLocations") instanceof Map<?, ?> geo)) {
+      return 0;
+    }
+    if (!(geo.get("custom_locations") instanceof List<?> list)) {
+      return 0;
+    }
+    return list.size();
   }
 
   private static Map<String, Object> variant(

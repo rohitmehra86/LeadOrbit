@@ -203,6 +203,14 @@ public class MetaLaunchService {
     plan.put("localCampaignId", localCampaignId);
     plan.put("slug", page.slug());
     plan.put("status", "prepared");
+    // Keep map targeting on the prepared plan. Approve reads plan.metaTargeting; dropping it
+    // here would silently widen a local campaign to the whole country.
+    if (input.get("metaTargeting") instanceof Map<?, ?> targeting) {
+      plan.put("metaTargeting", targeting);
+    }
+    if (input.get("housingSpecialAdCategory") != null) {
+      plan.put("housingSpecialAdCategory", input.get("housingSpecialAdCategory"));
+    }
     return plan;
   }
 

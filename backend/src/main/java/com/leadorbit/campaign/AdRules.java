@@ -90,7 +90,26 @@ public final class AdRules {
         }
       }
     }
+    putCopy(f, "Ad text", brief.get("copyPrimaryText"));
+    putCopy(f, "Headline", brief.get("copyHeadline"));
+    putCopy(f, "Description", brief.get("copyDescription"));
+    if (brief.get("copyEdits") instanceof Map<?, ?> edits) {
+      for (Map.Entry<?, ?> e : edits.entrySet()) {
+        if (!(e.getValue() instanceof Map<?, ?> one)) continue;
+        String prefix = "Variant " + e.getKey() + " ";
+        putCopy(f, prefix + "ad text", one.get("primaryText"));
+        putCopy(f, prefix + "headline", one.get("headline"));
+        putCopy(f, prefix + "description", one.get("description"));
+      }
+    }
     return f;
+  }
+
+  private static void putCopy(Map<String, String> fields, String label, Object value) {
+    String text = str(value);
+    if (!text.isBlank()) {
+      fields.put(label, text);
+    }
   }
 
   /** One user-facing sentence for the first blocked phrase, or null when nothing is blocked. */
