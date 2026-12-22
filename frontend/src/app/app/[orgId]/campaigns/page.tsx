@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import clsx from "clsx";
-import { Facebook, ImageIcon, Instagram, MapPin, RefreshCw, Users, Wallet } from "lucide-react";
+import { Facebook, ImageIcon, Instagram, MapPin, Pause, RefreshCw, Users, Wallet } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { explainReview } from "@/lib/metaReview";
 import { useAuth } from "@/lib/auth";
@@ -53,6 +53,7 @@ export default function CampaignsPage() {
   const [resume, setResume] = useState<Row | null>(null);
   const [filter, setFilter] = useState<PhaseFilter>("all");
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
+  const [confirmPauseAll, setConfirmPauseAll] = useState(false);
   const [toasts, setToasts] = useState<Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>>([]);
 
   function toast(message: string, tone: "ok" | "error" | "info" = "ok") {
@@ -126,6 +127,33 @@ export default function CampaignsPage() {
     return m;
   }, [rows]);
   const shown = rows.filter((r) => matchesFilter(r.phase, filter));
+  const running = rows.filter((r) => !r.demo && r.c.metaCampaignId && (r.phase === "live" || r.phase === "in_review"));
+
+  /** Emergency stop: pause every running campaign, one by one, and say how it went. */
+  async function pauseAll() {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    let ok = 0;
+    const failed: string[] = [];
+    for (const r of running) {
+      try {
+        await api(`/api/v1/orgs/${orgId}/meta/campaigns/${encodeURIComponent(r.c.metaCampaignId!)}/status`, {
+          method: "POST",
+          token,
+          body: { status: "PAUSED", confirmActivate: false },
+        });
+        ok++;
+      } catch {
+        failed.push(r.c.name);
+      }
+    }
+    setConfirmPauseAll(false);
+    if (ok) toast(`${ok} ad${ok === 1 ? "" : "s"} paused. Nothing is spending on ${ok === 1 ? "it" : "them"} now.`);
+    if (failed.length) setError(`Couldn't pause: ${failed.join(", ")}. Try again, or pause it in Meta Ads Manager.`);
+    await Promise.all([load(), loadOverview()]);
+    setBusy(false);
+  }
   const href = (id: string) => `/app/${orgId}/campaigns/${encodeURIComponent(id)}`;
 
   return (
@@ -143,6 +171,11 @@ export default function CampaignsPage() {
             >
               <RefreshCw size={14} className={overviewLoading ? "animate-spin" : ""} /> Refresh
             </button>
+            {running.length > 1 ? (
+              <button type="button" className="btn-ghost border-danger/40 text-danger" disabled={busy} onClick={() => setConfirmPauseAll(true)}>
+                <Pause size={14} /> Pause all live ads
+              </button>
+            ) : null}
             <Link className="btn-signal" href={`/app/${orgId}/wizard?new=1`}>
               + New campaign
             </Link>
@@ -240,6 +273,16 @@ export default function CampaignsPage() {
         busy={busy}
         onCancel={() => setResume(null)}
         onConfirm={() => resume && void setStatus(resume.c.metaCampaignId!, "ACTIVE")}
+      />
+      <ConfirmDialog
+        open={confirmPauseAll}
+        title={`Pause all ${running.length} live ads?`}
+        body="They all stop showing within a few minutes and stop spending money. Leads you already got stay in LeadOrbit. You can turn each one back on from its card."
+        confirmLabel="Pause all"
+        danger
+        busy={busy}
+        onCancel={() => setConfirmPauseAll(false)}
+        onConfirm={() => void pauseAll()}
       />
       <ToastStack items={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </div>

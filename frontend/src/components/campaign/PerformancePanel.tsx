@@ -13,6 +13,7 @@ import {
   TrendingDown,
   TrendingUp,
   Minus,
+  Pause,
   Wallet,
   XCircle,
 } from "lucide-react";
@@ -112,6 +113,7 @@ export function PerformancePanel({
   metaCampaignId,
   active,
   rejected = false,
+  onPause,
   refreshKey = 0,
   onChanged,
 }: {
@@ -122,6 +124,8 @@ export function PerformancePanel({
   active: boolean;
   /** Meta rejected the ad: it can't run until fixed. */
   rejected?: boolean;
+  /** Show a pause button (the page asks to confirm). */
+  onPause?: () => void;
   /** Change to reload (e.g. after an edit). */
   refreshKey?: number;
   /** Called after a one-tap fix changed the campaign on Meta. */
@@ -319,12 +323,21 @@ export function PerformancePanel({
       </div>
 
       {/* 1. Is it working? */}
-      <div className={`flex items-start gap-3 rounded-2xl border px-4 py-4 ${V.box}`}>
+      <div className={`flex flex-wrap items-start gap-3 rounded-2xl border px-4 py-4 sm:flex-nowrap ${V.box}`}>
         <V.Icon size={28} className="mt-0.5 shrink-0" aria-hidden />
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="text-lg font-bold leading-snug sm:text-xl">{v.title}</p>
           <p className="mt-1 text-sm">{v.detail}</p>
         </div>
+        {active && onPause ? (
+          <button
+            type="button"
+            className={`btn-ghost shrink-0 bg-white ${v.tone === "bad" || v.tone === "warn" ? "border-danger/40 text-danger" : ""}`}
+            onClick={onPause}
+          >
+            <Pause size={15} aria-hidden /> {v.tone === "bad" || v.tone === "warn" ? "Pause to stop spending" : "Pause ad"}
+          </button>
+        ) : null}
       </div>
 
       {error ? <p className="text-sm text-danger">{error}</p> : null}

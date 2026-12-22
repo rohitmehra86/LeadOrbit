@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ExternalLink, RefreshCw, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Pause, RefreshCw, XCircle } from "lucide-react";
 import { formatMoney, goLiveChecklist, readyToGoLive, type CheckItem } from "@/lib/campaignPhase";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -155,6 +155,7 @@ function CampaignDetail() {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmActivate, setConfirmActivate] = useState(false);
+  const [confirmPause, setConfirmPause] = useState(false);
   const [placement, setPlacement] = useState<Placement>("feed_1_1");
   const [toasts, setToasts] = useState<Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>>([]);
 
@@ -312,8 +313,9 @@ function CampaignDetail() {
         token,
         body: { status, confirmActivate: status === "ACTIVE" },
       });
-      toast(status === "ACTIVE" ? "Campaign activated on Meta" : "Campaign paused on Meta");
+      toast(status === "ACTIVE" ? "Campaign activated on Meta" : "Ad paused. Nothing is spending now.");
       setConfirmActivate(false);
+      setConfirmPause(false);
       await load(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Status update failed");
@@ -391,8 +393,8 @@ function CampaignDetail() {
             ) : null}
             {!item.demo ? (
               active ? (
-                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void setStatus("PAUSED")}>
-                  Pause
+                <button type="button" className="btn-ghost border-danger/40 text-danger" disabled={busy} onClick={() => setConfirmPause(true)}>
+                  <Pause size={14} /> Pause ad
                 </button>
               ) : (
                 <button
@@ -506,6 +508,7 @@ function CampaignDetail() {
           metaCampaignId={metaCampaignId}
           active={active}
           rejected={item.ad?.effectiveStatus === "DISAPPROVED"}
+          onPause={item.demo ? undefined : () => setConfirmPause(true)}
           refreshKey={active ? 1 : 0}
           onChanged={() => void load(true)}
         />
@@ -737,6 +740,16 @@ function CampaignDetail() {
         busy={busy}
         onCancel={() => setConfirmActivate(false)}
         onConfirm={() => void setStatus("ACTIVE")}
+      />
+      <ConfirmDialog
+        open={confirmPause}
+        title="Pause this ad?"
+        body="It stops showing on Facebook and Instagram within a few minutes, and stops spending money. Leads you already got stay in LeadOrbit. You can turn it back on any time."
+        confirmLabel="Pause ad"
+        danger
+        busy={busy}
+        onCancel={() => setConfirmPause(false)}
+        onConfirm={() => void setStatus("PAUSED")}
       />
       <ToastStack items={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </div>
