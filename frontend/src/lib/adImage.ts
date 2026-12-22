@@ -1289,15 +1289,42 @@ export function fillsReel(width: number, height: number): boolean {
   return Math.abs(width / height - 9 / 16) / (9 / 16) <= 0.08;
 }
 
-/** Frame background: full screen when it is 9:16, else the whole frame over a soft blurred copy. */
+/**
+ * How a source frame sits in the 9:16 Reel.
+ * - cover: already ~9:16, fill the screen.
+ * - contain: taller than wide (4:5, 3:4, …). Show the whole frame so baked-in
+ *   headlines stay visible. Cover would crop the left and right edges.
+ * - blur: landscape or square, shown whole over a soft copy (those clips are
+ *   too wide to fill a phone without losing most of the picture).
+ */
+export type ReelFrameFit = "cover" | "contain" | "blur";
+
+export function reelFrameFit(width: number, height: number): ReelFrameFit {
+  if (fillsReel(width, height)) return "cover";
+  if (width > 0 && height > width) return "contain";
+  return "blur";
+}
+
+/** Frame background: 9:16 fills; other vertical video is shown whole; wide clips use a soft copy. */
 function reelBackground(ctx: CanvasRenderingContext2D, f: ReelSource | null, p: Palette) {
   ctx.fillStyle = p.bg;
   ctx.fillRect(0, 0, W, H);
   if (!f || !f.width || !f.height) return;
   const img = f.src;
-  if (fillsReel(f.width, f.height)) {
+  const fit = reelFrameFit(f.width, f.height);
+  if (fit === "cover") {
     const s = Math.max(W / f.width, H / f.height);
     ctx.drawImage(img, (f.width - W / s) / 2, (f.height - H / s) / 2, W / s, H / s, 0, 0, W, H);
+    return;
+  }
+  if (fit === "contain") {
+    // Full width (or height), centred. Solid bars, no blurred letterbox.
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+    const s = Math.min(W / f.width, H / f.height);
+    const w = f.width * s;
+    const h = f.height * s;
+    ctx.drawImage(img, 0, 0, f.width, f.height, (W - w) / 2, (H - h) / 2, w, h);
     return;
   }
   // Cheap blur: draw tiny, then scale up smoothly (a CSS blur filter is too slow per frame).

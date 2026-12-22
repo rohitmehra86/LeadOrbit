@@ -15,7 +15,7 @@ import {
   adTextFor,
   applyTextEdits,
   drawReelFrame,
-  fillsReel,
+  reelFrameFit,
   paletteFromPhoto,
   paletteOf,
 } from "@/lib/adImage";
@@ -313,7 +313,7 @@ export function ReelMaker({
   const lengths = info
     ? [...REEL_LENGTHS.filter((l) => l < info.durationSec), ...(info.durationSec <= 60 ? [Math.floor(info.durationSec)] : [])]
     : [];
-  const sideways = info ? !fillsReel(info.width, info.height) : false;
+  const frameFit = info ? reelFrameFit(info.width, info.height) : "cover";
 
   return (
     <div className="space-y-4 rounded-2xl border border-ink/15 bg-white p-4 md:p-5">
@@ -397,7 +397,8 @@ export function ReelMaker({
             </button>
             <span className="truncate text-sm text-ink-mute">
               {file.name} · {fmt(info.durationSec)}
-              {sideways ? " · sideways, shown whole on a soft background" : ""}
+              {frameFit === "blur" ? " · sideways, shown whole on a soft background" : ""}
+              {frameFit === "contain" ? " · shown whole" : ""}
             </span>
           </div>
 
@@ -583,7 +584,7 @@ export function ReelMaker({
           ) : null}
           {saved && resultUrl ? (
             <div className="flex items-start gap-3 rounded-2xl border border-signal-dim/30 bg-signal/5 p-3">
-              <video src={resultUrl} className="h-48 w-[108px] rounded-lg bg-black" controls playsInline />
+              <video src={resultUrl} className="h-48 w-[108px] rounded-lg bg-black object-contain" controls playsInline />
               <p className="text-sm">
                 <span className="font-semibold text-signal-dim">✓ Your Reel is ready and attached to this campaign.</span>
                 <br />

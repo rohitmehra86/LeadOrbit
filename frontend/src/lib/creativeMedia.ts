@@ -60,6 +60,14 @@ export const PLACEMENTS: { id: Placement; label: string; ratio: number }[] = [
 ];
 
 /**
+ * Phone preview fit. Videos use contain so a vertical clip keeps its baked-in
+ * headlines; photos keep cover, which is how feed ads are cropped.
+ */
+export function previewObjectFit(kind: MediaKind): "cover" | "contain" {
+  return kind === "video" ? "contain" : "cover";
+}
+
+/**
  * Best preview frame for an uploaded file's shape: landscape → 1.91:1 (Meta's link-ad size),
  * tall → Story, portrait → 4:5, otherwise square.
  */

@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { useState } from "react";
 import { Heart, MessageCircle, Send, Volume2, VolumeX } from "lucide-react";
-import { PLACEMENTS, type MediaKind, type Placement } from "@/lib/creativeMedia";
+import { PLACEMENTS, previewObjectFit, type MediaKind, type Placement } from "@/lib/creativeMedia";
 import { META_REELS } from "@/lib/metaReels";
 
 export type PreviewMedia = { kind: MediaKind; url: string; posterUrl?: string } | null;
@@ -247,7 +247,10 @@ function MediaBox({
         media.kind === "video" ? (
           <video
             key={media.url}
-            className="absolute inset-0 h-full w-full object-cover"
+            className={clsx(
+              "absolute inset-0 h-full w-full",
+              previewObjectFit("video") === "contain" ? "object-contain bg-black" : "object-cover",
+            )}
             src={media.url}
             poster={media.posterUrl}
             muted={muted}
@@ -261,7 +264,10 @@ function MediaBox({
           // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived storage URL
           <img
             key={media.url}
-            className="absolute inset-0 h-full w-full object-cover"
+            className={clsx(
+              "absolute inset-0 h-full w-full",
+              previewObjectFit("image") === "contain" ? "object-contain" : "object-cover",
+            )}
             src={media.url}
             alt="Uploaded ad creative"
           />

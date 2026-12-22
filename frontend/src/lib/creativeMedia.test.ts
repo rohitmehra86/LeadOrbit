@@ -6,6 +6,7 @@ import {
   formatDuration,
   mediaWarnings,
   parseCreativeChoice,
+  previewObjectFit,
   suggestPlacement,
   validateFileBasic,
   validateProbed,
@@ -70,6 +71,13 @@ describe("validateProbed / mediaWarnings", () => {
     expect(mediaWarnings({ kind: "image", width: 1200, height: 628 }, "feed_1_1")).toEqual([
       expect.stringMatching(/crop/),
     ]);
+  });
+});
+
+describe("previewObjectFit", () => {
+  it("keeps a vertical video fully visible in the phone frame", () => {
+    expect(previewObjectFit("video")).toBe("contain");
+    expect(previewObjectFit("image")).toBe("cover");
   });
 });
 
