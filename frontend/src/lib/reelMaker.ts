@@ -2,6 +2,7 @@
  * "Upload project video": turns any phone video into a Meta-ready Reel in the browser.
  *
  * - 1080×1920 (9:16) H.264 MP4 at 30 fps, sized to stay under our 50 MB upload limit.
+ * - Vertical videos that are not 9:16 (for example 4:5) are shown whole, with no blurred bars.
  * - Sideways or square videos are shown whole over a soft blurred copy (see drawReelFrame).
  * - The user picks a start and a length (Meta recommends 15–60 seconds), and can drop the
  *   original sound (licensed music isn't allowed in Reels ads).

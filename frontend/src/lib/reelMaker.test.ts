@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fillsReel } from "./adImage";
+import { fillsReel, reelFrameFit } from "./adImage";
 import {
   REEL_MAX_SEC,
   REEL_TARGET_BYTES,
@@ -60,5 +60,13 @@ describe("video files", () => {
     expect(fillsReel(1920, 1080)).toBe(false);
     expect(fillsReel(1080, 1080)).toBe(false);
     expect(fillsReel(0, 0)).toBe(false);
+  });
+
+  it("shows a vertical 4:5 video whole, and keeps the soft background for wide clips", () => {
+    expect(reelFrameFit(1080, 1920)).toBe("cover");
+    expect(reelFrameFit(1080, 1350)).toBe("contain");
+    expect(reelFrameFit(1080, 1440)).toBe("contain");
+    expect(reelFrameFit(1920, 1080)).toBe("blur");
+    expect(reelFrameFit(1080, 1080)).toBe("blur");
   });
 });
