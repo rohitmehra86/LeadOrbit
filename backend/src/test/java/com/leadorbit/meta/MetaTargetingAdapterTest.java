@@ -94,4 +94,33 @@ class MetaTargetingAdapterTest {
     List<Map<String, Object>> locs = (List<Map<String, Object>>) geo.get("custom_locations");
     assertEquals(80.0, ((Number) locs.get(0).get("radius")).doubleValue());
   }
+
+  @Test
+  void himachalCirclesBecomeCustomLocationsWithRadius() throws Exception {
+    String json =
+        """
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","id":"s","properties":{"id":"s","name":"Shimla","regionType":"radius","radiusKm":20,"center":{"lat":31.1048,"lng":77.1734}},"geometry":{"type":"Point","coordinates":[77.1734,31.1048]}},
+          {"type":"Feature","id":"o","properties":{"id":"o","name":"Solan","regionType":"radius","radiusKm":20,"center":{"lat":30.9045,"lng":77.0967}},"geometry":{"type":"Point","coordinates":[77.0967,30.9045]}},
+          {"type":"Feature","id":"d","properties":{"id":"d","name":"Dharamshala","regionType":"radius","radiusKm":20,"center":{"lat":32.2190,"lng":76.3234}},"geometry":{"type":"Point","coordinates":[76.3234,32.2190]}},
+          {"type":"Feature","id":"k","properties":{"id":"k","name":"Kangra","regionType":"radius","radiusKm":20,"center":{"lat":32.0998,"lng":76.2691}},"geometry":{"type":"Point","coordinates":[76.2691,32.0998]}}
+        ]}
+        """;
+    Map<String, Object> out = adapter.adapt(json, false);
+    assertTrue((Boolean) out.get("readyForMeta"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> geo = (Map<String, Object>) out.get("geoLocations");
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> locs = (List<Map<String, Object>>) geo.get("custom_locations");
+    assertEquals(4, locs.size());
+    assertEquals("Shimla", locs.get(0).get("name"));
+    assertEquals(20.0, ((Number) locs.get(0).get("radius")).doubleValue());
+    assertEquals("kilometer", locs.get(0).get("distance_unit"));
+    String targeting =
+        MetaLaunchService.buildTargetingJson(Map.of("metaTargeting", out), "IN", true);
+    assertTrue(targeting.contains("custom_locations"));
+    assertTrue(targeting.contains("31.1048"));
+    assertTrue(targeting.contains("32.0998"));
+    assertTrue(!targeting.contains("countries"));
+  }
 }
