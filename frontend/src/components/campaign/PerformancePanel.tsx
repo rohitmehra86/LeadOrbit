@@ -6,28 +6,33 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
   Info,
   RefreshCw,
   TrendingDown,
   TrendingUp,
   Minus,
+  Wallet,
   XCircle,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
   type HealthAction,
   type HealthTip,
+  type HealthTone,
   type Performance,
   type QuickAction,
   bestDesign,
   compactCount,
   costPerResult,
+  costRating,
   daysLeft,
   daysOfFunds,
   formatAmount,
   funnel,
   healthTips,
+  moneyStatus,
   platformName,
   platformSummary,
   quickActions,
@@ -37,10 +42,10 @@ import {
 } from "@/lib/campaignHealth";
 
 const TONE = {
-  good: { box: "border-emerald-200 bg-emerald-50 text-emerald-950", Icon: CheckCircle2 },
-  info: { box: "border-slate-line bg-electric-mist text-ink", Icon: Info },
-  warn: { box: "border-amber-300 bg-amber-50 text-amber-950", Icon: AlertTriangle },
-  bad: { box: "border-red-300 bg-red-50 text-red-950", Icon: XCircle },
+  good: { box: "border-emerald-200 bg-emerald-50 text-emerald-950", text: "text-emerald-700", Icon: CheckCircle2 },
+  info: { box: "border-slate-line bg-electric-mist text-ink", text: "text-slate-mute", Icon: Info },
+  warn: { box: "border-amber-300 bg-amber-50 text-amber-950", text: "text-amber-700", Icon: AlertTriangle },
+  bad: { box: "border-red-300 bg-red-50 text-red-950", text: "text-red-700", Icon: XCircle },
 } as const;
 
 const ACTION_LABEL: Record<HealthAction, string> = {
@@ -53,25 +58,53 @@ const ACTION_LABEL: Record<HealthAction, string> = {
   comments: "Answer comments",
 };
 
-/** How many suggestions show before "Show more". */
-const TOP_TIPS = 3;
+const RANK: Record<HealthTone, number> = { bad: 0, warn: 1, good: 2, info: 3 };
 
-function Num({ label, value, sub }: { label: string; value: string; sub?: string }) {
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
+/** A big report-card number: label, value, and one plain line under it. */
+function Tile({
+  label,
+  value,
+  sub,
+  badge,
+}: {
+  label: string;
+  value: string;
+  sub?: React.ReactNode;
+  badge?: { tone: HealthTone; word: string } | null;
+}) {
   return (
-    <div className="rounded-xl border border-ink/10 bg-white p-3">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">{label}</p>
-      <p className="mt-0.5 text-lg font-semibold text-ink">{value}</p>
-      {sub ? <p className="mt-0.5 text-xs text-slate-mute">{sub}</p> : null}
+    <div className="rounded-2xl border border-ink/10 bg-white p-3.5">
+      <p className="text-sm text-slate-mute">{label}</p>
+      <p className="mt-1 flex flex-wrap items-baseline gap-2">
+        <span className="text-2xl font-bold text-ink sm:text-3xl">{value}</span>
+        {badge ? (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${badge.tone === "warn" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"}`}>
+            {badge.word}
+          </span>
+        ) : null}
+      </p>
+      {sub ? <p className="mt-1 text-xs text-slate-mute">{sub}</p> : null}
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex justify-between gap-3 py-1.5">
+      <dt className="text-slate-mute">{label}</dt>
+      <dd className="text-right font-semibold text-ink">{children}</dd>
     </div>
   );
 }
 
 /**
- * "How is my ad doing?" for a non-technical dealer, in this order:
- * 1. one sentence: is it working? 2. what's happening (saw → tapped → enquired) 3. what to do
- * now (top suggestions, one-tap fixes) 4. money (spent, budget and balance left) 5. where leads
- * come from (Facebook / Instagram, best design) and the trend 6. every number, folded away.
- * Before go-live (paused, nothing spent) it is only a money check.
+ * "How is my business doing?" for a dealer who doesn't know ad terms. One screen:
+ * 1. one sentence: is it working? 2. four big numbers (leads, spent, cost per lead, days left)
+ * 3. the journey in one line (saw → tapped → left number) 4. the one thing to do next
+ * 5. payments in one line 6. two or three "good to know" lines. Everything else is folded
+ * into "See full details". Before go-live (paused, nothing spent) it is only a money check.
  */
 export function PerformancePanel({
   orgId,
@@ -98,12 +131,14 @@ export function PerformancePanel({
   const [applying, setApplying] = useState("");
   const [done, setDone] = useState("");
   const [openComments, setOpenComments] = useState(0);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       setP(await api<Performance>(`/api/v1/orgs/${orgId}/campaigns/${encodeURIComponent(metaCampaignId)}/performance`, { token }));
+      setUpdatedAt(new Date());
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't read results from Meta.");
     } finally {
@@ -164,12 +199,14 @@ export function PerformancePanel({
   const money = (x: number) => formatAmount(x, p.currency || "INR");
   const spent = t?.spend ?? 0;
   const n = results(p.leads, t);
+  const leadsToday = results(0, p.today);
   const cpl = costPerResult(spent, n);
   const preLaunch = !active && spent === 0;
   const v = verdict(p, active);
   const V = TONE[v.tone];
   const steps = funnel(p);
   const quick = quickActions(p, active);
+  const pay = moneyStatus(p);
   const tips: HealthTip[] = [
     ...(openComments > 0
       ? [
@@ -182,18 +219,22 @@ export function PerformancePanel({
           },
         ]
       : []),
-    // A one-tap button already covers these.
     ...healthTips(p, active).filter(
       (tip) =>
+        // The payment line and one-tap buttons already say these.
+        !(pay && pay.tone !== "good" && ["account", "no-payment", "funds"].includes(tip.id)) &&
         !(tip.id === "ending" && quick.some((q) => q.kind === "extend")) &&
         !(tip.id === "cpl-good" && quick.some((q) => q.kind === "budget")),
     ),
-  ].sort((x, y) => ({ bad: 0, warn: 1, good: 2, info: 3 })[x.tone] - ({ bad: 0, warn: 1, good: 2, info: 3 })[y.tone]);
-  const shownTips = moreTips ? tips : tips.slice(0, TOP_TIPS);
+  ].sort((x, y) => RANK[x.tone] - RANK[y.tone]);
+  const [topTip, ...otherTips] = tips;
   const tr = trend(p);
   const where = platformSummary(p);
   const best = bestDesign(p);
+  const bestHasLeads = !!best && best.metaLeads + best.chats > 0;
+  const bestIndex = best ? (p.designs || []).findIndex((d) => d.adId === best.adId) : -1;
   const left = daysLeft(b?.endTime);
+  const ended = !!b?.endTime && left === 0;
   const fundDays = daysOfFunds(a, b);
 
   function act(action: HealthAction) {
@@ -203,26 +244,77 @@ export function PerformancePanel({
     else document.getElementById("edit-ad")?.scrollIntoView({ behavior: "smooth" });
   }
 
-  const TrendIcon = tr?.direction === "better" ? TrendingUp : tr?.direction === "worse" ? TrendingDown : Minus;
+  function tipCard(tip: HealthTip, big = false) {
+    const s = TONE[tip.tone];
+    return (
+      <div key={tip.id} className={`flex items-start gap-3 rounded-xl border ${big ? "px-4 py-3" : "px-3 py-2.5"} text-sm ${s.box}`}>
+        <s.Icon size={big ? 20 : 18} className="mt-0.5 shrink-0" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className={big ? "text-base font-semibold" : "font-semibold"}>{tip.title}</p>
+          <p className="mt-0.5">{tip.body}</p>
+          {tip.action && (tip.action !== "billing" || a?.billingUrl) ? (
+            <button type="button" className={big ? "btn-primary mt-2" : "mt-1 font-semibold underline"} onClick={() => act(tip.action!)}>
+              {ACTION_LABEL[tip.action]}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  // "Good to know": at most three short lines.
+  const notes: { key: string; icon: React.ReactNode; text: React.ReactNode }[] = [];
+  if (!preLaunch && tr) {
+    const TrendIcon = tr.direction === "better" ? TrendingUp : tr.direction === "worse" ? TrendingDown : Minus;
+    notes.push({
+      key: "trend",
+      icon: <TrendIcon size={18} className={tr.direction === "better" ? "text-emerald-700" : tr.direction === "worse" ? "text-amber-700" : "text-slate-mute"} aria-hidden />,
+      text: tr.text,
+    });
+  }
+  if (!preLaunch && where) notes.push({ key: "where", icon: <Info size={18} className="text-slate-mute" aria-hidden />, text: where });
+  if (!preLaunch && best && bestHasLeads) {
+    notes.push({
+      key: "best",
+      icon: best.imageUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- Meta CDN thumbnail
+        <img src={best.imageUrl} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" />
+      ) : (
+        <Info size={18} className="text-slate-mute" aria-hidden />
+      ),
+      text: (
+        <>
+          Design {bestIndex + 1} brings the most leads ({best.metaLeads + best.chats}). Use a photo like it in your next ad.
+        </>
+      ),
+    });
+  }
 
   return (
-    <section className="panel space-y-5 p-4 sm:p-5" aria-labelledby="perf-title">
+    <section className="panel space-y-4 p-4 sm:p-5" aria-labelledby="perf-title">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <h2 id="perf-title" className="section-title">
-          {preLaunch ? "Money check before you go live" : "How your ad is doing"}
-          {p.demo ? <span className="ml-2 text-sm font-normal text-slate-mute">(demo numbers)</span> : null}
-        </h2>
+        <div>
+          <h2 id="perf-title" className="section-title">
+            {preLaunch ? "Money check before you go live" : "Your ad results"}
+            {p.demo ? <span className="ml-2 text-sm font-normal text-slate-mute">(demo numbers)</span> : null}
+          </h2>
+          {updatedAt ? (
+            <p className="text-xs text-slate-mute">
+              Updated {updatedAt.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}. Meta can take up to an hour to count new results.
+            </p>
+          ) : null}
+        </div>
         <button type="button" className="btn-ghost" disabled={loading} onClick={() => void load()}>
           <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
         </button>
       </div>
 
       {/* 1. Is it working? */}
-      <div className={`flex items-start gap-3 rounded-2xl border px-4 py-3.5 ${V.box}`}>
-        <V.Icon size={24} className="mt-0.5 shrink-0" aria-hidden />
+      <div className={`flex items-start gap-3 rounded-2xl border px-4 py-4 ${V.box}`}>
+        <V.Icon size={28} className="mt-0.5 shrink-0" aria-hidden />
         <div>
-          <p className="text-lg font-semibold leading-snug">{v.title}</p>
-          <p className="mt-0.5 text-sm">{v.detail}</p>
+          <p className="text-lg font-bold leading-snug sm:text-xl">{v.title}</p>
+          <p className="mt-1 text-sm">{v.detail}</p>
         </div>
       </div>
 
@@ -234,41 +326,56 @@ export function PerformancePanel({
         </p>
       ))}
 
-      {/* 2. What's happening */}
+      {/* 2. Four big numbers */}
       {preLaunch ? null : (
-        <div>
-          <p className="mb-2 text-sm font-semibold text-ink">What&apos;s happening</p>
-          <ol className="grid gap-2 sm:grid-cols-3">
-            {steps.map((s, i) => (
-              <li key={s.label} className="relative rounded-xl border border-ink/10 bg-white p-3">
-                <p className="text-2xl font-semibold text-ink">{compactCount(s.value)}</p>
-                <p className="text-sm text-ink">{s.label}</p>
-                {s.hint ? <p className="mt-0.5 text-xs text-slate-mute">{s.hint}</p> : null}
-                {i < steps.length - 1 ? (
-                  <ArrowRight size={16} className="absolute -right-3 top-1/2 hidden -translate-y-1/2 text-slate-mute sm:block" aria-hidden />
-                ) : null}
-              </li>
-            ))}
-          </ol>
-          <p className="mt-2 text-sm text-slate-mute">
-            {cpl != null ? (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Tile
+            label="Leads"
+            value={String(n)}
+            sub={
               <>
-                Each lead cost you <b className="text-ink">{money(cpl)}</b> (money spent ÷ leads).{" "}
+                {leadsToday > 0 ? `${leadsToday} today · ` : "People who shared their number · "}
+                {n > 0 ? (
+                  <Link href={`/app/${orgId}/leads`} className="font-semibold text-electric underline">
+                    See them
+                  </Link>
+                ) : null}
               </>
-            ) : null}
-            {n > 0 ? (
-              <Link href={`/app/${orgId}/leads`} className="font-semibold text-electric underline">
-                See who they are →
-              </Link>
-            ) : null}
-          </p>
+            }
+          />
+          <Tile label="Money spent" value={money(spent)} sub={`${money(p.today?.spend ?? 0)} today${b?.type === "daily" ? ` · budget ${money(b.amount)}/day` : ""}`} />
+          <Tile
+            label="Cost of one lead"
+            value={cpl != null ? money(Math.round(cpl)) : "—"}
+            badge={costRating(cpl, n)}
+            sub={cpl != null ? "Property ads usually: ₹150–600" : "Shows once you get a lead"}
+          />
+          <Tile
+            label={ended ? "Finished" : "Days left"}
+            value={ended ? shortDate(b!.endTime!) : left != null ? String(left) : "No end"}
+            sub={ended ? "The ad has stopped" : b?.endTime ? `Ends ${shortDate(b.endTime)}` : "Runs till you stop it"}
+          />
         </div>
       )}
 
-      {/* 3. What to do now */}
-      {tips.length || quick.length ? (
+      {/* 3. The journey in one line */}
+      {preLaunch || !(t?.reach) ? null : (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-mist px-4 py-3 text-sm text-ink">
+          {steps.map((s, i) => (
+            <span key={s.label} className="inline-flex items-center gap-2">
+              <span>
+                <b className="text-base">{compactCount(s.value)}</b> {s.label}
+              </span>
+              {i < steps.length - 1 ? <ArrowRight size={16} className="text-slate-mute" aria-hidden /> : null}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* 4. The one thing to do next */}
+      {topTip || quick.length ? (
         <div className="space-y-2">
-          <p className="text-sm font-semibold text-ink">{preLaunch ? "Before going live" : "What you can do now"}</p>
+          <p className="text-sm font-semibold text-ink">{preLaunch ? "Before going live" : "What to do next"}</p>
           {quick.length ? (
             <div className="flex flex-wrap gap-2">
               {quick.map((q) => (
@@ -278,123 +385,102 @@ export function PerformancePanel({
               ))}
             </div>
           ) : null}
-          <ul className="space-y-2">
-            {shownTips.map((tip) => {
-              const s = TONE[tip.tone];
-              return (
-                <li key={tip.id} className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-sm ${s.box}`}>
-                  <s.Icon size={18} className="mt-0.5 shrink-0" aria-hidden />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold">{tip.title}</p>
-                    <p className="mt-0.5">{tip.body}</p>
-                  </div>
-                  {tip.action && (tip.action !== "billing" || a?.billingUrl) ? (
-                    <button type="button" className="shrink-0 text-sm font-semibold underline" onClick={() => act(tip.action!)}>
-                      {ACTION_LABEL[tip.action]}
-                    </button>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-          {tips.length > TOP_TIPS ? (
-            <button type="button" className="text-sm font-semibold text-electric" onClick={() => setMoreTips((x) => !x)}>
-              {moreTips ? "Show fewer" : `Show ${tips.length - TOP_TIPS} more suggestion${tips.length - TOP_TIPS === 1 ? "" : "s"}`}
-            </button>
+          {topTip ? tipCard(topTip, true) : null}
+          {otherTips.length ? (
+            <>
+              <button type="button" className="inline-flex items-center gap-1 text-sm font-semibold text-electric" onClick={() => setMoreTips((x) => !x)}>
+                <ChevronDown size={16} className={moreTips ? "rotate-180" : ""} aria-hidden />
+                {moreTips ? "Hide other ideas" : `${otherTips.length} more idea${otherTips.length === 1 ? "" : "s"}`}
+              </button>
+              {moreTips ? (
+                <div className="space-y-2">
+                  {otherTips.map((tip) => tipCard(tip))}
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
-      ) : preLaunch && a?.status === "ok" ? (
-        <p className="flex items-center gap-2 text-sm text-emerald-800">
-          <CheckCircle2 size={16} aria-hidden /> Payments look fine. You can go live.
-        </p>
       ) : null}
 
-      {/* 4. Money */}
-      <div className="rounded-xl border border-ink/10 p-3 text-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-semibold text-ink">Money</p>
-          {a?.billingUrl ? (
-            <a className="inline-flex items-center gap-1 font-semibold text-electric" href={a.billingUrl} target="_blank" rel="noopener noreferrer">
-              <ExternalLink size={14} /> Meta billing
+      {/* 5. Payments in one line */}
+      {pay ? (
+        <div className={`flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5 text-sm ${pay.tone === "good" ? "border-ink/10" : TONE[pay.tone].box}`}>
+          <Wallet size={18} className={TONE[pay.tone].text} aria-hidden />
+          <span className="flex-1">
+            {pay.tone === "good" && preLaunch ? "You can go live. " : ""}
+            {pay.text}
+          </span>
+          {a?.billingUrl && pay.tone !== "good" ? (
+            <a className="btn-primary" href={a.billingUrl} target="_blank" rel="noopener noreferrer">
+              {pay.tone === "bad" ? "Fix payment" : "Add money"}
             </a>
           ) : null}
         </div>
-        <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-          {preLaunch ? null : (
-            <>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-mute">Spent so far</dt>
-                <dd className="font-semibold text-ink">
-                  {money(spent)} <span className="font-normal text-slate-mute">· {money(p.today?.spend ?? 0)} today</span>
-                </dd>
-              </div>
-              {b?.remaining != null ? (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-mute">{b.type === "daily" ? "Left of today's budget" : "Budget left"}</dt>
-                  <dd className="font-semibold text-ink">
-                    {money(b.remaining)} <span className="font-normal text-slate-mute">of {money(b.amount)}</span>
-                  </dd>
-                </div>
-              ) : null}
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-mute">Ends</dt>
-                <dd className="font-semibold text-ink">
-                  {b?.endTime ? `${new Date(b.endTime).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} · ${left} day${left === 1 ? "" : "s"} left` : "When you stop it"}
-                </dd>
-              </div>
-            </>
-          )}
-          {a ? (
-            <>
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-mute">Ad account</dt>
-                <dd className={a.status === "ok" ? "font-semibold text-emerald-700" : "font-semibold text-danger"}>{a.statusText}</dd>
-              </div>
-              {a.available != null ? (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-mute">Prepaid balance left</dt>
-                  <dd className="font-semibold text-ink">
-                    {money(a.available)}
-                    {fundDays != null ? <span className="font-normal text-slate-mute"> · about {fundDays} day{fundDays === 1 ? "" : "s"}</span> : null}
-                  </dd>
-                </div>
-              ) : (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-mute">Pays with</dt>
-                  <dd className="font-semibold text-ink">{a.funding || "No payment method"}</dd>
-                </div>
-              )}
-              {a.balanceDue > 0 ? (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-mute">Bill due to Meta</dt>
-                  <dd className="font-semibold text-ink">{money(a.balanceDue)}</dd>
-                </div>
-              ) : null}
-              {a.spendCapLeft != null ? (
-                <div className="flex justify-between gap-2">
-                  <dt className="text-slate-mute">Account spending limit left</dt>
-                  <dd className="font-semibold text-ink">{money(a.spendCapLeft)}</dd>
-                </div>
-              ) : null}
-            </>
-          ) : null}
-        </dl>
-      </div>
+      ) : null}
 
-      {/* 5. Where leads come from, and the trend */}
-      {!preLaunch && (where || best || tr) ? (
-        <div className="space-y-3">
-          <p className="text-sm font-semibold text-ink">Where your leads come from</p>
-          {tr ? (
-            <p className="flex items-center gap-2 text-sm text-ink">
-              <TrendIcon size={18} className={tr.direction === "better" ? "text-emerald-700" : tr.direction === "worse" ? "text-amber-700" : "text-slate-mute"} aria-hidden />
-              {tr.text}
-            </p>
-          ) : null}
-          {where ? (
-            <div className="text-sm">
-              <p className="text-ink">{where}</p>
-              <div className="mt-1.5 flex flex-wrap gap-2">
+      {/* 6. Good to know */}
+      {notes.length ? (
+        <div>
+          <p className="mb-1.5 text-sm font-semibold text-ink">Good to know</p>
+          <ul className="space-y-2">
+            {notes.slice(0, 3).map((x) => (
+              <li key={x.key} className="flex items-center gap-2.5 text-sm text-ink">
+                {x.icon}
+                <span>{x.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {/* Everything else, folded away */}
+      {preLaunch ? null : (
+        <details className="rounded-xl border border-ink/10 px-4 py-2.5 text-sm">
+          <summary className="cursor-pointer select-none font-semibold text-ink">See full details</summary>
+
+          <div className="mt-3 grid gap-x-8 sm:grid-cols-2">
+            <dl className="divide-y divide-ink/10">
+              <Row label="Times the ad was shown">{compactCount(t?.impressions ?? 0)}</Row>
+              <Row label="Different people who saw it">{compactCount(t?.reach ?? 0)}</Row>
+              <Row label="Times each person saw it">{t?.frequency ? `${t.frequency.toFixed(1)} on average` : "—"}</Row>
+              <Row label="Taps on the ad">
+                {compactCount(t?.clicks ?? 0)}
+                {t?.ctr ? <span className="font-normal text-slate-mute"> ({t.ctr.toFixed(2)}% of views)</span> : null}
+              </Row>
+              <Row label="WhatsApp chats started">{t?.chats ?? 0}</Row>
+              <Row label="Cost to show the ad 1,000 times">{t?.cpm ? money(t.cpm) : "—"}</Row>
+            </dl>
+            <dl className="divide-y divide-ink/10">
+              {b?.remaining != null ? (
+                <Row label={b.type === "daily" ? "Left of today's budget" : "Budget left"}>
+                  {money(b.remaining)} <span className="font-normal text-slate-mute">of {money(b.amount)}</span>
+                </Row>
+              ) : null}
+              {a ? <Row label="Ad account">{a.statusText}</Row> : null}
+              {a?.available != null ? (
+                <Row label="Prepaid balance">
+                  {money(a.available)}
+                  {fundDays != null ? <span className="font-normal text-slate-mute"> · ~{fundDays} days</span> : null}
+                </Row>
+              ) : a ? (
+                <Row label="Pays with">{a.funding || "No payment method"}</Row>
+              ) : null}
+              {a && a.balanceDue > 0 ? <Row label="Bill due to Meta">{money(a.balanceDue)}</Row> : null}
+              {a?.spendCapLeft != null ? <Row label="Account spending limit left">{money(a.spendCapLeft)}</Row> : null}
+              {a?.billingUrl ? (
+                <div className="py-1.5">
+                  <a className="inline-flex items-center gap-1 font-semibold text-electric" href={a.billingUrl} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={14} /> Open Meta billing
+                  </a>
+                </div>
+              ) : null}
+            </dl>
+          </div>
+
+          {(p.platforms || []).some((r) => r.impressions > 0) ? (
+            <div className="mt-4">
+              <p className="mb-1.5 font-semibold text-ink">Facebook and Instagram</p>
+              <div className="flex flex-wrap gap-2">
                 {(p.platforms || []).filter((r) => r.impressions > 0).map((r) => (
                   <span key={r.platform} className="rounded-full border border-ink/10 px-3 py-1 text-xs text-slate-mute">
                     <b className="text-ink">{platformName(r.platform)}</b>: {r.metaLeads + r.chats} leads · {compactCount(r.reach)} people · {money(r.spend)}
@@ -403,17 +489,15 @@ export function PerformancePanel({
               </div>
             </div>
           ) : null}
-          {best ? (
-            <div className="text-sm">
-              <p className="text-ink">
-                Your designs: Meta shows the one that works best more often.
-                {best.metaLeads + best.chats > 0 ? " The winner is marked." : ""}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-3">
+
+          {(p.designs || []).length > 1 ? (
+            <div className="mt-4">
+              <p className="mb-1.5 font-semibold text-ink">Your designs</p>
+              <div className="flex flex-wrap gap-3">
                 {(p.designs || []).map((d, i) => {
-                  const win = d.adId === best.adId && best.metaLeads + best.chats > 0;
+                  const win = bestHasLeads && d.adId === best!.adId;
                   return (
-                    <div key={d.adId} className={`w-[132px] rounded-xl border p-2 ${win ? "border-signal-dim ring-2 ring-signal/40" : "border-ink/10"}`}>
+                    <div key={d.adId} className={`w-[120px] rounded-xl border p-2 ${win ? "border-signal-dim ring-2 ring-signal/40" : "border-ink/10"}`}>
                       {d.imageUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element -- Meta CDN thumbnail
                         <img src={d.imageUrl} alt={`Design ${i + 1}`} className="aspect-[4/5] w-full rounded-lg bg-mist object-cover" />
@@ -433,32 +517,16 @@ export function PerformancePanel({
               </div>
             </div>
           ) : null}
-        </div>
-      ) : null}
 
-      {/* 6. Every number */}
-      {preLaunch ? null : (
-        <details className="text-sm">
-          <summary className="cursor-pointer select-none font-semibold text-ink">All numbers</summary>
-          <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Num label="Views" value={compactCount(t?.impressions ?? 0)} sub="times the ad was on a screen" />
-            <Num label="People" value={compactCount(t?.reach ?? 0)} sub={t?.frequency ? `each saw it ${t.frequency.toFixed(1)}×` : "different people"} />
-            <Num label="Taps" value={compactCount(t?.clicks ?? 0)} sub={t?.ctr ? `${t.ctr.toFixed(2)}% of views` : "taps on the ad"} />
-            <Num label="Leads" value={String(n)} sub={t?.chats ? `incl. ${t.chats} WhatsApp chats` : "forms + chats"} />
-            <Num label="Cost per lead" value={cpl != null ? money(cpl) : "—"} />
-            <Num label="Cost per 1,000 views" value={t?.cpm ? money(t.cpm) : "—"} />
-            <Num label="Spent" value={money(spent)} sub={`${money(p.today?.spend ?? 0)} today`} />
-            <Num label="Leads today" value={String(results(0, p.today))} />
-          </div>
           {p.days.length ? (
             <div className="mt-4 overflow-x-auto">
-              <p className="mb-1 font-semibold text-ink">Last 7 days</p>
+              <p className="mb-1 font-semibold text-ink">Day by day</p>
               <table className="w-full min-w-[420px] text-left">
-                <thead className="text-xs uppercase tracking-wide text-slate-mute">
+                <thead className="text-xs text-slate-mute">
                   <tr>
                     <th className="py-1 pr-3 font-semibold">Day</th>
                     <th className="py-1 pr-3 text-right font-semibold">Spent</th>
-                    <th className="py-1 pr-3 text-right font-semibold">Views</th>
+                    <th className="py-1 pr-3 text-right font-semibold">Shown</th>
                     <th className="py-1 pr-3 text-right font-semibold">Taps</th>
                     <th className="py-1 text-right font-semibold">Leads</th>
                   </tr>
@@ -477,7 +545,7 @@ export function PerformancePanel({
                   ))}
                 </tbody>
               </table>
-              <p className="mt-1 text-xs text-slate-mute">Daily leads are Meta&apos;s count; your lead list in LeadOrbit is the full record.</p>
+              <p className="mt-1 text-xs text-slate-mute">Daily leads are Meta&apos;s count. Your lead list in LeadOrbit is the full record.</p>
             </div>
           ) : null}
         </details>

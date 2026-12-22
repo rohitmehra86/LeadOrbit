@@ -419,6 +419,32 @@ export function bestDesign(p: Performance): DesignStats | null {
   return [...rows].sort((x, y) => y.metaLeads + y.chats - (x.metaLeads + x.chats) || y.clicks - x.clicks)[0];
 }
 
+/** "Cheap" / "Normal" / "Costly" for a cost per lead; null until there are 3+ leads to judge. */
+export function costRating(cpl: number | null, leads: number): { tone: HealthTone; word: string } | null {
+  if (cpl == null || leads < 3) return null;
+  if (cpl <= CPL_GOOD) return { tone: "good", word: "Cheap" };
+  if (cpl <= CPL_HIGH) return { tone: "good", word: "Normal" };
+  return { tone: "warn", word: "Costly" };
+}
+
+/** One plain line about payments: can the ads keep running? */
+export function moneyStatus(p: Performance, now = new Date()): { tone: HealthTone; text: string } | null {
+  const a = p.account;
+  if (!a) return null;
+  const money = (x: number) => formatAmount(x, p.currency);
+  if (a.status !== "ok") return { tone: "bad", text: `${a.statusText}. Your ads may stop until it's fixed.` };
+  if (!a.hasPaymentMethod && !a.prepaid) return { tone: "bad", text: "No payment method added. Add a card or UPI so the ad can run." };
+  if (a.available != null) {
+    const d = daysOfFunds(a, p.budget, now);
+    return {
+      tone: d != null && d < 3 ? "warn" : "good",
+      text: `${money(a.available)} balance left${d != null ? `: enough for about ${d} day${d === 1 ? "" : "s"} of ads` : ""}.`,
+    };
+  }
+  if (a.balanceDue > 0) return { tone: "good", text: `Payments fine. ${money(a.balanceDue)} will be charged${a.funding ? ` to ${a.funding}` : ""}.` };
+  return { tone: "good", text: `Payments fine${a.funding ? `: pays with ${a.funding}` : ""}.` };
+}
+
 /** A one-tap change the dealer can apply from the stats panel. */
 export type QuickAction =
   | { kind: "budget"; label: string; budgetAmount: number }

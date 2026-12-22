@@ -3,11 +3,13 @@ import {
   type Performance,
   type PerfStats,
   compactCount,
+  costRating,
   costPerResult,
   daysLeft,
   daysOfFunds,
   formatAmount,
   healthTips,
+  moneyStatus,
   moneyStillNeeded,
   results,
 } from "./campaignHealth";
@@ -142,5 +144,23 @@ describe("funds tip", () => {
       account: { ...perf().account!, prepaid: true, available: 1200 },
     });
     expect(healthTips(p, false, NOW).map((t) => t.id)).not.toContain("funds");
+  });
+});
+
+describe("report card words", () => {
+  it("rates cost per lead only once there are 3 leads", () => {
+    expect(costRating(150, 2)).toBeNull();
+    expect(costRating(150, 5)?.word).toBe("Cheap");
+    expect(costRating(450, 5)?.word).toBe("Normal");
+    expect(costRating(900, 5)).toEqual({ tone: "warn", word: "Costly" });
+  });
+
+  it("says in one line whether payments are fine", () => {
+    expect(moneyStatus(perf(), NOW)).toEqual({ tone: "good", text: "Payments fine: pays with Visa *1234." });
+    const base = perf().account!;
+    expect(moneyStatus(perf({ account: { ...base, hasPaymentMethod: false, funding: null } }), NOW)?.tone).toBe("bad");
+    const low = moneyStatus(perf({ account: { ...base, prepaid: true, available: 800 } }), NOW);
+    expect(low).toEqual({ tone: "warn", text: "₹800 balance left: enough for about 1 day of ads." });
+    expect(moneyStatus(perf({ account: { ...base, status: "payment", statusText: "Payment failed" } }), NOW)?.text).toMatch(/^Payment failed\. Your ads may stop/);
   });
 });
