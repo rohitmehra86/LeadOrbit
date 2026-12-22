@@ -71,7 +71,20 @@ export type WizardBrief = {
   /** "HH:MM", India time (IST). Ads stop at endDate + endTime. */
   endTime: string;
   approvePolygonConversion: boolean;
+  /**
+   * Dealer edits of generated ad text, keyed by variant id (A/B/C). Missing fields keep the
+   * generated copy. Saved with the draft and sent on publish.
+   */
+  copyEdits: CopyEdits;
 };
+
+export type CopyEdit = {
+  primaryText?: string;
+  headline?: string;
+  description?: string;
+};
+
+export type CopyEdits = Partial<Record<string, CopyEdit>>;
 
 export const DEFAULT_START_TIME = "09:00";
 export const DEFAULT_END_TIME = "21:00";
@@ -285,6 +298,7 @@ export function defaultBrief(): WizardBrief {
     endDate: toInputDate(end),
     endTime: DEFAULT_END_TIME,
     approvePolygonConversion: false,
+    copyEdits: {},
   };
 }
 
@@ -580,6 +594,48 @@ function offerText(b: WizardBrief): string {
 /** Meta shows about 40 characters of a headline and 30 of a description before cutting them off. */
 export const HEADLINE_MAX = 40;
 export const DESCRIPTION_MAX = 30;
+/** Soft cap for edited primary text. Meta can show more, but Reels cut after a short preview. */
+export const PRIMARY_TEXT_MAX = 1000;
+
+/** Generated copy for one variant, with any saved dealer edits applied on top. */
+export function resolveVariantCopy(
+  pack: Pick<CampaignPack, "variants">,
+  brief: Pick<WizardBrief, "copyEdits">,
+  variantId: string,
+): AdVariant {
+  const generated = pack.variants.find((v) => v.id === variantId) || pack.variants[0];
+  const edits = brief.copyEdits?.[generated.id];
+  if (!edits) return generated;
+  return {
+    ...generated,
+    primaryText: edits.primaryText !== undefined ? edits.primaryText : generated.primaryText,
+    headline: edits.headline !== undefined ? edits.headline : generated.headline,
+    description: edits.description !== undefined ? edits.description : generated.description,
+  };
+}
+
+/** Save one edited field. Matching the generated text clears that field's override. */
+export function patchCopyEdit(
+  brief: Pick<WizardBrief, "copyEdits">,
+  variantId: string,
+  field: keyof CopyEdit,
+  value: string,
+  generated: string,
+): CopyEdits {
+  const next: CopyEdits = { ...(brief.copyEdits || {}) };
+  const current: CopyEdit = { ...(next[variantId] || {}) };
+  if (value === generated) delete current[field];
+  else current[field] = value;
+  if (Object.keys(current).length === 0) delete next[variantId];
+  else next[variantId] = current;
+  return next;
+}
+
+export function clearCopyEdits(brief: Pick<WizardBrief, "copyEdits">, variantId: string): CopyEdits {
+  const next: CopyEdits = { ...(brief.copyEdits || {}) };
+  delete next[variantId];
+  return next;
+}
 
 /** Copy tones. Each tone is one ad text version (A, B, C) the dealer can pick. */
 export const COPY_TONES = [

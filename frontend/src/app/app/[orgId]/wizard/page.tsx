@@ -16,6 +16,7 @@ import { VideoPlacementChoice } from "@/components/creative/VideoPlacementChoice
 import { AdRulesPanel } from "@/components/creative/AdRulesPanel";
 import { checkAd, hasBlocking, type RuleHit } from "@/lib/adRules";
 import { LeadDestinationChoice } from "@/components/campaign/LeadDestinationChoice";
+import { WizardAdCopyEditor } from "@/components/campaign/WizardAdCopyEditor";
 import { normalizeWhatsApp } from "@/lib/whatsapp";
 import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
 import { StudioAssetPicker } from "@/components/studio/StudioAssetPicker";
@@ -69,8 +70,11 @@ import {
   WIZARD_STEPS,
   WizardBrief,
   buildPack,
+  clearCopyEdits,
   defaultBrief,
   formatDisplayRange,
+  patchCopyEdit,
+  resolveVariantCopy,
   scheduleCheck,
   storageKey,
   suggestObjective,
@@ -812,7 +816,8 @@ function WizardEditor({
   }, [orgId, token]);
 
   const pack = useMemo(() => buildPack(brief), [brief]);
-  const preview = pack.variants.find((v) => v.id === selectedVariant) || pack.variants[0];
+  const generatedPreview = pack.variants.find((v) => v.id === selectedVariant) || pack.variants[0];
+  const preview = resolveVariantCopy(pack, brief, selectedVariant);
 
   function set<K extends keyof WizardBrief>(key: K, value: WizardBrief[K]) {
     setBrief((b) => ({ ...b, [key]: value }));
@@ -1249,7 +1254,14 @@ function WizardEditor({
     const metaBlocked = metaReady === "missing" || metaReady === "incomplete" || metaReady === "unreadable";
     const briefBlocked = step1Missing.length > 0;
     // WhatsApp texts are set in step 4; everything else the dealer types is in step 1.
-    const fixRule = (h: RuleHit) => editStep(h.field.startsWith("WhatsApp") ? 4 : 1);
+    const fixRule = (h: RuleHit) =>
+      editStep(
+        h.field.startsWith("WhatsApp")
+          ? 4
+          : /ad text|headline|description/i.test(h.field)
+            ? 5
+            : 1,
+      );
     const reelsOnly = creative.media?.kind === "video" && creative.placementMode === "reels";
     const editStep = (n: number) => {
       setLaunchProblem(null);
@@ -1564,6 +1576,19 @@ function WizardEditor({
                 ))}
               </div>
             </div>
+
+            <WizardAdCopyEditor
+              generated={generatedPreview}
+              shown={preview}
+              edits={brief.copyEdits?.[selectedVariant]}
+              onChange={(field, value) =>
+                set(
+                  "copyEdits",
+                  patchCopyEdit(brief, selectedVariant, field, value, generatedPreview[field]),
+                )
+              }
+              onReset={() => set("copyEdits", clearCopyEdits(brief, selectedVariant))}
+            />
           </div>
         </div>
       </div>
@@ -2451,6 +2476,19 @@ function WizardEditor({
                       ))}
                     </div>
                   </div>
+
+                  <WizardAdCopyEditor
+                    generated={generatedPreview}
+                    shown={preview}
+                    edits={brief.copyEdits?.[selectedVariant]}
+                    onChange={(field, value) =>
+                      set(
+                        "copyEdits",
+                        patchCopyEdit(brief, selectedVariant, field, value, generatedPreview[field]),
+                      )
+                    }
+                    onReset={() => set("copyEdits", clearCopyEdits(brief, selectedVariant))}
+                  />
                 </div>
               </div>
             </>

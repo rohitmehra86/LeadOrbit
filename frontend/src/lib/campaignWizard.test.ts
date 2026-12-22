@@ -6,6 +6,7 @@ import {
   HEADLINE_MAX,
   PROPERTY_TYPES,
   buildPack,
+  clearCopyEdits,
   defaultBrief,
   defaultWaGreeting,
   describeProperty,
@@ -14,6 +15,8 @@ import {
   formatDisplayRange,
   formatTime12,
   normalizeTone,
+  patchCopyEdit,
+  resolveVariantCopy,
   scheduleCheck,
 } from "./campaignWizard";
 
@@ -129,6 +132,23 @@ describe("ad copy", () => {
   it("fitText falls back, then cuts at a whole word", () => {
     expect(fitText(["a long headline that will not fit", "short"], 10)).toBe("short");
     expect(fitText(["Premium flats near the airport road"], 20)).toBe("Premium flats near");
+  });
+
+  it("starts from generated copy and keeps dealer edits per variant", () => {
+    const pack = buildPack(rich);
+    const generated = pack.variants[0];
+    expect(resolveVariantCopy(pack, defaultBrief(), "A").primaryText).toBe(generated.primaryText);
+
+    const edited = {
+      ...defaultBrief(),
+      copyEdits: patchCopyEdit(defaultBrief(), "A", "primaryText", "Custom Shimla caption", generated.primaryText),
+    };
+    expect(resolveVariantCopy(pack, edited, "A").primaryText).toBe("Custom Shimla caption");
+    expect(resolveVariantCopy(pack, edited, "A").headline).toBe(generated.headline);
+    expect(resolveVariantCopy(pack, edited, "B").primaryText).toBe(pack.variants[1].primaryText);
+
+    const reset = { ...edited, copyEdits: clearCopyEdits(edited, "A") };
+    expect(resolveVariantCopy(pack, reset, "A").primaryText).toBe(generated.primaryText);
   });
 });
 
