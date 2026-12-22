@@ -211,6 +211,7 @@ public class MetaLaunchService {
     if (input.get("housingSpecialAdCategory") != null) {
       plan.put("housingSpecialAdCategory", input.get("housingSpecialAdCategory"));
     }
+    MetaAudienceTargeting.copyOnto(plan, input);
     return plan;
   }
 
@@ -449,6 +450,13 @@ public class MetaLaunchService {
     campaignBody.put("is_adset_budget_sharing_enabled", "false");
     String campaignId = graph.createObject(act + "/campaigns", conn.accessToken(), campaignBody);
 
+    if (MetaAudienceTargeting.incomeLookupAllowed(
+        housingCategory, country, str(plan.get("incomeBracket"), "all"))) {
+      String incomeId = lookupIndiaIncomeId(conn.accessToken(), str(plan.get("incomeBracket"), "all"));
+      if (incomeId != null) {
+        plan.put("incomeTargetingId", incomeId);
+      }
+    }
     String baseTargeting = buildTargetingJson(plan, country, housingCategory);
     // WhatsApp ads: let Meta pick placements that support a WhatsApp button (naming whole
     // platforms could include positions Meta rejects for this destination). Reels only still applies.
@@ -991,8 +999,10 @@ public class MetaLaunchService {
   }
 
   /**
-   * Builds Meta targeting JSON. Housing category omits age/gender detailed targeting that Meta
-   * restricts. Custom radius locations from LeadOrbit adapter are included when approved.
+   * Builds Meta targeting JSON. Housing category omits age, gender and income targeting that Meta
+   * rejects with a hard error when HOUSING is selected. Custom radius locations from LeadOrbit
+   * adapter are included when approved. Non-housing campaigns send the saved age and gender, and
+   * income only when a verified India household-income id is already on the plan.
    */
   @SuppressWarnings("unchecked")
   public static String buildTargetingJson(
@@ -1035,11 +1045,37 @@ public class MetaLaunchService {
       geo.append(']');
     }
     geo.append('}');
-    // Housing: do not send age/gender demographic targeting that violates Special Ad Category rules.
+    // Housing: Meta rejects custom age, gender and demographic targeting (hard error 2909035)
+    // whenever special_ad_categories includes HOUSING. Keep the saved wizard choices off the payload.
     if (housingCategory) {
       return "{\"geo_locations\":" + geo + "}";
     }
-    return "{\"geo_locations\":" + geo + ",\"age_min\":18,\"age_max\":65}";
+    MetaAudienceTargeting.Choice choice = MetaAudienceTargeting.from(plan);
+    StringBuilder json = new StringBuilder("{\"geo_locations\":").append(geo);
+    json.append(",\"age_min\":").append(choice.ageMin());
+    json.append(",\"age_max\":").append(choice.ageMax());
+    if ("male".equals(choice.gender())) {
+      json.append(",\"genders\":[1]");
+    } else if ("female".equals(choice.gender())) {
+      json.append(",\"genders\":[2]");
+    }
+    String incomeId = str(plan.get("incomeTargetingId"), null);
+    if (incomeId != null && incomeId.matches("[0-9]{5,20}")) {
+      json.append(",\"income\":[{\"id\":\"").append(escapeJson(incomeId)).append("\"}]");
+    }
+    json.append('}');
+    return json.toString();
+  }
+
+  /** Looks up the India household-income id on this ad account. Missing options are skipped. */
+  private String lookupIndiaIncomeId(String accessToken, String incomeBracket) {
+    try {
+      List<Map<String, String>> options = graph.listIncomeTargeting(accessToken);
+      return MetaAudienceTargeting.resolveIncomeId(incomeBracket, options);
+    } catch (Exception e) {
+      log.warn("Income targeting lookup skipped: {}", e.getMessage());
+      return null;
+    }
   }
 
   static String guessCountry(String geo) {

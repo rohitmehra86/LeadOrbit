@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultAudienceDemographics, normalizeAudienceDemographics } from "./audienceTargeting";
 import {
   DEFAULT_WA_QUESTIONS,
   DESCRIPTION_MAX,
@@ -149,6 +150,22 @@ describe("ad copy", () => {
 
     const reset = { ...edited, copyEdits: clearCopyEdits(edited, "A") };
     expect(resolveVariantCopy(pack, reset, "A").primaryText).toBe(generated.primaryText);
+  });
+});
+
+describe("audience demographics on the brief", () => {
+  it("starts with every age, gender and income, and restores a saved choice", () => {
+    expect(defaultBrief()).toMatchObject(defaultAudienceDemographics());
+    expect(
+      normalizeAudienceDemographics({
+        ...defaultBrief(),
+        ageMin: 25,
+        ageMax: 40,
+        gender: "female",
+        incomeBracket: "in_top_10",
+      }),
+    ).toMatchObject({ ageMin: 25, ageMax: 40, gender: "female", incomeBracket: "in_top_10" });
+    expect(normalizeAudienceDemographics({ ...defaultBrief(), gender: "all" }).gender).toBe("all");
   });
 });
 

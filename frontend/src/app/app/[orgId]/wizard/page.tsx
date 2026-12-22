@@ -17,6 +17,11 @@ import { AdRulesPanel } from "@/components/creative/AdRulesPanel";
 import { checkAd, hasBlocking, type RuleHit } from "@/lib/adRules";
 import { LeadDestinationChoice } from "@/components/campaign/LeadDestinationChoice";
 import { WizardAdCopyEditor } from "@/components/campaign/WizardAdCopyEditor";
+import { WizardAudienceFields } from "@/components/campaign/WizardAudienceFields";
+import {
+  audienceDemographicsLine,
+  normalizeAudienceDemographics,
+} from "@/lib/audienceTargeting";
 import { normalizeWhatsApp } from "@/lib/whatsapp";
 import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
 import { StudioAssetPicker } from "@/components/studio/StudioAssetPicker";
@@ -218,7 +223,7 @@ const CREATIVE_OPTIONS: { mode: CreativeMode; title: string; body: string; avail
   {
     mode: "template",
     title: "Upload project photo or video",
-    body: "Recommended. We turn your photo into a ready ad, or your video into a Reel, with your text.",
+    body: "Recommended. We turn your photo into a ready ad with your text, or your video into a Reel.",
     available: true,
   },
   {
@@ -564,7 +569,8 @@ function WizardEditor({
     let next = defaultBrief();
     if (typeof d.briefJson === "string" && d.briefJson !== "{}") {
       try {
-        next = { ...next, ...(JSON.parse(d.briefJson) as WizardBrief) };
+        const parsed = JSON.parse(d.briefJson) as WizardBrief;
+        next = { ...next, ...parsed, ...normalizeAudienceDemographics(parsed) };
       } catch {
         /* ignore */
       }
@@ -599,7 +605,7 @@ function WizardEditor({
 
   /** Restores this tab's latest state (can be newer than the server copy between autosaves). */
   function applySession(s: SessionState) {
-    if (s.brief) setBrief({ ...defaultBrief(), ...s.brief });
+    if (s.brief) setBrief({ ...defaultBrief(), ...s.brief, ...normalizeAudienceDemographics(s.brief) });
     applyCreativeJson(JSON.stringify({ creative: s.creative, variant: s.variant }));
     if (s.step) setStep(Math.min(5, Math.max(1, s.step)));
     if (s.draftId) {
@@ -1288,6 +1294,11 @@ function WizardEditor({
       { label: "Property", value: brief.project, step: 1 },
       { label: "Objective", value: brief.goal, step: 2 },
       { label: "Audience", value: audienceText, step: 3 },
+      {
+        label: "Who to target",
+        value: `${audienceDemographicsLine(brief)}\nSaved on this draft. Meta Housing ads receive the map areas only.`,
+        step: 3,
+      },
       {
         label: "Budget",
         value: `₹${brief.budget.toLocaleString("en-IN")} ${brief.budgetType === "lifetime" ? "total (lifetime)" : "per day"}`,
@@ -2086,6 +2097,18 @@ function WizardEditor({
                 cityHint={brief.city || "your area"}
                 saveStatus={audienceSaveStatus}
               />
+              <WizardAudienceFields
+                value={normalizeAudienceDemographics(brief)}
+                onChange={(next) =>
+                  setBrief((b) => ({
+                    ...b,
+                    ageMin: next.ageMin,
+                    ageMax: next.ageMax,
+                    gender: next.gender,
+                    incomeBracket: next.incomeBracket,
+                  }))
+                }
+              />
             </>
           ) : null}
 
@@ -2346,10 +2369,6 @@ function WizardEditor({
                       token={token}
                       propertyId={brief.propertyId || undefined}
                       brief={brief}
-                      headline={preview.headline}
-                      copyName={`your “${preview.tag}” ad text`}
-                      edits={creative.imageText}
-                      onEditsChange={(e) => setCreative((c) => ({ ...c, imageText: e }))}
                       attachedUrl={
                         creative.media?.kind === "video" && mediaUrls?.id === creative.media.mediaId
                           ? mediaUrls.url
@@ -2590,6 +2609,7 @@ function WizardEditor({
                   ? `${regions.length} mapped region(s)`
                   : "No location yet (pick one in step 3)"}
               </p>
+              <p className="text-xs text-ink-mute">{audienceDemographicsLine(brief)}</p>
             </div>
             <div className="rounded-xl bg-mist/70 p-3">
               <p className="text-xs font-bold uppercase tracking-wide text-ink-mute">

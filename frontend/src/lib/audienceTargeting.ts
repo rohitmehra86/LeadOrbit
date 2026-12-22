@@ -1,0 +1,80 @@
+/** Who the campaign should reach, besides the map areas. Saved on the wizard draft. */
+
+export const AUDIENCE_AGE_MIN = 18;
+export const AUDIENCE_AGE_MAX = 65;
+
+export type AudienceGender = "all" | "male" | "female";
+
+/** Meta household-income bands shown for India. Labels match Ads Manager, not rupee salaries. */
+export type IncomeBracket =
+  | "all"
+  | "in_top_10"
+  | "in_11_20"
+  | "in_21_30"
+  | "in_31_40"
+  | "in_41_50"
+  | "in_lower_50";
+
+export const AUDIENCE_GENDERS: { id: AudienceGender; label: string }[] = [
+  { id: "all", label: "All genders" },
+  { id: "male", label: "Men" },
+  { id: "female", label: "Women" },
+];
+
+export const INCOME_BRACKETS: { id: IncomeBracket; label: string }[] = [
+  { id: "all", label: "All income levels" },
+  { id: "in_top_10", label: "Household income (India): Top 10%" },
+  { id: "in_11_20", label: "Household income (India): 11–20%" },
+  { id: "in_21_30", label: "Household income (India): 21–30%" },
+  { id: "in_31_40", label: "Household income (India): 31–40%" },
+  { id: "in_41_50", label: "Household income (India): 41–50%" },
+  { id: "in_lower_50", label: "Household income (India): Lower than 50%" },
+];
+
+export const HOUSING_TARGETING_NOTE =
+  "This real-estate campaign uses Meta's Housing special ad category. Meta then requires ages 18–65+, all genders, and no income targeting. Your choices are saved on the draft. Publish sends the map areas only.";
+
+export type AudienceDemographics = {
+  ageMin: number;
+  ageMax: number;
+  gender: AudienceGender;
+  incomeBracket: IncomeBracket;
+};
+
+export function defaultAudienceDemographics(): AudienceDemographics {
+  return { ageMin: AUDIENCE_AGE_MIN, ageMax: AUDIENCE_AGE_MAX, gender: "all", incomeBracket: "all" };
+}
+
+function clampAge(n: unknown, fallback: number): number {
+  const v = typeof n === "number" ? n : Number(n);
+  if (!Number.isFinite(v)) return fallback;
+  return Math.min(AUDIENCE_AGE_MAX, Math.max(AUDIENCE_AGE_MIN, Math.round(v)));
+}
+
+export function normalizeAudienceDemographics(raw: Partial<AudienceDemographics> | null | undefined): AudienceDemographics {
+  const base = defaultAudienceDemographics();
+  const ageMin = clampAge(raw?.ageMin, base.ageMin);
+  const ageMax = clampAge(raw?.ageMax, base.ageMax);
+  const gender = AUDIENCE_GENDERS.some((g) => g.id === raw?.gender) ? (raw!.gender as AudienceGender) : base.gender;
+  const incomeBracket = INCOME_BRACKETS.some((b) => b.id === raw?.incomeBracket)
+    ? (raw!.incomeBracket as IncomeBracket)
+    : base.incomeBracket;
+  return {
+    ageMin: Math.min(ageMin, ageMax),
+    ageMax: Math.max(ageMin, ageMax),
+    gender,
+    incomeBracket,
+  };
+}
+
+export function audienceDemographicsLine(d: AudienceDemographics): string {
+  const n = normalizeAudienceDemographics(d);
+  const gender = AUDIENCE_GENDERS.find((g) => g.id === n.gender)?.label || "All genders";
+  const income = INCOME_BRACKETS.find((b) => b.id === n.incomeBracket)?.label || "All income levels";
+  return `Ages ${n.ageMin}–${n.ageMax} · ${gender} · ${income}`;
+}
+
+/** Image creatives keep the designed text layover. Videos do not. */
+export function creativeUsesTextOverlay(kind: "image" | "video"): boolean {
+  return kind === "image";
+}

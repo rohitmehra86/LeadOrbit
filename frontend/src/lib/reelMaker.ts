@@ -6,7 +6,7 @@
  * - Sideways or square videos are shown whole over a soft blurred copy (see drawReelFrame).
  * - The user picks a start and a length (Meta recommends 15–60 seconds), and can drop the
  *   original sound (licensed music isn't allowed in Reels ads).
- * - Our text is drawn on every frame by the caller's `draw` function.
+ * - The caller's `draw` function paints each frame. Video export does not add the image text layover.
  *
  * Uses Mediabunny (WebCodecs). It is loaded only when needed, so pages that never make a Reel
  * don't download it.

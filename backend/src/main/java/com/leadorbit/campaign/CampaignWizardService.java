@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.billing.QuotaService;
 import com.leadorbit.media.StudioWizardBridge;
 import com.leadorbit.meta.CreativeTemplates;
+import com.leadorbit.meta.MetaAudienceTargeting;
 import com.leadorbit.meta.MetaLaunchService;
 import com.leadorbit.meta.MetaTargetingAdapter;
 import com.leadorbit.security.OrgAccessService;
@@ -859,6 +860,7 @@ public class CampaignWizardService {
       draft.put("metaTargeting", targeting);
       draft.put("specialAdCategories", List.of("HOUSING"));
     }
+    MetaAudienceTargeting.copyOnto(draft, brief);
 
     Map<String, Object> plan = launch.prepare(orgId, draft);
     plan.put("wizardVariantId", chosen.get("id"));

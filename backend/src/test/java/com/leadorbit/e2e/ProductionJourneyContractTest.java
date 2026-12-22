@@ -17,9 +17,45 @@ class ProductionJourneyContractTest {
 
   @Test
   void journey08_metaCampaignStartsPausedAndHousing() {
-    String targeting = MetaLaunchService.buildTargetingJson(Map.of(), "IN", true);
+    String targeting =
+        MetaLaunchService.buildTargetingJson(
+            Map.of("ageMin", 25, "ageMax", 40, "gender", "female", "incomeBracket", "in_top_10"),
+            "IN",
+            true);
     assertTrue(targeting.contains("geo_locations"));
     assertFalse(targeting.contains("age_min"), "HOUSING must omit age targeting");
+    assertFalse(targeting.contains("genders"), "HOUSING must omit gender targeting");
+    assertFalse(targeting.contains("income"), "HOUSING must omit income targeting");
+  }
+
+  @Test
+  void journey08b_nonHousingMaySendSavedDemographics() {
+    String targeting =
+        MetaLaunchService.buildTargetingJson(
+            Map.of(
+                "ageMin",
+                25,
+                "ageMax",
+                40,
+                "gender",
+                "female",
+                "incomeTargetingId",
+                "609998887776665"),
+            "IN",
+            false);
+    assertTrue(targeting.contains("\"age_min\":25"));
+    assertTrue(targeting.contains("\"age_max\":40"));
+    assertTrue(targeting.contains("\"genders\":[2]"));
+    assertTrue(targeting.contains("609998887776665"));
+  }
+
+  @Test
+  void journey08c_allGendersOmitsGenderRestriction() {
+    String targeting =
+        MetaLaunchService.buildTargetingJson(
+            Map.of("ageMin", 18, "ageMax", 65, "gender", "all"), "IN", false);
+    assertTrue(targeting.contains("\"age_min\":18"));
+    assertFalse(targeting.contains("genders"), "All genders must omit the genders field");
   }
 
   @Test
