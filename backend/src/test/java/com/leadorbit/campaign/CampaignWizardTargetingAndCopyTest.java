@@ -88,6 +88,7 @@ class CampaignWizardTargetingAndCopyTest {
     brief.put("ageMax", 48);
     brief.put("gender", "male");
     brief.put("incomeBracket", "in_top_10");
+    brief.put("detailedTargeting", List.of(Map.of("id", "6003139266461", "name", "Property")));
     brief.put(
         "copyEdits",
         Map.of("A", Map.of("primaryText", "Edited Chirag caption", "headline", "Homes in Shimla")));
@@ -117,6 +118,8 @@ class CampaignWizardTargetingAndCopyTest {
     assertThat(draft.get("incomeBracket")).isEqualTo("in_top_10");
     assertThat(targetingJson).contains("\"age_min\":28").contains("\"age_max\":48");
     assertThat(targetingJson).contains("\"user_age_unknown\":false");
+    assertThat(draft.get("detailedTargeting")).isEqualTo(List.of(Map.of("id", "6003139266461", "name", "Property")));
+    assertThat(targetingJson).contains("\"id\":\"6003139266461\"").contains("Property");
     assertThat(targetingJson).doesNotContain("genders").doesNotContain("income");
   }
 

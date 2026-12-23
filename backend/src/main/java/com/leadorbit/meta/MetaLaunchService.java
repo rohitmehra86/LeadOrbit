@@ -1074,8 +1074,49 @@ public class MetaLaunchService {
         json.append(",\"income\":[{\"id\":\"").append(escapeJson(incomeId)).append("\"}]");
       }
     }
+    List<Map<String, String>> interests = MetaAudienceTargeting.interests(plan);
+    if (MetaAudienceTargeting.detailedTargetingAllowed(housingCategory, country) && !interests.isEmpty()) {
+      json.append(",\"flexible_spec\":[{\"interests\":[");
+      for (int i = 0; i < interests.size(); i++) {
+        if (i > 0) {
+          json.append(',');
+        }
+        Map<String, String> interest = interests.get(i);
+        json.append("{\"id\":\"")
+            .append(escapeJson(interest.get("id")))
+            .append("\",\"name\":\"")
+            .append(escapeJson(interest.get("name")))
+            .append("\"}");
+      }
+      json.append("]}]");
+    }
     json.append('}');
     return json.toString();
+  }
+
+  /** Interest ids Meta stored on the ad set, from flexible_spec or the older interests field. */
+  static java.util.Set<String> storedInterestIds(JsonNode targeting) {
+    java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+    if (targeting == null) {
+      return ids;
+    }
+    collectInterestIds(targeting.path("interests"), ids);
+    for (JsonNode spec : targeting.path("flexible_spec")) {
+      collectInterestIds(spec.path("interests"), ids);
+    }
+    return ids;
+  }
+
+  private static void collectInterestIds(JsonNode interests, java.util.Set<String> ids) {
+    if (interests == null || !interests.isArray()) {
+      return;
+    }
+    for (JsonNode item : interests) {
+      String id = item.isObject() ? item.path("id").asText("") : item.asText("");
+      if (id.matches("[0-9]{1,25}")) {
+        ids.add(id);
+      }
+    }
   }
 
   /**
@@ -1098,11 +1139,11 @@ public class MetaLaunchService {
     } catch (Exception first) {
       if (!housingCategory
           || !"IN".equalsIgnoreCase(country)
-          || !MetaAudienceTargeting.customAgeRejected(first.getMessage())) {
+          || !MetaAudienceTargeting.housingAudienceRejected(first.getMessage())) {
         throw first;
       }
       log.warn(
-          "Meta rejected custom age on Housing campaign {}; retrying with India audience opt-out: {}",
+          "Meta rejected a Housing audience choice on campaign {}; retrying with India audience opt-out: {}",
           campaignId,
           first.getMessage());
       plan.put("housingAgeRejectMessage", first.getMessage());
@@ -1112,7 +1153,7 @@ public class MetaLaunchService {
         return graph.createObject(act + "/adsets", accessToken, adsetBody);
       } catch (Exception retry) {
         throw new IllegalStateException(
-            "Meta did not accept the saved age. First response: "
+            "Meta did not accept the saved audience. First response: "
                 + first.getMessage()
                 + " Retry response: "
                 + retry.getMessage(),
@@ -1152,7 +1193,15 @@ public class MetaLaunchService {
         MetaAudienceTargeting.narrowedAge(choice)
             && targeting.has("user_age_unknown")
             && targeting.path("user_age_unknown").asBoolean(false);
-    if (!ageMismatch && !unknownMismatch) {
+    List<Map<String, String>> interests = MetaAudienceTargeting.interests(plan);
+    boolean interestsSent =
+        MetaAudienceTargeting.detailedTargetingAllowed(housingCategory, country) || optedOut;
+    java.util.Set<String> storedInterests = storedInterestIds(targeting);
+    final java.util.Set<String> firstStoredInterests = storedInterests;
+    boolean interestMismatch =
+        interestsSent
+            && interests.stream().anyMatch(interest -> !firstStoredInterests.contains(interest.get("id")));
+    if (!ageMismatch && !unknownMismatch && !interestMismatch) {
       return;
     }
     if ("IN".equalsIgnoreCase(country) && housingCategory && !optedOut) {
@@ -1167,6 +1216,16 @@ public class MetaLaunchService {
       if (MetaAudienceTargeting.narrowedAge(choice)) {
         updated.put("user_age_unknown", false);
       }
+      if (!interests.isEmpty()) {
+        var specs = updated.putArray("flexible_spec");
+        var spec = specs.addObject();
+        var arr = spec.putArray("interests");
+        for (Map<String, String> interest : interests) {
+          var row = arr.addObject();
+          row.put("id", interest.get("id"));
+          row.put("name", interest.get("name"));
+        }
+      }
       graph.updateObject(adsetId, accessToken, Map.of("targeting", updated.toString()));
       targeting = graph.getObject(adsetId, accessToken, "targeting").path("targeting");
       storedMin = targeting.path("age_min").asInt(MetaAudienceTargeting.AGE_MIN);
@@ -1176,10 +1235,21 @@ public class MetaLaunchService {
           MetaAudienceTargeting.narrowedAge(choice)
               && targeting.has("user_age_unknown")
               && targeting.path("user_age_unknown").asBoolean(false);
-      if (!ageMismatch && !unknownMismatch) {
+      storedInterests = storedInterestIds(targeting);
+      final java.util.Set<String> retryStoredInterests = storedInterests;
+      interestMismatch =
+          interests.stream().anyMatch(interest -> !retryStoredInterests.contains(interest.get("id")));
+      if (!ageMismatch && !unknownMismatch && !interestMismatch) {
         return;
       }
     }
+    final JsonNode storedTargeting = targeting;
+    String missingInterests =
+        interests.stream()
+            .filter(interest -> !storedInterestIds(storedTargeting).contains(interest.get("id")))
+            .map(interest -> interest.get("name"))
+            .reduce((a, b) -> a + ", " + b)
+            .orElse("");
     throw new IllegalStateException(
         "Meta stored minimum age "
             + storedMin
@@ -1188,6 +1258,7 @@ public class MetaLaunchService {
             + (targeting.has("user_age_unknown")
                 ? ", user_age_unknown=" + targeting.path("user_age_unknown").asBoolean()
                 : ", user_age_unknown missing")
+            + (missingInterests.isBlank() ? "" : ". Meta did not keep interests: " + missingInterests)
             + ". The saved choice "
             + choice.ageMin()
             + " to "

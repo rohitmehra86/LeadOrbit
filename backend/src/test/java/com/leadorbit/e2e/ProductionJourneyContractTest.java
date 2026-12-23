@@ -34,9 +34,38 @@ class ProductionJourneyContractTest {
   void journey08d_usHousingOmitsCustomAge() {
     String targeting =
         MetaLaunchService.buildTargetingJson(
-            Map.of("ageMin", 35, "ageMax", 65, "gender", "all"), "US", true);
+            Map.of(
+                "ageMin",
+                35,
+                "ageMax",
+                65,
+                "gender",
+                "all",
+                "detailedTargeting",
+                List.of(Map.of("id", "6003139266461", "name", "Property"))),
+            "US",
+            true);
     assertFalse(targeting.contains("age_min"), "US Housing must not send a custom age");
     assertFalse(targeting.contains("user_age_unknown"));
+    assertFalse(targeting.contains("flexible_spec"), "US Housing must not send detailed targeting");
+  }
+
+  @Test
+  void journey08e_indiaHousingSendsSavedInterests() {
+    String targeting =
+        MetaLaunchService.buildTargetingJson(
+            Map.of(
+                "ageMin",
+                35,
+                "ageMax",
+                65,
+                "detailedTargeting",
+                List.of(Map.of("id", "6003139266461", "name", "Property"))),
+            "IN",
+            true);
+    assertTrue(targeting.contains("\"flexible_spec\""));
+    assertTrue(targeting.contains("\"id\":\"6003139266461\""));
+    assertTrue(targeting.contains("\"name\":\"Property\""));
   }
 
   @Test

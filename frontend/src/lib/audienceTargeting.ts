@@ -34,15 +34,48 @@ export const INCOME_BRACKETS: { id: IncomeBracket; label: string }[] = [
 export const HOUSING_TARGETING_NOTE =
   "Publish sends the selected age to Meta. A range other than 18–65+ also turns off including people of unknown age on WhatsApp. Gender and income stay saved on the draft. Housing ads still do not send custom gender or income targeting.";
 
+export type DetailedInterest = {
+  id: string;
+  name: string;
+  path?: string[];
+};
+
+export const DETAILED_TARGETING_NOTE =
+  "Filtering will happen: the ad is shown to people who match these interests, and Meta applies that filter.";
+
 export type AudienceDemographics = {
   ageMin: number;
   ageMax: number;
   gender: AudienceGender;
   incomeBracket: IncomeBracket;
+  detailedTargeting: DetailedInterest[];
 };
 
 export function defaultAudienceDemographics(): AudienceDemographics {
-  return { ageMin: AUDIENCE_AGE_MIN, ageMax: AUDIENCE_AGE_MAX, gender: "all", incomeBracket: "all" };
+  return {
+    ageMin: AUDIENCE_AGE_MIN,
+    ageMax: AUDIENCE_AGE_MAX,
+    gender: "all",
+    incomeBracket: "all",
+    detailedTargeting: [],
+  };
+}
+
+export function normalizeDetailedTargeting(raw: unknown): DetailedInterest[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DetailedInterest[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= 25 || !item || typeof item !== "object") continue;
+    const row = item as { id?: unknown; name?: unknown; path?: unknown };
+    const id = String(row.id ?? "").trim();
+    const name = String(row.name ?? "").trim();
+    if (!/^[0-9]{1,25}$/.test(id) || !name || seen.has(id)) continue;
+    seen.add(id);
+    const path = Array.isArray(row.path) ? row.path.map((p) => String(p)).filter(Boolean) : undefined;
+    out.push(path?.length ? { id, name, path } : { id, name });
+  }
+  return out;
 }
 
 function clampAge(n: unknown, fallback: number): number {
@@ -51,7 +84,9 @@ function clampAge(n: unknown, fallback: number): number {
   return Math.min(AUDIENCE_AGE_MAX, Math.max(AUDIENCE_AGE_MIN, Math.round(v)));
 }
 
-export function normalizeAudienceDemographics(raw: Partial<AudienceDemographics> | null | undefined): AudienceDemographics {
+export function normalizeAudienceDemographics(
+  raw: (Partial<AudienceDemographics> & { detailedTargeting?: unknown }) | null | undefined,
+): AudienceDemographics {
   const base = defaultAudienceDemographics();
   const ageMin = clampAge(raw?.ageMin, base.ageMin);
   const ageMax = clampAge(raw?.ageMax, base.ageMax);
@@ -64,14 +99,16 @@ export function normalizeAudienceDemographics(raw: Partial<AudienceDemographics>
     ageMax: Math.max(ageMin, ageMax),
     gender,
     incomeBracket,
+    detailedTargeting: normalizeDetailedTargeting(raw?.detailedTargeting),
   };
 }
 
-export function audienceDemographicsLine(d: AudienceDemographics): string {
+export function audienceDemographicsLine(d: Partial<AudienceDemographics> & { detailedTargeting?: unknown }): string {
   const n = normalizeAudienceDemographics(d);
   const gender = AUDIENCE_GENDERS.find((g) => g.id === n.gender)?.label || "All genders";
   const income = INCOME_BRACKETS.find((b) => b.id === n.incomeBracket)?.label || "All income levels";
-  return `Ages ${n.ageMin}–${n.ageMax} · ${gender} · ${income}`;
+  const interests = n.detailedTargeting.map((item) => item.name).join(", ");
+  return `Ages ${n.ageMin}–${n.ageMax} · ${gender} · ${income}${interests ? ` · Interests: ${interests}` : ""}`;
 }
 
 /** Image creatives keep the designed text layover. Videos do not. */

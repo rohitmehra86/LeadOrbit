@@ -2,6 +2,7 @@ package com.leadorbit.meta;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,25 @@ class MetaAudienceTargetingTest {
     assertThat(json).contains("\"age_min\":35").contains("\"age_max\":65");
     assertThat(json).contains("\"user_age_unknown\":false");
     assertThat(json).doesNotContain("genders").doesNotContain("income");
+  }
+
+  @Test
+  void savedInterestsAreKeptAndInvalidRowsDropped() {
+    var saved =
+        MetaAudienceTargeting.interests(
+            Map.of(
+                "detailedTargeting",
+                List.of(
+                    Map.of("id", "6003139266461", "name", "Property"),
+                    Map.of("id", "nope", "name", "Bad"),
+                    Map.of("id", "6003139266461", "name", "Property again"))));
+    assertThat(saved).containsExactly(Map.of("id", "6003139266461", "name", "Property"));
+    assertThat(MetaAudienceTargeting.detailedTargetingAllowed(true, "IN")).isTrue();
+    assertThat(MetaAudienceTargeting.detailedTargetingAllowed(true, "US")).isFalse();
+    assertThat(
+            MetaAudienceTargeting.housingAudienceRejected(
+                "Meta act_1/adsets: Detailed Targeting Selection Not Available (code=100 subcode=2909035)"))
+        .isTrue();
   }
 
   @Test
@@ -85,5 +105,28 @@ class MetaAudienceTargetingTest {
     assertThat(c.ageMax()).isEqualTo(65);
     assertThat(c.gender()).isEqualTo("all");
     assertThat(c.incomeBracket()).isEqualTo("all");
+  }
+
+  @Test
+  void interestSearchRowsKeepMetaIdsAndStoredAdSetIdsAreReadBack() throws Exception {
+    var root =
+        new ObjectMapper()
+            .readTree(
+                """
+                {"data":[
+                  {"id":"6003139266461","name":"Property","path":["Interests","Real estate"],
+                   "audience_size_lower_bound":44403,"audience_size_upper_bound":52219},
+                  {"id":"bad","name":"Skip"}
+                ]}
+                """);
+    var rows = MetaGraphClient.interestRows(root);
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get("id")).isEqualTo("6003139266461");
+    assertThat(rows.get(0).get("name")).isEqualTo("Property");
+    var stored =
+        new ObjectMapper()
+            .readTree(
+                "{\"flexible_spec\":[{\"interests\":[{\"id\":\"6003139266461\",\"name\":\"Property\"}]}]}");
+    assertThat(MetaLaunchService.storedInterestIds(stored)).containsExactly("6003139266461");
   }
 }

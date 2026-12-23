@@ -163,8 +163,15 @@ describe("audience demographics on the brief", () => {
         ageMax: 40,
         gender: "female",
         incomeBracket: "in_top_10",
+        detailedTargeting: [{ id: "6003139266461", name: "Property" }],
       }),
-    ).toMatchObject({ ageMin: 25, ageMax: 40, gender: "female", incomeBracket: "in_top_10" });
+    ).toMatchObject({
+      ageMin: 25,
+      ageMax: 40,
+      gender: "female",
+      incomeBracket: "in_top_10",
+      detailedTargeting: [{ id: "6003139266461", name: "Property" }],
+    });
     expect(normalizeAudienceDemographics({ ...defaultBrief(), gender: "all" }).gender).toBe("all");
   });
 });

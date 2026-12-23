@@ -1296,7 +1296,7 @@ function WizardEditor({
       { label: "Audience", value: audienceText, step: 3 },
       {
         label: "Who to target",
-        value: `${audienceDemographicsLine(brief)}\nPublish sends this age to Meta. A range other than 18–65+ also excludes people of unknown age on WhatsApp.`,
+        value: `${audienceDemographicsLine(brief)}\nPublish sends this age to Meta. A range other than 18–65+ also excludes people of unknown age on WhatsApp. Selected interests filter who sees the ad, and Meta applies that filter.`,
         step: 3,
       },
       {
@@ -2098,6 +2098,8 @@ function WizardEditor({
                 saveStatus={audienceSaveStatus}
               />
               <WizardAudienceFields
+                orgId={orgId}
+                token={token}
                 value={normalizeAudienceDemographics(brief)}
                 onChange={(next) =>
                   setBrief((b) => ({
@@ -2106,6 +2108,7 @@ function WizardEditor({
                     ageMax: next.ageMax,
                     gender: next.gender,
                     incomeBracket: next.incomeBracket,
+                    detailedTargeting: next.detailedTargeting,
                   }))
                 }
               />

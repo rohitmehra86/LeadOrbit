@@ -58,6 +58,55 @@ public final class MetaAudienceTargeting {
     dest.put("ageMax", c.ageMax());
     dest.put("gender", c.gender());
     dest.put("incomeBracket", c.incomeBracket());
+    dest.put("detailedTargeting", interests(src));
+  }
+
+  /**
+   * Detailed-targeting interests saved on the draft. Each item needs a numeric Meta id and a name.
+   * Invalid rows are dropped. At most 25 interests are kept.
+   */
+  public static List<Map<String, String>> interests(Map<String, Object> src) {
+    List<Map<String, String>> out = new java.util.ArrayList<>();
+    if (src == null || !(src.get("detailedTargeting") instanceof List<?> list)) {
+      return out;
+    }
+    java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+    for (Object item : list) {
+      if (out.size() >= 25 || !(item instanceof Map<?, ?> row)) {
+        continue;
+      }
+      String id = row.get("id") == null ? "" : String.valueOf(row.get("id")).trim();
+      String name = row.get("name") == null ? "" : String.valueOf(row.get("name")).trim();
+      if (!id.matches("[0-9]{1,25}") || name.isBlank() || !seen.add(id)) {
+        continue;
+      }
+      Map<String, String> saved = new LinkedHashMap<>();
+      saved.put("id", id);
+      saved.put("name", name.length() > 120 ? name.substring(0, 120) : name);
+      out.add(saved);
+    }
+    return out;
+  }
+
+  /**
+   * Detailed targeting follows the same Housing geography as custom age. India audiences can
+   * receive interests. United States, Canada, and Europe Housing audiences cannot.
+   */
+  public static boolean detailedTargetingAllowed(boolean housingCategory, String country) {
+    return customAgeAllowed(housingCategory, country);
+  }
+
+  /** True when Meta refused a Housing audience field, including custom age or detailed targeting. */
+  public static boolean housingAudienceRejected(String message) {
+    if (customAgeRejected(message)) {
+      return true;
+    }
+    if (message == null || message.isBlank()) {
+      return false;
+    }
+    String lower = message.toLowerCase(Locale.ROOT);
+    return lower.contains("detailed targeting")
+        || lower.contains("interest selection is not available");
   }
 
   /** Housing campaigns must not send gender or income; Meta rejects those fields where restricted. */

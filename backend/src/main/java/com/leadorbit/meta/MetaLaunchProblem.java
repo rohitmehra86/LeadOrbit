@@ -84,7 +84,9 @@ public class MetaLaunchProblem extends RuntimeException {
               : "Meta couldn't create the Instant Form. " + metaText;
     } else if (lower.contains("custom age")
         || lower.contains("2909035")
-        || lower.contains("was not applied to the ad set")) {
+        || lower.contains("was not applied to the ad set")
+        || lower.contains("did not keep interests")
+        || lower.contains("detailed targeting")) {
       fix = "audience";
       message =
           fromMeta
