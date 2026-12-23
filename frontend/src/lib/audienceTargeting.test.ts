@@ -8,6 +8,7 @@ import {
   defaultAudienceDemographics,
   normalizeAudienceDemographics,
   normalizeDetailedTargeting,
+  whoToTargetReviewNote,
 } from "./audienceTargeting";
 
 describe("audience demographics", () => {
@@ -81,6 +82,14 @@ describe("audience demographics", () => {
   it("says Meta filters the ad to people who match the chosen interests", () => {
     expect(DETAILED_TARGETING_NOTE).toContain("Filtering will happen");
     expect(DETAILED_TARGETING_NOTE).toContain("Meta applies that filter");
+    expect(whoToTargetReviewNote({ ageMin: 35, ageMax: 65 })).not.toContain("Selected interests");
+    expect(
+      whoToTargetReviewNote({
+        ageMin: 35,
+        ageMax: 65,
+        detailedTargeting: [{ id: "6003139266461", name: "Property" }],
+      }),
+    ).toContain("Selected interests filter who sees the ad");
   });
 });
 

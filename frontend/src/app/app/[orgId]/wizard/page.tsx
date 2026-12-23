@@ -21,6 +21,7 @@ import { WizardAudienceFields } from "@/components/campaign/WizardAudienceFields
 import {
   audienceDemographicsLine,
   normalizeAudienceDemographics,
+  whoToTargetReviewNote,
 } from "@/lib/audienceTargeting";
 import { normalizeWhatsApp } from "@/lib/whatsapp";
 import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
@@ -1296,7 +1297,7 @@ function WizardEditor({
       { label: "Audience", value: audienceText, step: 3 },
       {
         label: "Who to target",
-        value: `${audienceDemographicsLine(brief)}\nPublish sends this age to Meta. A range other than 18–65+ also excludes people of unknown age on WhatsApp. Selected interests filter who sees the ad, and Meta applies that filter.`,
+        value: `${audienceDemographicsLine(brief)}\n${whoToTargetReviewNote(brief)}`,
         step: 3,
       },
       {

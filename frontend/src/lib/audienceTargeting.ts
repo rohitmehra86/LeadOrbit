@@ -111,6 +111,15 @@ export function audienceDemographicsLine(d: Partial<AudienceDemographics> & { de
   return `Ages ${n.ageMin}–${n.ageMax} · ${gender} · ${income}${interests ? ` · Interests: ${interests}` : ""}`;
 }
 
+/** Review copy under the saved audience. Interest filtering is mentioned only when interests were chosen. */
+export function whoToTargetReviewNote(d: Partial<AudienceDemographics> & { detailedTargeting?: unknown }): string {
+  const age =
+    "Publish sends this age to Meta. A range other than 18–65+ also excludes people of unknown age on WhatsApp.";
+  return normalizeAudienceDemographics(d).detailedTargeting.length
+    ? `${age} Selected interests filter who sees the ad, and Meta applies that filter.`
+    : age;
+}
+
 /** Image creatives keep the designed text layover. Videos do not. */
 export function creativeUsesTextOverlay(kind: "image" | "video"): boolean {
   return kind === "image";
