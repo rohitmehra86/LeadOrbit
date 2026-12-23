@@ -101,7 +101,8 @@ public class CampaignOverviewService {
     JsonNode adset = ad.path("adset");
     JsonNode targeting = adset.path("targeting");
     JsonNode insight = insightRow(ad);
-    double spend = insight.path("spend").asDouble(0);
+    Double reportedSpend = decimalField(insight, "spend");
+    double spend = reportedSpend == null ? 0 : reportedSpend;
     String endRaw = textOrNull(adset.path("end_time"));
     Instant end = null;
     try {
@@ -134,7 +135,7 @@ public class CampaignOverviewService {
     }
     s.put("areaCount", radii.size());
     s.put("radiusKm", radii.isEmpty() ? null : radii.get(0));
-    s.put("spend", insight.isMissingNode() ? null : spend);
+    s.put("spend", reportedSpend);
     s.put("impressions", insight.isMissingNode() ? null : insight.path("impressions").asLong(0));
     s.put("reach", insight.isMissingNode() ? null : insight.path("reach").asLong(0));
     putListingMetrics(s, adset, insight);

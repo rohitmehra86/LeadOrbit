@@ -35,9 +35,22 @@ class MetaPerformanceServiceTest {
   }
 
   @Test
-  void noDeliveryReadsAsZeros() {
+  void noDeliveryLeavesSpendUnknown() {
     Map<String, Object> s = MetaPerformanceService.stats(JSON.missingNode());
-    assertThat(s).containsEntry("impressions", 0L).containsEntry("spend", 0.0).containsEntry("metaLeads", 0L);
+    assertThat(s).containsEntry("impressions", 0L).containsEntry("spend", null).containsEntry("metaLeads", 0L);
+  }
+
+  @Test
+  void readsMetaSpendAndDoesNotInventItFromCpmOrBudget() throws Exception {
+    JsonNode reported =
+        JSON.readTree("{\"impressions\":\"190\",\"spend\":\"26.27\",\"cpm\":\"138.26\"}");
+    assertThat(MetaPerformanceService.stats(reported)).containsEntry("spend", 26.27);
+
+    JsonNode zero = JSON.readTree("{\"impressions\":\"190\",\"spend\":\"0\"}");
+    assertThat(MetaPerformanceService.stats(zero)).containsEntry("spend", 0.0);
+
+    JsonNode missingSpend = JSON.readTree("{\"impressions\":\"190\",\"cpm\":\"138.26\"}");
+    assertThat(MetaPerformanceService.stats(missingSpend)).containsEntry("spend", null);
   }
 
   @Test

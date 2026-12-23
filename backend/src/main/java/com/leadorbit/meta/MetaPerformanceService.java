@@ -193,19 +193,31 @@ public class MetaPerformanceService {
 
   static final String INSIGHTS_WARNING = "Results couldn't be read from Meta right now. Try Refresh.";
 
-  /** One insights row → plain numbers. A missing row (no delivery yet) reads as zeros. */
+  /**
+   * One insights row → plain numbers. Spend is Meta's insights {@code spend} only. A missing row or
+   * a missing spend field stays null so the screen can show — instead of inventing ₹0 or a budget.
+   */
   static Map<String, Object> stats(JsonNode row) {
     Map<String, Object> s = new LinkedHashMap<>();
     s.put("impressions", row.path("impressions").asLong(0));
     s.put("reach", row.path("reach").asLong(0));
     s.put("frequency", round2(row.path("frequency").asDouble(0)));
-    s.put("spend", round2(row.path("spend").asDouble(0)));
+    s.put("spend", spendField(row));
     s.put("clicks", row.path("inline_link_clicks").asLong(0));
     s.put("ctr", round2(row.path("inline_link_click_ctr").asDouble(0)));
     s.put("cpm", round2(row.path("cpm").asDouble(0)));
     s.put("metaLeads", maxAction(row.path("actions"), LEAD_ACTIONS));
     s.put("chats", maxAction(row.path("actions"), CHAT_ACTIONS));
     return s;
+  }
+
+  /** Meta insights spend in rupees, or null when Meta did not return the field. */
+  static Double spendField(JsonNode row) {
+    if (row == null || row.isMissingNode() || !row.has("spend") || row.path("spend").isNull()) {
+      return null;
+    }
+    double value = row.path("spend").asDouble(Double.NaN);
+    return Double.isNaN(value) ? null : round2(value);
   }
 
   /** Meta reports the same lead under several action types, so take the largest, never the sum. */
