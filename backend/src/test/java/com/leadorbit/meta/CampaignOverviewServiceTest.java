@@ -79,11 +79,51 @@ class CampaignOverviewServiceTest {
   }
 
   @Test
+  void summarizeReadsLinkClicksResultsBudgetSpendAndLeavesMissingMetricsEmpty() throws Exception {
+    JsonNode ad =
+        JSON.readTree(
+            """
+            {"effective_status":"ACTIVE",
+             "campaign":{"status":"ACTIVE",
+               "insights":{"data":[{"spend":"240.00","inline_link_clicks":"12",
+                 "cost_per_inline_link_click":"20.00",
+                 "actions":[{"action_type":"onsite_conversion.messaging_conversation_started_7d","value":"3"}],
+                 "cost_per_action_type":[{"action_type":"onsite_conversion.messaging_conversation_started_7d","value":"80.00"}]}]}},
+             "adset":{"daily_budget":"50000","optimization_goal":"CONVERSATIONS","destination_type":"WHATSAPP"}}
+            """);
+    Map<String, Object> s = CampaignOverviewService.summarize(ad, NOW);
+    assertEquals(500.0, s.get("budgetAmount"));
+    assertEquals(240.0, s.get("spend"));
+    assertEquals(12L, s.get("linkClicks"));
+    assertEquals(20.0, s.get("costPerLinkClick"));
+    assertEquals(3L, s.get("results"));
+    assertEquals(80.0, s.get("costPerResult"));
+    assertEquals("Messaging conversations", s.get("resultLabel"));
+
+    JsonNode empty =
+        JSON.readTree(
+            """
+            {"effective_status":"ACTIVE","campaign":{"status":"ACTIVE"},
+             "adset":{"daily_budget":"50000","optimization_goal":"CONVERSATIONS","destination_type":"WHATSAPP"},
+             "insights":{"data":[]}}
+            """);
+    Map<String, Object> missing = CampaignOverviewService.summarize(empty, NOW);
+    assertEquals(500.0, missing.get("budgetAmount"));
+    assertNull(missing.get("spend"));
+    assertNull(missing.get("linkClicks"));
+    assertNull(missing.get("costPerLinkClick"));
+    assertNull(missing.get("results"));
+    assertNull(missing.get("costPerResult"));
+  }
+
+  @Test
   void summarizeWithoutInsightsLeavesSpendUnknown() throws Exception {
     JsonNode ad = JSON.readTree("{\"effective_status\":\"CAMPAIGN_PAUSED\",\"campaign\":{\"status\":\"PAUSED\"}}");
     Map<String, Object> s = CampaignOverviewService.summarize(ad, NOW);
     assertEquals("not_live", s.get("phase"));
     assertNull(s.get("spend"));
+    assertNull(s.get("linkClicks"));
+    assertNull(s.get("results"));
     assertEquals(List.of(), s.get("placements"));
   }
 

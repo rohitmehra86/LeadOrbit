@@ -23,9 +23,49 @@ class ProductionJourneyContractTest {
             "IN",
             true);
     assertTrue(targeting.contains("geo_locations"));
-    assertFalse(targeting.contains("age_min"), "HOUSING must omit age targeting");
+    assertTrue(targeting.contains("\"age_min\":25"), "India Housing publish sends the saved minimum age");
+    assertTrue(targeting.contains("\"age_max\":40"));
+    assertTrue(targeting.contains("\"user_age_unknown\":false"));
     assertFalse(targeting.contains("genders"), "HOUSING must omit gender targeting");
     assertFalse(targeting.contains("income"), "HOUSING must omit income targeting");
+  }
+
+  @Test
+  void journey08d_usHousingOmitsCustomAge() {
+    String targeting =
+        MetaLaunchService.buildTargetingJson(
+            Map.of(
+                "ageMin",
+                35,
+                "ageMax",
+                65,
+                "gender",
+                "all",
+                "detailedTargeting",
+                List.of(Map.of("id", "6003139266461", "name", "Property"))),
+            "US",
+            true);
+    assertFalse(targeting.contains("age_min"), "US Housing must not send a custom age");
+    assertFalse(targeting.contains("user_age_unknown"));
+    assertFalse(targeting.contains("flexible_spec"), "US Housing must not send detailed targeting");
+  }
+
+  @Test
+  void journey08e_indiaHousingSendsSavedInterests() {
+    String targeting =
+        MetaLaunchService.buildTargetingJson(
+            Map.of(
+                "ageMin",
+                35,
+                "ageMax",
+                65,
+                "detailedTargeting",
+                List.of(Map.of("id", "6003139266461", "name", "Property"))),
+            "IN",
+            true);
+    assertTrue(targeting.contains("\"flexible_spec\""));
+    assertTrue(targeting.contains("\"id\":\"6003139266461\""));
+    assertTrue(targeting.contains("\"name\":\"Property\""));
   }
 
   @Test

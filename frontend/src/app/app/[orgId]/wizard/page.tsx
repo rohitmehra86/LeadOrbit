@@ -21,6 +21,7 @@ import { WizardAudienceFields } from "@/components/campaign/WizardAudienceFields
 import {
   audienceDemographicsLine,
   normalizeAudienceDemographics,
+  whoToTargetReviewNote,
 } from "@/lib/audienceTargeting";
 import { normalizeWhatsApp } from "@/lib/whatsapp";
 import { blockingReelsIssues, reelsIssues } from "@/lib/metaReels";
@@ -1296,7 +1297,7 @@ function WizardEditor({
       { label: "Audience", value: audienceText, step: 3 },
       {
         label: "Who to target",
-        value: `${audienceDemographicsLine(brief)}\nSaved on this draft. Meta Housing ads receive the map areas only.`,
+        value: `${audienceDemographicsLine(brief)}\n${whoToTargetReviewNote(brief)}`,
         step: 3,
       },
       {
@@ -2098,6 +2099,8 @@ function WizardEditor({
                 saveStatus={audienceSaveStatus}
               />
               <WizardAudienceFields
+                orgId={orgId}
+                token={token}
                 value={normalizeAudienceDemographics(brief)}
                 onChange={(next) =>
                   setBrief((b) => ({
@@ -2106,6 +2109,7 @@ function WizardEditor({
                     ageMax: next.ageMax,
                     gender: next.gender,
                     incomeBracket: next.incomeBracket,
+                    detailedTargeting: next.detailedTargeting,
                   }))
                 }
               />

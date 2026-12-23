@@ -1,6 +1,7 @@
 import {
   defaultAudienceDemographics,
   type AudienceGender,
+  type DetailedInterest,
   type IncomeBracket,
 } from "@/lib/audienceTargeting";
 
@@ -62,6 +63,8 @@ export type WizardBrief = {
   gender: AudienceGender;
   /** India household-income band, or "all". */
   incomeBracket: IncomeBracket;
+  /** Meta detailed-targeting interests chosen on the audience step. */
+  detailedTargeting: DetailedInterest[];
   budget: number;
   budgetType: "daily" | "lifetime";
   currency: string;

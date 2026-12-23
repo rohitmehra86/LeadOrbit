@@ -1,5 +1,7 @@
 package com.leadorbit.meta;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.leadorbit.config.AppProperties;
 import com.leadorbit.media.CreativeMediaService;
 import com.leadorbit.media.CreativeMediaService.MediaAsset;
@@ -501,7 +503,11 @@ public class MetaLaunchService {
     // Anything failing after the campaign exists would leave an empty PAUSED campaign in the
     // customer's ad account (one per retry). Roll it back so a retry starts clean.
     try {
-    adsetId = graph.createObject(act + "/adsets", conn.accessToken(), adsetBody);
+    adsetId =
+        createAdSetSendingAge(
+            act, campaignId, conn.accessToken(), adsetBody, plan, country, housingCategory);
+    assertAdSetHonorsAge(
+        adsetId, campaignId, conn.accessToken(), plan, country, housingCategory);
 
     String welcome =
         whatsapp
@@ -999,10 +1005,11 @@ public class MetaLaunchService {
   }
 
   /**
-   * Builds Meta targeting JSON. Housing category omits age, gender and income targeting that Meta
-   * rejects with a hard error when HOUSING is selected. Custom radius locations from LeadOrbit
-   * adapter are included when approved. Non-housing campaigns send the saved age and gender, and
-   * income only when a verified India household-income id is already on the plan.
+   * Builds Meta targeting JSON. Custom radius locations from the LeadOrbit adapter are included
+   * when approved. The saved min/max age is sent when Meta allows a custom age: always when Housing
+   * is off, and for Housing campaigns whose audience is outside the United States, Canada, and
+   * Europe. A narrowed age also sets {@code user_age_unknown} to false so WhatsApp does not include
+   * people of unknown age. Housing campaigns still omit gender and income.
    */
   @SuppressWarnings("unchecked")
   public static String buildTargetingJson(
@@ -1045,26 +1052,218 @@ public class MetaLaunchService {
       geo.append(']');
     }
     geo.append('}');
-    // Housing: Meta rejects custom age, gender and demographic targeting (hard error 2909035)
-    // whenever special_ad_categories includes HOUSING. Keep the saved wizard choices off the payload.
-    if (housingCategory) {
-      return "{\"geo_locations\":" + geo + "}";
-    }
     MetaAudienceTargeting.Choice choice = MetaAudienceTargeting.from(plan);
+    boolean sendAge = MetaAudienceTargeting.customAgeAllowed(housingCategory, country);
     StringBuilder json = new StringBuilder("{\"geo_locations\":").append(geo);
-    json.append(",\"age_min\":").append(choice.ageMin());
-    json.append(",\"age_max\":").append(choice.ageMax());
-    if ("male".equals(choice.gender())) {
-      json.append(",\"genders\":[1]");
-    } else if ("female".equals(choice.gender())) {
-      json.append(",\"genders\":[2]");
+    if (sendAge) {
+      json.append(",\"age_min\":").append(choice.ageMin());
+      json.append(",\"age_max\":").append(choice.ageMax());
+      // WhatsApp Status includes unknown-age people unless this is explicitly false.
+      if (MetaAudienceTargeting.narrowedAge(choice)) {
+        json.append(",\"user_age_unknown\":false");
+      }
     }
-    String incomeId = str(plan.get("incomeTargetingId"), null);
-    if (incomeId != null && incomeId.matches("[0-9]{5,20}")) {
-      json.append(",\"income\":[{\"id\":\"").append(escapeJson(incomeId)).append("\"}]");
+    if (!housingCategory) {
+      if ("male".equals(choice.gender())) {
+        json.append(",\"genders\":[1]");
+      } else if ("female".equals(choice.gender())) {
+        json.append(",\"genders\":[2]");
+      }
+      String incomeId = str(plan.get("incomeTargetingId"), null);
+      if (incomeId != null && incomeId.matches("[0-9]{5,20}")) {
+        json.append(",\"income\":[{\"id\":\"").append(escapeJson(incomeId)).append("\"}]");
+      }
+    }
+    List<Map<String, String>> interests = MetaAudienceTargeting.interests(plan);
+    if (MetaAudienceTargeting.detailedTargetingAllowed(housingCategory, country) && !interests.isEmpty()) {
+      json.append(",\"flexible_spec\":[{\"interests\":[");
+      for (int i = 0; i < interests.size(); i++) {
+        if (i > 0) {
+          json.append(',');
+        }
+        Map<String, String> interest = interests.get(i);
+        json.append("{\"id\":\"")
+            .append(escapeJson(interest.get("id")))
+            .append("\",\"name\":\"")
+            .append(escapeJson(interest.get("name")))
+            .append("\"}");
+      }
+      json.append("]}]");
     }
     json.append('}');
     return json.toString();
+  }
+
+  /** Interest ids Meta stored on the ad set, from flexible_spec or the older interests field. */
+  static java.util.Set<String> storedInterestIds(JsonNode targeting) {
+    java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+    if (targeting == null) {
+      return ids;
+    }
+    collectInterestIds(targeting.path("interests"), ids);
+    for (JsonNode spec : targeting.path("flexible_spec")) {
+      collectInterestIds(spec.path("interests"), ids);
+    }
+    return ids;
+  }
+
+  private static void collectInterestIds(JsonNode interests, java.util.Set<String> ids) {
+    if (interests == null || !interests.isArray()) {
+      return;
+    }
+    for (JsonNode item : interests) {
+      String id = item.isObject() ? item.path("id").asText("") : item.asText("");
+      if (id.matches("[0-9]{1,25}")) {
+        ids.add(id);
+      }
+    }
+  }
+
+  /**
+   * Creates the ad set, and if Meta rejects a custom age on an India Housing campaign, retries once
+   * after opting that paused campaign out of Housing audience restrictions. Meta documents that
+   * opt-out as {@code special_ad_categories} empty / NONE for businesses outside the restricted
+   * countries. The saved age stays on the plan either way.
+   */
+  String createAdSetSendingAge(
+      String act,
+      String campaignId,
+      String accessToken,
+      Map<String, Object> adsetBody,
+      Map<String, Object> plan,
+      String country,
+      boolean housingCategory)
+      throws Exception {
+    try {
+      return graph.createObject(act + "/adsets", accessToken, adsetBody);
+    } catch (Exception first) {
+      if (!housingCategory
+          || !"IN".equalsIgnoreCase(country)
+          || !MetaAudienceTargeting.housingAudienceRejected(first.getMessage())) {
+        throw first;
+      }
+      log.warn(
+          "Meta rejected a Housing audience choice on campaign {}; retrying with India audience opt-out: {}",
+          campaignId,
+          first.getMessage());
+      plan.put("housingAgeRejectMessage", first.getMessage());
+      graph.updateObject(campaignId, accessToken, Map.of("special_ad_categories", "[]"));
+      plan.put("housingAudienceOptOut", true);
+      try {
+        return graph.createObject(act + "/adsets", accessToken, adsetBody);
+      } catch (Exception retry) {
+        throw new IllegalStateException(
+            "Meta did not accept the saved audience. First response: "
+                + first.getMessage()
+                + " Retry response: "
+                + retry.getMessage(),
+            retry);
+      }
+    }
+  }
+
+  /**
+   * Reads the ad set Meta stored. Fails the launch when the saved age or the WhatsApp unknown-age
+   * choice is missing, so publish does not report a range Meta did not keep.
+   */
+  void assertAdSetHonorsAge(
+      String adsetId,
+      String campaignId,
+      String accessToken,
+      Map<String, Object> plan,
+      String country,
+      boolean housingCategory)
+      throws Exception {
+    MetaAudienceTargeting.Choice choice = MetaAudienceTargeting.from(plan);
+    boolean optedOut = Boolean.TRUE.equals(plan.get("housingAudienceOptOut"));
+    if (!MetaAudienceTargeting.customAgeAllowed(housingCategory, country) && !optedOut) {
+      return;
+    }
+    JsonNode targeting;
+    try {
+      targeting = graph.getObject(adsetId, accessToken, "targeting").path("targeting");
+    } catch (Exception readFailed) {
+      log.warn("Could not read back ad set {} age after create: {}", adsetId, readFailed.getMessage());
+      return;
+    }
+    int storedMin = targeting.path("age_min").asInt(MetaAudienceTargeting.AGE_MIN);
+    int storedMax = targeting.path("age_max").asInt(MetaAudienceTargeting.AGE_MAX);
+    boolean ageMismatch = storedMin != choice.ageMin() || storedMax != choice.ageMax();
+    boolean unknownMismatch =
+        MetaAudienceTargeting.narrowedAge(choice)
+            && targeting.has("user_age_unknown")
+            && targeting.path("user_age_unknown").asBoolean(false);
+    List<Map<String, String>> interests = MetaAudienceTargeting.interests(plan);
+    boolean interestsSent =
+        MetaAudienceTargeting.detailedTargetingAllowed(housingCategory, country) || optedOut;
+    java.util.Set<String> storedInterests = storedInterestIds(targeting);
+    final java.util.Set<String> firstStoredInterests = storedInterests;
+    boolean interestMismatch =
+        interestsSent
+            && interests.stream().anyMatch(interest -> !firstStoredInterests.contains(interest.get("id")));
+    if (!ageMismatch && !unknownMismatch && !interestMismatch) {
+      return;
+    }
+    if ("IN".equalsIgnoreCase(country) && housingCategory && !optedOut) {
+      graph.updateObject(campaignId, accessToken, Map.of("special_ad_categories", "[]"));
+      plan.put("housingAudienceOptOut", true);
+      if (!(targeting instanceof ObjectNode node)) {
+        throw new IllegalStateException("Meta ad set targeting could not be read back");
+      }
+      ObjectNode updated = node.deepCopy();
+      updated.put("age_min", choice.ageMin());
+      updated.put("age_max", choice.ageMax());
+      if (MetaAudienceTargeting.narrowedAge(choice)) {
+        updated.put("user_age_unknown", false);
+      }
+      if (!interests.isEmpty()) {
+        var specs = updated.putArray("flexible_spec");
+        var spec = specs.addObject();
+        var arr = spec.putArray("interests");
+        for (Map<String, String> interest : interests) {
+          var row = arr.addObject();
+          row.put("id", interest.get("id"));
+          row.put("name", interest.get("name"));
+        }
+      }
+      graph.updateObject(adsetId, accessToken, Map.of("targeting", updated.toString()));
+      targeting = graph.getObject(adsetId, accessToken, "targeting").path("targeting");
+      storedMin = targeting.path("age_min").asInt(MetaAudienceTargeting.AGE_MIN);
+      storedMax = targeting.path("age_max").asInt(MetaAudienceTargeting.AGE_MAX);
+      ageMismatch = storedMin != choice.ageMin() || storedMax != choice.ageMax();
+      unknownMismatch =
+          MetaAudienceTargeting.narrowedAge(choice)
+              && targeting.has("user_age_unknown")
+              && targeting.path("user_age_unknown").asBoolean(false);
+      storedInterests = storedInterestIds(targeting);
+      final java.util.Set<String> retryStoredInterests = storedInterests;
+      interestMismatch =
+          interests.stream().anyMatch(interest -> !retryStoredInterests.contains(interest.get("id")));
+      if (!ageMismatch && !unknownMismatch && !interestMismatch) {
+        return;
+      }
+    }
+    final JsonNode storedTargeting = targeting;
+    String missingInterests =
+        interests.stream()
+            .filter(interest -> !storedInterestIds(storedTargeting).contains(interest.get("id")))
+            .map(interest -> interest.get("name"))
+            .reduce((a, b) -> a + ", " + b)
+            .orElse("");
+    throw new IllegalStateException(
+        "Meta stored minimum age "
+            + storedMin
+            + " and maximum age "
+            + storedMax
+            + (targeting.has("user_age_unknown")
+                ? ", user_age_unknown=" + targeting.path("user_age_unknown").asBoolean()
+                : ", user_age_unknown missing")
+            + (missingInterests.isBlank() ? "" : ". Meta did not keep interests: " + missingInterests)
+            + ". The saved choice "
+            + choice.ageMin()
+            + " to "
+            + choice.ageMax()
+            + " was kept on the draft and was not applied to the ad set.");
   }
 
   /** Looks up the India household-income id on this ad account. Missing options are skipped. */

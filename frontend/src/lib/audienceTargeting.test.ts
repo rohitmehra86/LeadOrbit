@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { PLACEMENTS } from "./creativeMedia";
 import {
+  DETAILED_TARGETING_NOTE,
+  HOUSING_TARGETING_NOTE,
   audienceDemographicsLine,
   creativeUsesTextOverlay,
   defaultAudienceDemographics,
   normalizeAudienceDemographics,
+  normalizeDetailedTargeting,
+  whoToTargetReviewNote,
 } from "./audienceTargeting";
 
 describe("audience demographics", () => {
@@ -14,6 +18,7 @@ describe("audience demographics", () => {
       ageMax: 65,
       gender: "all",
       incomeBracket: "all",
+      detailedTargeting: [],
     });
   });
 
@@ -25,7 +30,13 @@ describe("audience demographics", () => {
         gender: "female",
         incomeBracket: "in_top_10",
       }),
-    ).toEqual({ ageMin: 28, ageMax: 45, gender: "female", incomeBracket: "in_top_10" });
+    ).toEqual({
+      ageMin: 28,
+      ageMax: 45,
+      gender: "female",
+      incomeBracket: "in_top_10",
+      detailedTargeting: [],
+    });
     expect(normalizeAudienceDemographics({ ageMin: 12, ageMax: 90, gender: "other" as never, incomeBracket: "usd" as never })).toEqual(
       defaultAudienceDemographics(),
     );
@@ -43,6 +54,42 @@ describe("audience demographics", () => {
     expect(normalizeAudienceDemographics({}).gender).toBe("all");
     expect(normalizeAudienceDemographics({ gender: "all" }).gender).toBe("all");
     expect(audienceDemographicsLine(defaultAudienceDemographics())).toContain("All genders");
+  });
+
+  it("says publish sends the selected age and excludes unknown WhatsApp age", () => {
+    expect(HOUSING_TARGETING_NOTE).toContain("Publish sends the selected age");
+    expect(HOUSING_TARGETING_NOTE).toContain("unknown age on WhatsApp");
+    expect(HOUSING_TARGETING_NOTE).not.toContain("map areas only");
+  });
+
+  it("restores saved detailed-targeting interests and drops invalid rows", () => {
+    expect(
+      normalizeDetailedTargeting([
+        { id: "6003139266461", name: "Property", path: ["Interests", "Real estate"] },
+        { id: "bad", name: "Nope" },
+        { id: "6003139266461", name: "Property again" },
+      ]),
+    ).toEqual([{ id: "6003139266461", name: "Property", path: ["Interests", "Real estate"] }]);
+    expect(
+      audienceDemographicsLine({
+        ageMin: 35,
+        ageMax: 65,
+        detailedTargeting: [{ id: "6003139266461", name: "Property" }],
+      }),
+    ).toContain("Interests: Property");
+  });
+
+  it("says Meta filters the ad to people who match the chosen interests", () => {
+    expect(DETAILED_TARGETING_NOTE).toContain("Filtering will happen");
+    expect(DETAILED_TARGETING_NOTE).toContain("Meta applies that filter");
+    expect(whoToTargetReviewNote({ ageMin: 35, ageMax: 65 })).not.toContain("Selected interests");
+    expect(
+      whoToTargetReviewNote({
+        ageMin: 35,
+        ageMax: 65,
+        detailedTargeting: [{ id: "6003139266461", name: "Property" }],
+      }),
+    ).toContain("Selected interests filter who sees the ad");
   });
 });
 

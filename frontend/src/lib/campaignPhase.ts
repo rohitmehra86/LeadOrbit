@@ -22,7 +22,37 @@ export type CampaignSummary = {
   spend?: number | null;
   impressions?: number | null;
   reach?: number | null;
+  /** Meta inline link clicks. Null when Meta has not reported the metric. */
+  linkClicks?: number | null;
+  /** Cost per link click, in the campaign currency. */
+  costPerLinkClick?: number | null;
+  /** Meta results for this campaign's optimization goal. */
+  results?: number | null;
+  resultLabel?: string | null;
+  costPerResult?: number | null;
 };
+
+/** A listing metric Meta has not reported yet. */
+export const METRIC_EMPTY = "—";
+
+export function formatCount(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return METRIC_EMPTY;
+  return value.toLocaleString("en-IN");
+}
+
+export function formatMetricMoney(amount: number | null | undefined, currency = "INR"): string {
+  if (amount == null || !Number.isFinite(amount)) return METRIC_EMPTY;
+  return formatMoney(amount, currency);
+}
+
+export function budgetMetricLabel(
+  amount: number | null | undefined,
+  budgetType: "daily" | "lifetime" | undefined,
+  currency = "INR",
+): string {
+  if (amount == null || !Number.isFinite(amount)) return METRIC_EMPTY;
+  return `${formatMoney(amount, currency)}${budgetType === "lifetime" ? " total" : "/day"}`;
+}
 
 export type CampaignOverview = {
   items: Record<string, CampaignSummary>;

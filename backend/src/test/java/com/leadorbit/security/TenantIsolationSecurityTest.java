@@ -11,13 +11,15 @@ import org.junit.jupiter.api.Test;
 class TenantIsolationSecurityTest {
 
   @Test
-  void housingTargetingOmitsAgeGender() {
+  void housingTargetingSendsDefaultAgeAndOmitsGender() {
     String json =
         MetaLaunchService.buildTargetingJson(
             Map.of(), "IN", true);
     assertTrue(json.contains("geo_locations"));
-    assertFalse(json.contains("age_min"));
-    assertFalse(json.contains("age_max"));
+    assertTrue(json.contains("\"age_min\":18"));
+    assertTrue(json.contains("\"age_max\":65"));
+    assertFalse(json.contains("genders"));
+    assertFalse(json.contains("user_age_unknown"), "Open 18–65+ keeps Meta's WhatsApp unknown-age default");
   }
 
   @Test

@@ -342,6 +342,53 @@ public class MetaGraphClient {
     return out;
   }
 
+  /**
+   * Interest autocomplete for Detailed targeting. Meta search type {@code adinterest} is the same
+   * lookup Ads Manager uses for “Include people who match”.
+   */
+  public List<Map<String, Object>> searchInterests(String accessToken, String query) throws Exception {
+    String url =
+        graphRoot()
+            + "/search?"
+            + encode(Map.of("type", "adinterest", "q", query, "limit", "12"));
+    JsonNode root = getAuthed(url, accessToken);
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError("search", root.path("error")));
+    }
+    return interestRows(root);
+  }
+
+  /** Turns a Targeting Search response into id, name, path, and audience size when Meta sent them. */
+  public static List<Map<String, Object>> interestRows(JsonNode root) {
+    List<Map<String, Object>> out = new ArrayList<>();
+    if (root == null) {
+      return out;
+    }
+    for (JsonNode n : root.path("data")) {
+      String id = textOrNull(n.path("id"));
+      String name = textOrNull(n.path("name"));
+      if (id == null || name == null || !id.matches("[0-9]{1,25}")) {
+        continue;
+      }
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("id", id);
+      row.put("name", name);
+      if (n.path("path").isArray()) {
+        List<String> path = new ArrayList<>();
+        n.path("path").forEach(p -> path.add(p.asText()));
+        row.put("path", path);
+      }
+      if (n.has("audience_size_lower_bound")) {
+        row.put("audienceSizeLower", n.path("audience_size_lower_bound").asLong());
+      }
+      if (n.has("audience_size_upper_bound")) {
+        row.put("audienceSizeUpper", n.path("audience_size_upper_bound").asLong());
+      }
+      out.add(row);
+    }
+    return out;
+  }
+
   /** Reads a Graph object's fields (e.g. a launched ad set's budget). Throws on Meta errors. */
   public JsonNode getObject(String objectId, String accessToken, String fields) throws Exception {
     String url = graphRoot() + "/" + enc(objectId.trim()) + "?" + encode(Map.of("fields", fields));
