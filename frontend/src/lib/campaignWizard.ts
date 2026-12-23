@@ -803,7 +803,7 @@ export function buildPack(input: WizardBrief): CampaignPack {
   const primary = main.primaryText;
   const headline = main.headline;
   const description = main.description;
-  const campaignName = `${brief.project} – ${brief.ptype} – ${brief.city} – ${goalShort(brief.goal)}`;
+  const campaignName = `${brief.project} – ${brief.ptype} – ${goalShort(brief.goal)}`;
   const total = brief.budgetType === "lifetime" ? brief.budget : brief.budget * 30;
   const cpl = seededCpl(brief.ptype, d.fromLakh);
   const leadsLow = Math.max(1, Math.round(total / cpl.high));

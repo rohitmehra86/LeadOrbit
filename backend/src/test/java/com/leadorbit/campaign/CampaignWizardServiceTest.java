@@ -53,7 +53,7 @@ class CampaignWizardServiceTest {
                 "budget", 1000,
                 "radius", 25,
                 "feats", List.of("Gated society", "Bank loan approved")));
-    assertEquals("Flat by VRS – Flat – Rajpura – Site Visit", pack.get("campaignName"));
+    assertEquals("Flat by VRS – Flat – Site Visit", pack.get("campaignName"));
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> variants = (List<Map<String, Object>>) pack.get("variants");
     assertEquals(3, variants.size());

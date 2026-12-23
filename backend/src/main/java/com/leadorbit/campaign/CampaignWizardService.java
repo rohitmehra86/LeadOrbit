@@ -158,7 +158,7 @@ public class CampaignWizardService {
     String primary = String.valueOf(main.get("primaryText"));
     String headline = String.valueOf(main.get("headline"));
     String description = String.valueOf(main.get("description"));
-    String campaignName = project + " – " + ptype + " – " + city + " – " + goalShort(goal);
+    String campaignName = project + " – " + ptype + " – " + goalShort(goal);
     int total = lifetime ? budget : budget * 30;
     int[] cpl = seededCpl(ptype, d.fromLakh());
     int leadsLow = Math.max(1, Math.round(total / (float) cpl[1]));
