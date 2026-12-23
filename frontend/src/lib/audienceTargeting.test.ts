@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PLACEMENTS } from "./creativeMedia";
 import {
+  HOUSING_TARGETING_NOTE,
   audienceDemographicsLine,
   creativeUsesTextOverlay,
   defaultAudienceDemographics,
@@ -43,6 +44,12 @@ describe("audience demographics", () => {
     expect(normalizeAudienceDemographics({}).gender).toBe("all");
     expect(normalizeAudienceDemographics({ gender: "all" }).gender).toBe("all");
     expect(audienceDemographicsLine(defaultAudienceDemographics())).toContain("All genders");
+  });
+
+  it("says publish sends the selected age and excludes unknown WhatsApp age", () => {
+    expect(HOUSING_TARGETING_NOTE).toContain("Publish sends the selected age");
+    expect(HOUSING_TARGETING_NOTE).toContain("unknown age on WhatsApp");
+    expect(HOUSING_TARGETING_NOTE).not.toContain("map areas only");
   });
 });
 

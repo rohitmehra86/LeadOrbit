@@ -9,9 +9,29 @@ import org.junit.jupiter.api.Test;
 class MetaAudienceTargetingTest {
 
   @Test
-  void housingNeverAllowsAgeGenderOrIncome() {
+  void housingNeverAllowsGenderOrIncome() {
     assertThat(MetaAudienceTargeting.demographicsAllowed(true)).isFalse();
     assertThat(MetaAudienceTargeting.incomeLookupAllowed(true, "IN", "in_top_10")).isFalse();
+  }
+
+  @Test
+  void indiaHousingMaySendCustomAgeAndUsHousingMayNot() {
+    assertThat(MetaAudienceTargeting.customAgeAllowed(true, "IN")).isTrue();
+    assertThat(MetaAudienceTargeting.customAgeAllowed(true, "US")).isFalse();
+    assertThat(MetaAudienceTargeting.customAgeAllowed(true, "DE")).isFalse();
+    assertThat(MetaAudienceTargeting.customAgeAllowed(false, "US")).isTrue();
+    assertThat(MetaAudienceTargeting.customAgeRejected(
+            "Meta act_1/adsets: Custom age selection is unavailable when running ads in this Special Ad Category. You must select the age range 18-65+ for your audience. [Custom Age Selection Is Not Available] (code=100 subcode=2909035)"))
+        .isTrue();
+  }
+
+  @Test
+  void indiaHousingTargetingSendsThirtyFiveAndExcludesUnknownWhatsAppAge() {
+    String json =
+        MetaLaunchService.buildTargetingJson(Map.of("ageMin", 35, "ageMax", 65), "IN", true);
+    assertThat(json).contains("\"age_min\":35").contains("\"age_max\":65");
+    assertThat(json).contains("\"user_age_unknown\":false");
+    assertThat(json).doesNotContain("genders").doesNotContain("income");
   }
 
   @Test

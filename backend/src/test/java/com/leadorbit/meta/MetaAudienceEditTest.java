@@ -78,6 +78,19 @@ class MetaAudienceEditTest {
     assertThat(a.get("ageMax")).isEqualTo(65);
     assertThat(a.get("ageLocked")).isEqualTo(true);
     assertThat(MetaCampaignEditService.readAudience(t, false).get("ageLocked")).isEqualTo(false);
+    JsonNode custom =
+        targeting("{\"geo_locations\":{\"countries\":[\"IN\"]},\"age_min\":35,\"age_max\":65}");
+    assertThat(MetaCampaignEditService.readAudience(custom, true).get("ageMin")).isEqualTo(35);
+    assertThat(MetaCampaignEditService.readAudience(custom, true).get("ageLocked")).isEqualTo(false);
+  }
+
+  @Test
+  void narrowedAgeEditExcludesUnknownWhatsAppAge() throws Exception {
+    ObjectNode t = targeting("{\"geo_locations\":{\"countries\":[\"IN\"]},\"age_min\":18,\"age_max\":65}");
+    var edit = MetaCampaignEditService.parseEdit(Map.of("ageMin", 35, "ageMax", 65));
+    ObjectNode out = MetaCampaignEditService.applyTargeting(t, edit, "IN");
+    assertThat(out.path("age_min").asInt()).isEqualTo(35);
+    assertThat(out.path("user_age_unknown").asBoolean()).isFalse();
   }
 
   @Test

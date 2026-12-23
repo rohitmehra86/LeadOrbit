@@ -82,6 +82,14 @@ public class MetaLaunchProblem extends RuntimeException {
           terms
               ? "Accept Meta's Lead Ads terms for your Facebook Page, then publish again."
               : "Meta couldn't create the Instant Form. " + metaText;
+    } else if (lower.contains("custom age")
+        || lower.contains("2909035")
+        || lower.contains("was not applied to the ad set")) {
+      fix = "audience";
+      message =
+          fromMeta
+              ? "Meta did not put the saved age on the ad set. " + metaText
+              : raw;
     } else if (lower.contains("subcode=1487756") || lower.contains("overlap")) {
       fix = "audience";
       message =

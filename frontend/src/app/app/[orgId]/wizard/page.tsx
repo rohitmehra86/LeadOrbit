@@ -1296,7 +1296,7 @@ function WizardEditor({
       { label: "Audience", value: audienceText, step: 3 },
       {
         label: "Who to target",
-        value: `${audienceDemographicsLine(brief)}\nSaved on this draft. Meta Housing ads receive the map areas only.`,
+        value: `${audienceDemographicsLine(brief)}\nPublish sends this age to Meta. A range other than 18–65+ also excludes people of unknown age on WhatsApp.`,
         step: 3,
       },
       {

@@ -32,7 +32,7 @@ export const INCOME_BRACKETS: { id: IncomeBracket; label: string }[] = [
 ];
 
 export const HOUSING_TARGETING_NOTE =
-  "This real-estate campaign uses Meta's Housing special ad category. Meta then requires ages 18–65+, all genders, and no income targeting. Your choices are saved on the draft. Publish sends the map areas only.";
+  "Publish sends the selected age to Meta. A range other than 18–65+ also turns off including people of unknown age on WhatsApp. Gender and income stay saved on the draft. Housing ads still do not send custom gender or income targeting.";
 
 export type AudienceDemographics = {
   ageMin: number;

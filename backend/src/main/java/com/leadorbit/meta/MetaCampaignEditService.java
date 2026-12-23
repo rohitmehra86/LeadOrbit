@@ -229,6 +229,13 @@ public class MetaCampaignEditService {
     }
     if (edit.ageMin() != null) targeting.put("age_min", edit.ageMin());
     if (edit.ageMax() != null) targeting.put("age_max", edit.ageMax());
+    if (edit.touchesAge()) {
+      int min = targeting.path("age_min").asInt(AGE_MIN);
+      int max = targeting.path("age_max").asInt(AGE_MAX);
+      if (min > AGE_MIN || max < AGE_MAX) {
+        targeting.put("user_age_unknown", false);
+      }
+    }
     return targeting;
   }
 
@@ -249,10 +256,14 @@ public class MetaCampaignEditService {
     List<String> countries = new ArrayList<>();
     targeting.path("geo_locations").path("countries").forEach(c -> countries.add(c.asText()));
     a.put("countries", countries);
-    a.put("ageMin", targeting.path("age_min").asInt(AGE_MIN));
-    a.put("ageMax", targeting.path("age_max").asInt(AGE_MAX));
+    int ageMin = targeting.path("age_min").asInt(AGE_MIN);
+    int ageMax = targeting.path("age_max").asInt(AGE_MAX);
+    a.put("ageMin", ageMin);
+    a.put("ageMax", ageMax);
     a.put("housing", housing);
-    a.put("ageLocked", housing);
+    // Housing stays locked only while Meta still has the open 18–65+ range. A stored custom age
+    // means this ad set already accepted the dealer's range.
+    a.put("ageLocked", housing && ageMin <= AGE_MIN && ageMax >= AGE_MAX);
     return a;
   }
 
@@ -400,8 +411,12 @@ public class MetaCampaignEditService {
           if (edit.touchesAge()) {
             JsonNode campaign = graph.getObject(metaCampaignId, token, "special_ad_categories");
             if (isHousing(campaign)) {
-              throw new IllegalArgumentException(
-                  "Age can't be changed: this is a Housing ad, and Meta fixes housing ads to ages 18–65+");
+              int storedMin = adset.path("targeting").path("age_min").asInt(AGE_MIN);
+              int storedMax = adset.path("targeting").path("age_max").asInt(AGE_MAX);
+              if (storedMin <= AGE_MIN && storedMax >= AGE_MAX) {
+                throw new IllegalArgumentException(
+                    "Age can't be changed: this is a Housing ad, and Meta fixes housing ads to ages 18–65+");
+              }
             }
           }
           ObjectNode targeting =

@@ -38,7 +38,7 @@ LeadOrbit’s Campaign Wizard **Audience & location** step is a three-panel work
 - Polygons stay in LeadOrbit. Publish requires explicit **approve polygon conversion** on Review; otherwise launch returns 422.
 - Proposed radius is an enclosing centroid radius (never applied silently).
 - Housing Special Ad Category: `HOUSING`.
-- The Audience step also saves age, gender, and India household-income choices on the draft. Gender defaults to All genders, which is stored on the draft as `all`. Publish does not send age, gender, or income while the campaign is `HOUSING`, because Meta rejects custom age, gender, and demographic targeting on Housing ads. When Housing is off, All genders omits Meta's `genders` field, which means no gender restriction.
+- The Audience step also saves age, gender, and India household-income choices on the draft. Gender defaults to All genders, which is stored on the draft as `all`. For an India audience, publish sends the saved `age_min` and `age_max`. A range other than 18–65+ also sends `user_age_unknown: false`, which unchecks “Include people of unknown age on WhatsApp”. Housing campaigns still omit gender and income. Meta locks Housing age to 18–65+ when the audience is in the United States, Canada, or Europe (error 2909035, Custom Age Selection Is Not Available); those campaigns keep the saved age on the draft and do not send the custom range. When Housing is off, All genders omits Meta's `genders` field, which means no gender restriction.
 - Campaigns remain **PAUSED** until explicit activation.
 
 ## Env

@@ -115,7 +115,9 @@ class CampaignWizardTargetingAndCopyTest {
     assertThat(draft.get("ageMin")).isEqualTo(28);
     assertThat(draft.get("gender")).isEqualTo("male");
     assertThat(draft.get("incomeBracket")).isEqualTo("in_top_10");
-    assertThat(targetingJson).doesNotContain("age_min").doesNotContain("genders").doesNotContain("income");
+    assertThat(targetingJson).contains("\"age_min\":28").contains("\"age_max\":48");
+    assertThat(targetingJson).contains("\"user_age_unknown\":false");
+    assertThat(targetingJson).doesNotContain("genders").doesNotContain("income");
   }
 
   @Test
