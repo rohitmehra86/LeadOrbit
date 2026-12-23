@@ -13,6 +13,9 @@ import { visibleDrafts } from "@/lib/drafts";
 import {
   FILTERS,
   PHASES,
+  budgetMetricLabel,
+  formatCount,
+  formatMetricMoney,
   formatMoney,
   matchesFilter,
   placementLabel,
@@ -310,7 +313,6 @@ function CampaignCard({
   const p = PHASES[phase];
   const action = primaryAction(phase);
   const currency = c.currency || "INR";
-  const budget = s?.budgetAmount ?? c.budgetAmount;
   const placements = s?.placements ?? [];
   const onFb = placements.length === 0 || placements.includes("facebook");
   const onIg = placements.length === 0 ? Boolean(instagram) : placements.includes("instagram");
@@ -361,8 +363,7 @@ function CampaignCard({
 
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-mute">
           <span className="inline-flex items-center gap-1">
-            <Wallet size={14} /> {formatMoney(budget, currency)}
-            {s?.budgetType === "lifetime" ? " total" : "/day"}
+            <Wallet size={14} /> {budgetMetricLabel(s?.live ? s.budgetAmount : null, s?.budgetType, currency)}
           </span>
           {area ? (
             <span className="inline-flex items-center gap-1">
@@ -372,25 +373,30 @@ function CampaignCard({
           {when ? <span>{when}</span> : null}
         </p>
 
-        {s && (s.spend != null || s.leads > 0) ? (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl bg-slate-50 px-3 py-2 sm:grid-cols-3">
+          <Metric label="Link clicks" value={formatCount(s?.live ? s.linkClicks : null)} />
+          <Metric label="CPC (cost per link click)" value={formatMetricMoney(s?.live ? s.costPerLinkClick : null, currency)} />
+          <Metric
+            label="Results"
+            value={formatCount(s?.live ? s.results : null)}
+            hint={s?.live && s.results != null ? s.resultLabel : null}
+          />
+          <Metric label="Cost per result" value={formatMetricMoney(s?.live ? s.costPerResult : null, currency)} />
+          <Metric label="Budget" value={budgetMetricLabel(s?.live ? s.budgetAmount : null, s?.budgetType, currency)} />
+          <Metric label="Amount spent" value={formatMetricMoney(s?.live ? s.spend : null, currency)} />
+        </dl>
+
+        {s && s.leads > 0 ? (
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <span>
-              <span className="text-slate-mute">Spent </span>
-              <span className="font-semibold text-ink">{formatMoney(s.spend ?? 0, currency)}</span>
-            </span>
             <span className="inline-flex items-center gap-1">
               <Users size={14} className="text-slate-mute" />
               <span className="font-semibold text-ink">{s.leads}</span>
               <span className="text-slate-mute">lead{s.leads === 1 ? "" : "s"}</span>
             </span>
-            {s.leads > 0 && s.spend ? (
-              <span>
-                <span className="text-slate-mute">per lead </span>
-                <span className="font-semibold text-ink">{formatMoney(s.spend / s.leads, currency)}</span>
-              </span>
-            ) : null}
             {s.reach ? <span className="text-slate-mute">{s.reach.toLocaleString()} people reached</span> : null}
           </p>
+        ) : s?.reach ? (
+          <p className="text-sm text-slate-mute">{s.reach.toLocaleString()} people reached</p>
         ) : null}
 
         {phase === "rejected" && s?.reviewMessages?.length ? (
@@ -429,5 +435,15 @@ function CampaignCard({
         ) : null}
       </div>
     </li>
+  );
+}
+
+function Metric({ label, value, hint }: { label: string; value: string; hint?: string | null }) {
+  return (
+    <div>
+      <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-mute">{label}</dt>
+      <dd className="text-sm font-semibold text-ink">{value}</dd>
+      {hint ? <dd className="text-[11px] text-slate-mute">{hint}</dd> : null}
+    </div>
   );
 }

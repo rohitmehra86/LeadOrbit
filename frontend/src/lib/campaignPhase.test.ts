@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  budgetMetricLabel,
+  formatCount,
+  formatMetricMoney,
   goLiveChecklist,
   matchesFilter,
   placementLabel,
@@ -69,6 +72,17 @@ describe("go-live checklist", () => {
     expect(readyToGoLive(goLiveChecklist(input({ endTime: "2026-12-01T00:00:00Z" })))).toBe(false);
     expect(readyToGoLive(goLiveChecklist(input({ reviewState: "DISAPPROVED" })))).toBe(false);
     expect(readyToGoLive(goLiveChecklist(input({ areaCount: 0, countries: 0 })))).toBe(false);
+  });
+
+  it("shows a dash when Meta has not reported a listing metric", () => {
+    expect(formatCount(null)).toBe("—");
+    expect(formatCount(undefined)).toBe("—");
+    expect(formatCount(12)).toBe("12");
+    expect(formatMetricMoney(null)).toBe("—");
+    expect(formatMetricMoney(0)).toMatch(/0/);
+    expect(budgetMetricLabel(null, "daily")).toBe("—");
+    expect(budgetMetricLabel(500, "daily")).toContain("500");
+    expect(budgetMetricLabel(500, "daily")).toContain("/day");
   });
 
   it("only warns (doesn't block) for Facebook-only or whole-country ads", () => {

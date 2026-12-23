@@ -27,12 +27,29 @@ public class CampaignOverviewService {
   public static final String REJECTED = "rejected";
   public static final String ENDED = "ended";
 
+  static final String INSIGHT_FIELDS =
+      "spend,impressions,reach,inline_link_clicks,cost_per_inline_link_click,actions,cost_per_action_type";
+
   static final String AD_FIELDS =
       "effective_status,ad_review_feedback,"
           + "creative{image_url,thumbnail_url},"
-          + "adset{start_time,end_time,daily_budget,lifetime_budget,targeting},"
-          + "campaign{status,effective_status},"
-          + "insights.date_preset(maximum){spend,impressions,reach}";
+          + "adset{start_time,end_time,daily_budget,lifetime_budget,optimization_goal,destination_type,targeting},"
+          + "campaign{status,effective_status,insights.date_preset(maximum){"
+          + INSIGHT_FIELDS
+          + "}},"
+          + "insights.date_preset(maximum){"
+          + INSIGHT_FIELDS
+          + "}";
+
+  /** Meta action types counted as leads (Instant forms and the lead page Pixel). */
+  static final List<String> LEAD_ACTIONS =
+      List.of("lead", "onsite_conversion.lead_grouped", "leadgen_grouped", "offsite_conversion.fb_pixel_lead");
+
+  /** Meta action types counted as WhatsApp / Messenger conversations started. */
+  static final List<String> CHAT_ACTIONS =
+      List.of(
+          "onsite_conversion.messaging_conversation_started_7d",
+          "onsite_conversion.total_messaging_connection");
 
   private static final Set<String> REVIEWING = Set.of("PENDING_REVIEW", "IN_PROCESS", "PREAPPROVED");
   private static final Set<String> REJECTED_STATES = Set.of("DISAPPROVED", "WITH_ISSUES");
@@ -83,7 +100,7 @@ public class CampaignOverviewService {
     String adEffective = textOrNull(ad.path("effective_status"));
     JsonNode adset = ad.path("adset");
     JsonNode targeting = adset.path("targeting");
-    JsonNode insight = ad.path("insights").path("data").path(0);
+    JsonNode insight = insightRow(ad);
     double spend = insight.path("spend").asDouble(0);
     String endRaw = textOrNull(adset.path("end_time"));
     Instant end = null;
@@ -120,7 +137,97 @@ public class CampaignOverviewService {
     s.put("spend", insight.isMissingNode() ? null : spend);
     s.put("impressions", insight.isMissingNode() ? null : insight.path("impressions").asLong(0));
     s.put("reach", insight.isMissingNode() ? null : insight.path("reach").asLong(0));
+    putListingMetrics(s, adset, insight);
     return s;
+  }
+
+  /**
+   * Campaign insights when Meta returned them, otherwise the ad's own insights. A missing row means
+   * Meta has not reported delivery yet.
+   */
+  static JsonNode insightRow(JsonNode ad) {
+    JsonNode campaignInsight = ad.path("campaign").path("insights").path("data").path(0);
+    if (!campaignInsight.isMissingNode()) return campaignInsight;
+    return ad.path("insights").path("data").path(0);
+  }
+
+  /**
+   * Ads Manager listing numbers. A field Meta did not return stays null so the list can show an
+   * empty value instead of a made-up zero.
+   */
+  static void putListingMetrics(Map<String, Object> s, JsonNode adset, JsonNode insight) {
+    Long linkClicks = longField(insight, "inline_link_clicks");
+    s.put("linkClicks", linkClicks);
+    Double cpc = decimalField(insight, "cost_per_inline_link_click");
+    if (cpc == null && linkClicks != null && linkClicks > 0) {
+      Double spend = decimalField(insight, "spend");
+      if (spend != null) cpc = Math.round((spend / linkClicks) * 100.0) / 100.0;
+    }
+    s.put("costPerLinkClick", cpc);
+
+    String goal = textOrNull(adset.path("optimization_goal"));
+    String destination = textOrNull(adset.path("destination_type"));
+    List<String> resultActions = resultActions(goal, destination);
+    s.put("resultLabel", resultLabel(goal, destination));
+    Long results = insight.isMissingNode() ? null : actionCount(insight.path("actions"), resultActions);
+    s.put("results", results);
+    Double costPerResult = insight.isMissingNode() ? null : actionCost(insight.path("cost_per_action_type"), resultActions);
+    if (costPerResult == null && results != null && results > 0) {
+      Double spend = decimalField(insight, "spend");
+      if (spend != null) costPerResult = Math.round((spend / results) * 100.0) / 100.0;
+    }
+    s.put("costPerResult", costPerResult);
+  }
+
+  static List<String> resultActions(String goal, String destination) {
+    String g = goal == null ? "" : goal.toUpperCase(Locale.ROOT);
+    String d = destination == null ? "" : destination.toUpperCase(Locale.ROOT);
+    if ("CONVERSATIONS".equals(g) || "WHATSAPP".equals(d) || "MESSENGER".equals(d)) return CHAT_ACTIONS;
+    return LEAD_ACTIONS;
+  }
+
+  static String resultLabel(String goal, String destination) {
+    String g = goal == null ? "" : goal.toUpperCase(Locale.ROOT);
+    String d = destination == null ? "" : destination.toUpperCase(Locale.ROOT);
+    if ("CONVERSATIONS".equals(g) || "WHATSAPP".equals(d) || "MESSENGER".equals(d)) {
+      return "Messaging conversations";
+    }
+    return "Leads";
+  }
+
+  /** Largest matching action value, or null when Meta did not return an actions list. */
+  static Long actionCount(JsonNode actions, List<String> types) {
+    if (actions == null || !actions.isArray()) return null;
+    long best = 0;
+    for (JsonNode a : actions) {
+      if (types.contains(a.path("action_type").asText(""))) {
+        best = Math.max(best, Math.round(a.path("value").asDouble(0)));
+      }
+    }
+    return best;
+  }
+
+  static Double actionCost(JsonNode costs, List<String> types) {
+    if (costs == null || !costs.isArray()) return null;
+    Double best = null;
+    for (JsonNode a : costs) {
+      if (!types.contains(a.path("action_type").asText(""))) continue;
+      double value = a.path("value").asDouble(Double.NaN);
+      if (Double.isNaN(value)) continue;
+      best = best == null ? value : Math.min(best, value);
+    }
+    return best;
+  }
+
+  static Long longField(JsonNode row, String field) {
+    if (row == null || row.isMissingNode() || !row.has(field) || row.path(field).isNull()) return null;
+    return row.path(field).asLong();
+  }
+
+  static Double decimalField(JsonNode row, String field) {
+    if (row == null || row.isMissingNode() || !row.has(field) || row.path(field).isNull()) return null;
+    double value = row.path(field).asDouble(Double.NaN);
+    return Double.isNaN(value) ? null : value;
   }
 
   /** Publisher platforms in lowercase; empty list means Meta's automatic placements. */
