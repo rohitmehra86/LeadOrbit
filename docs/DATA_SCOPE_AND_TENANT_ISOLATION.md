@@ -10,7 +10,9 @@ Every org API resolves the caller's organization membership from the authenticat
 | `ASSIGNED_TEAM` | Leads assigned to the caller or a teammate |
 | `ASSIGNED_ONLY` | Leads assigned to the caller |
 | `CREATED_BY_ME` | Leads whose `created_by_user_id` is the caller |
-| `EXPLICITLY_SHARED` | Currently treated as assigned-only until a share table is introduced |
+| `EXPLICITLY_SHARED` | Leads shared with the caller or with one of the caller's teams |
+
+A share is stored in `lo_lead_shares` against either a user or a team. Sharing is also additive: a lead shared with a user or their team is visible even when the role scope is `ASSIGNED_ONLY`, `ASSIGNED_TEAM`, or `CREATED_BY_ME`. Assignment alone does not make a lead visible to an `EXPLICITLY_SHARED` role. Members with `leads.assign` or `leads.reassign` can share a lead they can already see.
 
 Default scopes:
 

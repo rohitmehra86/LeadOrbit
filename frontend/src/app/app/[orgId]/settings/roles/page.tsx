@@ -91,6 +91,7 @@ export default function RolesSettingsPage() {
           <option value="ASSIGNED_TEAM">Assigned team</option>
           <option value="ASSIGNED_ONLY">Assigned only</option>
           <option value="CREATED_BY_ME">Created by me</option>
+          <option value="EXPLICITLY_SHARED">Explicitly shared</option>
         </select>
         <button className="btn-primary">Create custom role</button>
       </form>
@@ -113,8 +114,26 @@ export default function RolesSettingsPage() {
           {selected ? (
             <div className="panel space-y-4 p-5">
               <p className="text-sm text-slate-mute">
-                Scope: {selected.leadScope}. {selected.systemRole ? "System template." : "Custom role."}
+                {selected.systemRole ? "System template." : "Custom role."}
               </p>
+              {selected.code !== "organization_owner" ? (
+                <div>
+                  <label className="label">Lead scope</label>
+                  <select
+                    className="field"
+                    value={selected.leadScope}
+                    onChange={(e) => setSelected({ ...selected, leadScope: e.target.value })}
+                  >
+                    <option value="ALL_ORGANIZATION">All organization</option>
+                    <option value="ASSIGNED_TEAM">Assigned team</option>
+                    <option value="ASSIGNED_ONLY">Assigned only</option>
+                    <option value="CREATED_BY_ME">Created by me</option>
+                    <option value="EXPLICITLY_SHARED">Explicitly shared</option>
+                  </select>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-mute">Scope: {selected.leadScope}.</p>
+              )}
               <div className="grid gap-2 md:grid-cols-2">
                 {catalog.map((perm) => (
                   <label key={perm.code} className="flex items-start gap-2 text-sm">

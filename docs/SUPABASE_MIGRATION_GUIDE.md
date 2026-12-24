@@ -1,10 +1,14 @@
 # Supabase migration guide
 
-## New migration
+## New migrations
 
 `database/supabase/migrations/20261224120000_lo_rbac.sql`
 
 It adds MFA and deactivation columns, RBAC tables, the permission catalog, helper functions, and deny-by-default RLS. It does not drop existing tables or rewrite earlier migrations.
+
+`database/supabase/migrations/20261224153000_lo_lead_shares.sql`
+
+It adds `lo_lead_shares` and updates `lo_can_access_lead` so a lead is visible when it is shared with the caller or one of the caller's teams. `EXPLICITLY_SHARED` no longer falls back to assigned-only.
 
 ## Local validation performed
 
@@ -13,8 +17,8 @@ The full migration directory was applied in filename order to a throwaway local 
 ## Staging procedure
 
 1. Confirm the target is the staging project, not production.
-2. Review migration history and confirm `20261224120000_lo_rbac.sql` is not already applied.
-3. Apply the migration.
+2. Review migration history and confirm `20261224120000_lo_rbac.sql` and `20261224153000_lo_lead_shares.sql` are not already applied.
+3. Apply the pending migrations.
 4. Start the API so each organization seeds role templates on first access.
 5. Sign in as an existing owner, manager, and agent.
 6. Confirm owner billing, manager campaigns, and agent assigned-lead visibility.

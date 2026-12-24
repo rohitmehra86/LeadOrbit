@@ -12,6 +12,7 @@ import {
 import { useParams, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { can, type AccessPayload } from "@/lib/permissions";
 import type { Lead } from "@/lib/types";
 import { CRM_STAGES } from "@/lib/types";
 import { EmptyState, ErrorBanner, LoadingBlock, PageHeader, StageBadge } from "@/components/ui";
@@ -37,6 +38,11 @@ function CrmPageInner() {
   const [dropStage, setDropStage] = useState("");
   const [score, setScore] = useState<Record<string, unknown> | null>(null);
   const [scoreBusy, setScoreBusy] = useState(false);
+  const [access, setAccess] = useState<AccessPayload | null>(null);
+  const [shares, setShares] = useState<Array<{ id: string; userId?: string | null; teamId?: string | null }>>([]);
+  const [members, setMembers] = useState<Array<{ id: string; fullName?: string; email?: string }>>([]);
+  const [teams, setTeams] = useState<Array<{ id: string; name: string }>>([]);
+  const [shareTarget, setShareTarget] = useState("");
 
   async function load() {
     if (!token) return;
@@ -48,6 +54,13 @@ function CrmPageInner() {
   useEffect(() => {
     load().catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load CRM"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, token]);
+
+  useEffect(() => {
+    if (!token) return;
+    api<AccessPayload>(`/api/v1/orgs/${orgId}/access`, { token })
+      .then(setAccess)
+      .catch(() => setAccess(null));
   }, [orgId, token]);
 
   const selected = useMemo(
@@ -85,6 +98,65 @@ function CrmPageInner() {
       .then((r) => setActivities(r.activities || []))
       .catch(() => setActivities([]));
   }, [orgId, token, selectedId]);
+
+  useEffect(() => {
+    if (!token || !selectedId || !(can(access, "leads.assign") || can(access, "leads.reassign"))) {
+      setShares([]);
+      return;
+    }
+    api<{ items: Array<{ id: string; userId?: string | null; teamId?: string | null }> }>(
+      `/api/v1/orgs/${orgId}/leads/${selectedId}/shares`,
+      { token },
+    )
+      .then((r) => setShares(r.items || []))
+      .catch(() => setShares([]));
+    if (can(access, "users.view")) {
+      api<{ items: Array<{ id: string; fullName?: string; email?: string }> }>(
+        `/api/v1/orgs/${orgId}/rbac/members`,
+        { token },
+      )
+        .then((r) => setMembers(r.items || []))
+        .catch(() => setMembers([]));
+    }
+    if (can(access, "teams.view")) {
+      api<{ items: Array<{ id: string; name: string }> }>(`/api/v1/orgs/${orgId}/teams`, { token })
+        .then((r) => setTeams(r.items || []))
+        .catch(() => setTeams([]));
+    }
+  }, [orgId, token, selectedId, access]);
+
+  async function shareSelected(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!selected || !shareTarget) return;
+    const [kind, id] = shareTarget.split(":");
+    try {
+      const res = await api<{ items: Array<{ id: string; userId?: string | null; teamId?: string | null }> }>(
+        `/api/v1/orgs/${orgId}/leads/${selected.id}/shares`,
+        {
+          method: "POST",
+          token,
+          body: kind === "team" ? { teamId: id } : { userId: id },
+        },
+      );
+      setShares(res.items || []);
+      setShareTarget("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not share lead");
+    }
+  }
+
+  async function removeShare(shareId: string) {
+    if (!selected) return;
+    try {
+      const res = await api<{ items: Array<{ id: string; userId?: string | null; teamId?: string | null }> }>(
+        `/api/v1/orgs/${orgId}/leads/${selected.id}/shares/${shareId}`,
+        { method: "DELETE", token },
+      );
+      setShares(res.items || []);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not remove share");
+    }
+  }
 
   async function runScore(useAi: boolean) {
     if (!token || !selectedId) return;
@@ -384,6 +456,58 @@ function CrmPageInner() {
                   {busy ? "Saving…" : "Save lead"}
                 </button>
               </form>
+
+              {can(access, "leads.assign") || can(access, "leads.reassign") ? (
+                <div className="space-y-3 lg:col-span-2">
+                  <h3 className="section-title">Share lead</h3>
+                  <p className="text-xs text-slate-mute">
+                    Sharing makes this lead visible to that person or team, including roles limited to explicitly shared leads.
+                  </p>
+                  <form onSubmit={shareSelected} className="flex flex-wrap gap-2">
+                    <select
+                      className="field min-w-[220px]"
+                      value={shareTarget}
+                      onChange={(e) => setShareTarget(e.target.value)}
+                      required
+                    >
+                      <option value="">Share with a person or team</option>
+                      {members.map((m) => (
+                        <option key={m.id} value={`user:${m.id}`}>
+                          {m.fullName || m.email || m.id}
+                        </option>
+                      ))}
+                      {teams.map((t) => (
+                        <option key={t.id} value={`team:${t.id}`}>
+                          Team: {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="btn-ghost" type="submit">
+                      Share
+                    </button>
+                  </form>
+                  <ul className="space-y-2 text-sm">
+                    {shares.length === 0 ? (
+                      <li className="text-slate-mute">Not shared with anyone yet.</li>
+                    ) : (
+                      shares.map((share) => (
+                        <li key={share.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-line px-3 py-2">
+                          <span>
+                            {share.userId
+                              ? members.find((m) => m.id === share.userId)?.fullName ||
+                                members.find((m) => m.id === share.userId)?.email ||
+                                share.userId
+                              : `Team: ${teams.find((t) => t.id === share.teamId)?.name || share.teamId}`}
+                          </span>
+                          <button className="btn-ghost px-2 py-1 text-xs" type="button" onClick={() => void removeShare(share.id)}>
+                            Remove
+                          </button>
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                </div>
+              ) : null}
 
               <div className="space-y-6">
                 <div>

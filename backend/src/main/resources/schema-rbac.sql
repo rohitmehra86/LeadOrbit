@@ -131,3 +131,17 @@ CREATE TABLE IF NOT EXISTS lo_mfa_challenges (
   consumed_at TIMESTAMP,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS lo_lead_shares (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  lead_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64),
+  team_id VARCHAR(64),
+  shared_by VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS lo_lead_shares_lead_idx ON lo_lead_shares (org_id, lead_id);
+CREATE INDEX IF NOT EXISTS lo_lead_shares_user_idx ON lo_lead_shares (org_id, user_id);
+CREATE INDEX IF NOT EXISTS lo_lead_shares_team_idx ON lo_lead_shares (org_id, team_id);

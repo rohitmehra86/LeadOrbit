@@ -175,6 +175,136 @@ class RbacAuthorizationTest {
   }
 
   @Test
+  void explicitlySharedUserSeesSharedLeadAndNotUnsharedLead() throws Exception {
+    JsonNode owner = register("share-owner");
+    String ownerToken = owner.path("token").asText();
+    String orgId = owner.path("organizations").path(0).path("orgId").asText();
+    bootstrap.ensureOrg(orgId);
+
+    MvcResult roleResult =
+        mvc.perform(
+                post("/api/v1/orgs/" + orgId + "/roles")
+                    .header("Authorization", "Bearer " + ownerToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """
+                        {"name":"Shared viewer","leadScope":"EXPLICITLY_SHARED","permissions":["organization.view","leads.view","leads.view_assigned"]}
+                        """))
+            .andExpect(status().isOk())
+            .andReturn();
+    String roleId = mapper.readTree(roleResult.getResponse().getContentAsString()).path("id").asText();
+
+    String sharedEmail = "shared-" + System.nanoTime() + "@example.com";
+    var viewer = users.create(sharedEmail, encoder.encode("password123"), "Shared Viewer");
+    users.addMember(orgId, viewer.id(), "agent");
+    bootstrap.onMemberAdded(orgId, viewer.id(), "agent");
+    mvc.perform(
+            put("/api/v1/orgs/" + orgId + "/rbac/members/" + viewer.id())
+                .header("Authorization", "Bearer " + ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roleId\":\"" + roleId + "\"}"))
+        .andExpect(status().isOk());
+
+    String sharedLeadId = UUID.randomUUID().toString();
+    String unsharedLeadId = UUID.randomUUID().toString();
+    jdbc.update(
+        """
+        INSERT INTO lo_leads (id, org_id, full_name, email, phone, source, stage)
+        VALUES (?, ?, 'Shared Lead', 'shared@example.com', '9111111111', 'landing_page', 'new')
+        """,
+        sharedLeadId,
+        orgId);
+    jdbc.update(
+        """
+        INSERT INTO lo_leads (id, org_id, full_name, email, phone, source, stage)
+        VALUES (?, ?, 'Private Lead', 'private@example.com', '9222222222', 'landing_page', 'new')
+        """,
+        unsharedLeadId,
+        orgId);
+
+    String viewerToken = login(sharedEmail);
+    mvc.perform(get("/api/v1/orgs/" + orgId + "/leads").header("Authorization", "Bearer " + viewerToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items.length()").value(0));
+
+    mvc.perform(
+            post("/api/v1/orgs/" + orgId + "/leads/" + sharedLeadId + "/shares")
+                .header("Authorization", "Bearer " + ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"" + viewer.id() + "\"}"))
+        .andExpect(status().isOk());
+
+    mvc.perform(get("/api/v1/orgs/" + orgId + "/leads").header("Authorization", "Bearer " + viewerToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items.length()").value(1))
+        .andExpect(jsonPath("$.items[0].id").value(sharedLeadId));
+    mvc.perform(
+            get("/api/v1/orgs/" + orgId + "/leads/" + sharedLeadId)
+                .header("Authorization", "Bearer " + viewerToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.item.id").value(sharedLeadId));
+    mvc.perform(
+            get("/api/v1/orgs/" + orgId + "/leads/" + unsharedLeadId)
+                .header("Authorization", "Bearer " + viewerToken))
+        .andExpect(status().isForbidden());
+
+    String teamLeadId = UUID.randomUUID().toString();
+    jdbc.update(
+        """
+        INSERT INTO lo_leads (id, org_id, full_name, email, phone, source, stage, assigned_user_id)
+        VALUES (?, ?, 'Team Lead', 'team@example.com', '9333333333', 'landing_page', 'new', ?)
+        """,
+        teamLeadId,
+        orgId,
+        viewer.id());
+    mvc.perform(
+            get("/api/v1/orgs/" + orgId + "/leads/" + teamLeadId)
+                .header("Authorization", "Bearer " + viewerToken))
+        .andExpect(status().isForbidden());
+
+    MvcResult teamResult =
+        mvc.perform(
+                post("/api/v1/orgs/" + orgId + "/teams")
+                    .header("Authorization", "Bearer " + ownerToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"name\":\"Share team\",\"memberIds\":[\"" + viewer.id() + "\"]}"))
+            .andExpect(status().isOk())
+            .andReturn();
+    String teamId = mapper.readTree(teamResult.getResponse().getContentAsString()).path("id").asText();
+    mvc.perform(
+            post("/api/v1/orgs/" + orgId + "/leads/" + teamLeadId + "/shares")
+                .header("Authorization", "Bearer " + ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"teamId\":\"" + teamId + "\"}"))
+        .andExpect(status().isOk());
+    mvc.perform(
+            get("/api/v1/orgs/" + orgId + "/leads/" + teamLeadId)
+                .header("Authorization", "Bearer " + viewerToken))
+        .andExpect(status().isOk());
+
+    String salesEmail = "sales-share-" + System.nanoTime() + "@example.com";
+    var sales = users.create(salesEmail, encoder.encode("password123"), "Sales User");
+    users.addMember(orgId, sales.id(), "agent");
+    bootstrap.onMemberAdded(orgId, sales.id(), "agent");
+    mvc.perform(
+            post("/api/v1/orgs/" + orgId + "/leads/" + unsharedLeadId + "/shares")
+                .header("Authorization", "Bearer " + ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"userId\":\"" + sales.id() + "\"}"))
+        .andExpect(status().isOk());
+    String salesToken = login(salesEmail);
+    mvc.perform(
+            get("/api/v1/orgs/" + orgId + "/leads/" + unsharedLeadId)
+                .header("Authorization", "Bearer " + salesToken))
+        .andExpect(status().isOk());
+    mvc.perform(
+            get("/api/v1/orgs/" + orgId + "/leads/" + sharedLeadId)
+                .header("Authorization", "Bearer " + salesToken))
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
   void defaultRoleMatrixKeepsOwnerBillingAndDeniesAnalystWrites() {
     assertTrue(PermissionCatalog.defaultRolePermissions().get(RoleTemplates.OWNER).contains("billing.manage"));
     assertFalse(PermissionCatalog.defaultRolePermissions().get(RoleTemplates.ADMIN).contains("billing.manage"));

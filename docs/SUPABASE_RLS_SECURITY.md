@@ -15,6 +15,8 @@ Migration `20261224120000_lo_rbac.sql` enables and forces RLS on:
 - `lo_approval_policies`, `lo_approval_requests`, `lo_approval_actions`
 - `lo_platform_support`, `lo_support_access_grants`, `lo_mfa_challenges`
 
+Migration `20261224153000_lo_lead_shares.sql` also enables and forces RLS on `lo_lead_shares`.
+
 No SELECT policy is granted to `anon` or `authenticated`. Direct reads stay denied.
 
 ## Helper functions
@@ -23,6 +25,7 @@ No SELECT policy is granted to `anon` or `authenticated`. Direct reads stay deni
 - `lo_is_organization_owner`
 - `lo_has_permission`
 - `lo_is_team_member`
+- `lo_lead_shared_with`
 - `lo_can_access_lead`
 - `lo_can_access_ad_account`
 

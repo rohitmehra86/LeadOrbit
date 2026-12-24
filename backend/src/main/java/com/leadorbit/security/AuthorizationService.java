@@ -23,14 +23,20 @@ public class AuthorizationService {
   private final UserStore users;
   private final RbacStore rbac;
   private final LeadStore leads;
+  private final com.leadorbit.store.LeadShareStore shares;
   private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
   public AuthorizationService(
-      OrgAccessService access, UserStore users, RbacStore rbac, LeadStore leads) {
+      OrgAccessService access,
+      UserStore users,
+      RbacStore rbac,
+      LeadStore leads,
+      com.leadorbit.store.LeadShareStore shares) {
     this.access = access;
     this.users = users;
     this.rbac = rbac;
     this.leads = leads;
+    this.shares = shares;
   }
 
   public void invalidate(String orgId, String userId) {
@@ -200,6 +206,9 @@ public class AuthorizationService {
     if (ctx.has("leads.view_all") || ctx.leadScope() == DataScope.ALL_ORGANIZATION) {
       return ctx.has("leads.view");
     }
+    if (shares.sharedWith(ctx.orgId(), lead.id(), ctx.userId(), ctx.teamIds())) {
+      return ctx.has("leads.view");
+    }
     String assigned = lead.assignedUserId();
     return switch (ctx.leadScope()) {
       case ALL_ORGANIZATION -> ctx.has("leads.view");
@@ -208,7 +217,7 @@ public class AuthorizationService {
               && (assigned.equals(ctx.userId()) || ctx.teammateIds().contains(assigned));
       case ASSIGNED_ONLY -> assigned != null && assigned.equals(ctx.userId());
       case CREATED_BY_ME -> ctx.userId().equals(leads.createdBy(lead.orgId(), lead.id()).orElse(null));
-      case EXPLICITLY_SHARED -> assigned != null && assigned.equals(ctx.userId());
+      case EXPLICITLY_SHARED -> false;
     };
   }
 
