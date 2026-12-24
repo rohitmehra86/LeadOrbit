@@ -1,0 +1,35 @@
+# Supabase RLS and database security
+
+LeadOrbit identity is a LeadOrbit JWT, not a Supabase Auth session. PostgREST therefore cannot evaluate `auth.uid()` as a LeadOrbit user. The Java API is the authorization path for application traffic. The database still protects direct table access.
+
+## Existing posture
+
+Sensitive `lo_*` tables already enable row level security. The public exceptions are published landing-page reads and public lead-form inserts. There is no general SELECT policy for leads, members, or Meta tokens.
+
+## New RBAC tables
+
+Migration `20261224120000_lo_rbac.sql` enables and forces RLS on:
+
+- `lo_permissions`, `lo_roles`, `lo_role_permissions`, `lo_member_roles`
+- `lo_teams`, `lo_team_members`, `lo_member_ad_accounts`
+- `lo_approval_policies`, `lo_approval_requests`, `lo_approval_actions`
+- `lo_platform_support`, `lo_support_access_grants`, `lo_mfa_challenges`
+
+No SELECT policy is granted to `anon` or `authenticated`. Direct reads stay denied.
+
+## Helper functions
+
+- `lo_is_organization_member`
+- `lo_is_organization_owner`
+- `lo_has_permission`
+- `lo_is_team_member`
+- `lo_can_access_lead`
+- `lo_can_access_ad_account`
+
+These functions are `SECURITY DEFINER` with `search_path = public`. Execute is revoked from `PUBLIC`.
+
+## Runtime assumption
+
+The Spring Boot service connects with database credentials that can read and write `lo_*` tables. RLS is not the enforcement path for those JDBC calls. `AuthorizationService` enforces membership, permission, and scope before queries run.
+
+Do not expose the service-role key or database password to the browser.

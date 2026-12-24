@@ -30,6 +30,7 @@ public class CampaignDraftApiController {
       Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
   private final OrgAccessService access;
+  private final com.leadorbit.security.AuthorizationService authz;
   private final CampaignDraftStore drafts;
   private final AudienceGeoValidator audienceGeoValidator;
   private final CreativeMediaService media;
@@ -37,11 +38,13 @@ public class CampaignDraftApiController {
 
   public CampaignDraftApiController(
       OrgAccessService access,
+      com.leadorbit.security.AuthorizationService authz,
       CampaignDraftStore drafts,
       AudienceGeoValidator audienceGeoValidator,
       CreativeMediaService media,
       ObjectMapper mapper) {
     this.access = access;
+    this.authz = authz;
     this.drafts = drafts;
     this.audienceGeoValidator = audienceGeoValidator;
     this.media = media;
@@ -196,6 +199,7 @@ public class CampaignDraftApiController {
   }
 
   private OrgAccess requireMember(String orgId, HttpServletRequest request) {
+    authz.requirePermission(orgId, "ads.create");
     return access.requireOrgAccess(orgId);
   }
 

@@ -1,7 +1,6 @@
 package com.leadorbit.web;
 
 import com.leadorbit.security.OrgAccessService;
-import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.BrandStore;
 import com.leadorbit.store.UserStore;
 import java.util.LinkedHashMap;
@@ -26,25 +25,35 @@ public class BrandApiController {
   private static final Pattern PHONE = Pattern.compile("^\\+?[0-9][0-9 -]{6,18}[0-9]$");
 
   private final OrgAccessService access;
+  private final com.leadorbit.security.AuthorizationService authz;
   private final BrandStore brands;
   private final UserStore users;
 
-  public BrandApiController(OrgAccessService access, BrandStore brands, UserStore users) {
+  public BrandApiController(
+      OrgAccessService access,
+      com.leadorbit.security.AuthorizationService authz,
+      BrandStore brands,
+      UserStore users) {
     this.access = access;
+    this.authz = authz;
     this.brands = brands;
     this.users = users;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/brand")
   public Map<String, Object> get(@PathVariable String orgId) {
-    access.requireMembership(orgId);
+    authz.requirePermission(orgId, "organization.view");
     return view(brands.get(orgId));
   }
 
   /** Replaces the brand kit. Blank fields clear that part. Managers and above. */
   @PutMapping("/api/v1/orgs/{orgId}/brand")
   public Map<String, Object> put(@PathVariable String orgId, @RequestBody Map<String, Object> body) {
-    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.MANAGER);
+    String userId =
+        authz
+            .requireAnyPermission(orgId, "organization.settings.manage", "ads.manage_creatives")
+            .userId();
+    access.requireUser();
     BrandStore.Brand b = parse(body);
     brands.save(orgId, b, userId);
     users.audit(orgId, userId, "org.brand.save", b.logoData() == null ? "no logo" : "with logo");

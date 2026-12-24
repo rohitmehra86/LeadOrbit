@@ -2,8 +2,11 @@ package com.leadorbit.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leadorbit.billing.QuotaService;
+import com.leadorbit.security.AccessContext;
+import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.LeadStore;
+import com.leadorbit.store.RbacStore;
 import com.leadorbit.store.NotificationStore;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -23,38 +26,48 @@ public class LeadApiController {
   private final LeadStore leads;
   private final ObjectMapper mapper;
   private final OrgAccessService access;
+  private final AuthorizationService authz;
   private final QuotaService quotas;
   private final NotificationStore notifications;
+  private final RbacStore rbac;
 
   public LeadApiController(
       LeadStore leads,
       ObjectMapper mapper,
       OrgAccessService access,
+      AuthorizationService authz,
       QuotaService quotas,
-      NotificationStore notifications) {
+      NotificationStore notifications,
+      RbacStore rbac) {
     this.leads = leads;
     this.mapper = mapper;
     this.access = access;
+    this.authz = authz;
     this.quotas = quotas;
     this.notifications = notifications;
+    this.rbac = rbac;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/leads")
   public Map<String, Object> list(@PathVariable String orgId) {
-    access.requireMembership(orgId);
-    return Map.of("items", leads.listLeads(orgId));
+    AccessContext ctx = authz.requirePermission(orgId, "leads.view");
+    return Map.of(
+        "items",
+        authz.visibleLeads(orgId).stream().map(lead -> authz.presentLead(ctx, lead)).toList());
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/leads.csv")
   public ResponseEntity<byte[]> exportCsv(@PathVariable String orgId) {
-    access.requireMembership(orgId);
+    AccessContext ctx = authz.requirePermission(orgId, "leads.export");
+    authz.enforceApproval(ctx, "leads.export", "lead", orgId, "csv");
     StringBuilder csv = new StringBuilder("full_name,email,phone,source,stage,created_at\n");
-    for (LeadStore.Lead lead : leads.listLeads(orgId)) {
-      csv.append(csvCell(lead.fullName()))
+    for (LeadStore.Lead lead : authz.visibleLeads(orgId)) {
+      var presented = authz.presentLead(ctx, lead);
+      csv.append(csvCell(String.valueOf(presented.get("fullName"))))
           .append(',')
-          .append(csvCell(lead.email()))
+          .append(csvCell(presented.get("email") == null ? "" : String.valueOf(presented.get("email"))))
           .append(',')
-          .append(csvCell(lead.phone()))
+          .append(csvCell(presented.get("phone") == null ? "" : String.valueOf(presented.get("phone"))))
           .append(',')
           .append(csvCell(lead.source()))
           .append(',')
@@ -64,6 +77,7 @@ public class LeadApiController {
           .append('\n');
     }
     byte[] body = csv.toString().getBytes(StandardCharsets.UTF_8);
+    rbac.audit(orgId, ctx.userId(), "leads.export", "lead", orgId, "csv");
     return ResponseEntity.ok()
         .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"leads-" + orgId + ".csv\"")
         .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))

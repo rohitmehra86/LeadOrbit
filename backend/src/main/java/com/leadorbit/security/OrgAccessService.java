@@ -44,7 +44,10 @@ public class OrgAccessService {
     if ("legacy-local".equals(user.id())) {
       return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
     }
-    if (!users.isMember(orgId, user.id())) {
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
+    if (!users.isActiveMember(orgId, user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
     OrgRole role = requireOrgRole(orgId);
@@ -60,7 +63,7 @@ public class OrgAccessService {
     if ("legacy-local".equals(user.id())) {
       return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
     }
-    if (!users.isMember(orgId, userId)) {
+    if (!users.isActiveMember(orgId, userId)) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
     return new OrgAccess(orgId, userId, requireOrgRole(orgId));

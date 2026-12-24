@@ -44,12 +44,17 @@ public class PropertyApiController {
       String documentsJson) {}
 
   private final OrgAccessService access;
+  private final com.leadorbit.security.AuthorizationService authz;
   private final PropertyStore properties;
   private final UserStore users;
 
   public PropertyApiController(
-      OrgAccessService access, PropertyStore properties, UserStore users) {
+      OrgAccessService access,
+      com.leadorbit.security.AuthorizationService authz,
+      PropertyStore properties,
+      UserStore users) {
     this.access = access;
+    this.authz = authz;
     this.properties = properties;
     this.users = users;
   }
@@ -60,13 +65,13 @@ public class PropertyApiController {
       @RequestParam(required = false) String q,
       @RequestParam(required = false) String status,
       @RequestParam(required = false) String propertyType) {
-    access.requireMembership(orgId);
+    authz.requirePermission(orgId, "organization.view");
     return Map.of("items", properties.list(orgId, q, status, propertyType));
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/properties/{propertyId}")
   public Map<String, Object> get(@PathVariable String orgId, @PathVariable String propertyId) {
-    access.requireMembership(orgId);
+    authz.requirePermission(orgId, "organization.view");
     var item =
         properties
             .find(orgId, propertyId)
@@ -76,7 +81,11 @@ public class PropertyApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/properties")
   public Map<String, Object> create(@PathVariable String orgId, @RequestBody PropertyRequest body) {
-    String userId = access.requireRole(orgId, "owner", "admin", "manager");
+    String userId =
+        authz
+            .requireAnyPermission(
+                orgId, "organization.settings.manage", "ads.create", "leads.manage_pipeline")
+            .userId();
     var item =
         properties.create(
             orgId,
@@ -107,7 +116,11 @@ public class PropertyApiController {
       @PathVariable String orgId,
       @PathVariable String propertyId,
       @RequestBody PropertyRequest body) {
-    String userId = access.requireRole(orgId, "owner", "admin", "manager");
+    String userId =
+        authz
+            .requireAnyPermission(
+                orgId, "organization.settings.manage", "ads.create", "leads.manage_pipeline")
+            .userId();
     properties
         .find(orgId, propertyId)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found"));
@@ -141,7 +154,11 @@ public class PropertyApiController {
   @PostMapping("/api/v1/orgs/{orgId}/properties/{propertyId}/archive")
   public Map<String, Object> archive(
       @PathVariable String orgId, @PathVariable String propertyId) {
-    String userId = access.requireRole(orgId, "owner", "admin", "manager");
+    String userId =
+        authz
+            .requireAnyPermission(
+                orgId, "organization.settings.manage", "ads.create", "leads.manage_pipeline")
+            .userId();
     if (!properties.archive(orgId, propertyId)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found");
     }
@@ -151,7 +168,7 @@ public class PropertyApiController {
 
   @DeleteMapping("/api/v1/orgs/{orgId}/properties/{propertyId}")
   public Map<String, Object> delete(@PathVariable String orgId, @PathVariable String propertyId) {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = authz.requirePermission(orgId, "organization.settings.manage").userId();
     if (!properties.delete(orgId, propertyId)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found");
     }

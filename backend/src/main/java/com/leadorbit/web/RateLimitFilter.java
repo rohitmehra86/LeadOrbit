@@ -36,6 +36,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
     String path = request.getRequestURI();
     if (path == null) return true;
     if (path.startsWith("/api/v1/public/")) return false;
+    if (path.startsWith("/api/v1/auth/login")
+        || path.startsWith("/api/v1/auth/register")
+        || path.startsWith("/api/v1/auth/password/")
+        || path.startsWith("/api/v1/auth/mfa/")) {
+      return false;
+    }
     // Do not rate-limit authenticated job status GETs (Studio polls).
     if (!"POST".equalsIgnoreCase(request.getMethod())
         && !"PUT".equalsIgnoreCase(request.getMethod())) {
@@ -55,7 +61,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
       throws ServletException, IOException {
     String path = request.getRequestURI();
     boolean pub = path != null && path.startsWith("/api/v1/public/");
-    int limit = pub ? 30 : 60;
+    boolean auth = path != null && path.startsWith("/api/v1/auth/");
+    int limit = auth ? 12 : pub ? 30 : 60;
     long windowMs = 60_000L;
     String key = request.getRemoteAddr() + "|" + (pub ? path : bucketGroup(path));
     long now = Instant.now().toEpochMilli();

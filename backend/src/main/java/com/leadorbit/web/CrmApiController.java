@@ -1,5 +1,7 @@
 package com.leadorbit.web;
 
+import com.leadorbit.security.AccessContext;
+import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.LeadStore;
 import com.leadorbit.store.UserStore;
@@ -29,29 +31,51 @@ public class CrmApiController {
   public record ActivityRequest(@NotBlank String activityType, String body) {}
 
   private final OrgAccessService access;
+  private final AuthorizationService authz;
   private final LeadStore leads;
   private final UserStore users;
 
-  public CrmApiController(OrgAccessService access, LeadStore leads, UserStore users) {
+  public CrmApiController(
+      OrgAccessService access, AuthorizationService authz, LeadStore leads, UserStore users) {
     this.access = access;
+    this.authz = authz;
     this.leads = leads;
     this.users = users;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/crm/pipeline")
   public Map<String, Object> pipeline(@PathVariable String orgId) {
-    access.requireMembership(orgId);
-    return Map.of("counts", leads.pipelineCounts(orgId), "items", leads.listLeads(orgId));
+    AccessContext ctx = authz.requirePermission(orgId, "leads.view");
+    var items = authz.visibleLeads(orgId);
+    Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+    for (String stage :
+        java.util.List.of(
+            "new", "contacted", "qualified", "site_visit", "negotiation", "won", "lost")) {
+      counts.put(stage, 0);
+    }
+    for (var lead : items) {
+      counts.merge(lead.stage() == null ? "new" : lead.stage(), 1, Integer::sum);
+    }
+    return Map.of(
+        "counts",
+        counts,
+        "items",
+        items.stream().map(lead -> authz.presentLead(ctx, lead)).toList());
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/leads/{leadId}")
   public Map<String, Object> getLead(@PathVariable String orgId, @PathVariable String leadId) {
-    access.requireMembership(orgId);
+    AccessContext ctx = authz.requirePermission(orgId, "leads.view");
+    authz.requireLeadAccess(orgId, leadId);
     var lead =
         leads
             .findLead(orgId, leadId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lead not found"));
-    return Map.of("item", lead, "activities", leads.listActivities(orgId, leadId));
+    return Map.of(
+        "item",
+        authz.presentLead(ctx, lead),
+        "activities",
+        ctx.has("leads.view_activity") ? leads.listActivities(orgId, leadId) : java.util.List.of());
   }
 
   @PutMapping("/api/v1/orgs/{orgId}/leads/{leadId}")
@@ -59,7 +83,9 @@ public class CrmApiController {
       @PathVariable String orgId,
       @PathVariable String leadId,
       @RequestBody CrmUpdateRequest body) {
-    String userId = access.requireMembership(orgId);
+    AccessContext ctx = authz.requirePermission(orgId, "leads.edit");
+    String userId = ctx.userId();
+    authz.requireLeadAccess(orgId, leadId);
     var existing =
         leads
             .findLead(orgId, leadId)
@@ -67,11 +93,15 @@ public class CrmApiController {
     if (body.stage() != null && !STAGES.contains(body.stage())) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid stage");
     }
+    if (body.stage() != null) {
+      authz.requirePermission(orgId, "leads.update_status");
+    }
     if (body.assignedUserId() != null && !body.assignedUserId().isBlank()) {
-      access.requireRole(orgId, "owner", "admin", "manager");
+      authz.requirePermission(orgId, "leads.assign");
       if (!users.isMember(orgId, body.assignedUserId())) {
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Assignee must be an org member");
       }
+      authz.requireAssignable(ctx, body.assignedUserId());
     }
     var updated =
         leads.updateCrm(
@@ -95,7 +125,7 @@ public class CrmApiController {
       leads.addActivity(orgId, leadId, userId, "assign", "Assigned to " + body.assignedUserId());
     }
     users.audit(orgId, userId, "crm.update", leadId);
-    return Map.of("item", updated);
+    return Map.of("item", authz.presentLead(ctx, updated));
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/leads/{leadId}/activities")
@@ -103,7 +133,9 @@ public class CrmApiController {
       @PathVariable String orgId,
       @PathVariable String leadId,
       @RequestBody ActivityRequest body) {
-    String userId = access.requireMembership(orgId);
+    AccessContext ctx = authz.requirePermission(orgId, "leads.add_notes");
+    String userId = ctx.userId();
+    authz.requireLeadAccess(orgId, leadId);
     leads
         .findLead(orgId, leadId)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lead not found"));

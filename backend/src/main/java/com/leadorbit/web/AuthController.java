@@ -3,9 +3,13 @@ package com.leadorbit.web;
 import com.leadorbit.email.EmailService;
 import com.leadorbit.security.JwtService;
 import com.leadorbit.security.OrgAccessService;
+import com.leadorbit.security.RbacBootstrap;
+import com.leadorbit.security.TokenCrypto;
+import com.leadorbit.security.TotpService;
 import com.leadorbit.security.UserPrincipal;
 import com.leadorbit.store.AuthTokenStore;
 import com.leadorbit.store.BillingStore;
+import com.leadorbit.store.MfaChallengeStore;
 import com.leadorbit.store.UserStore;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +20,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -51,6 +56,10 @@ public class AuthController {
       @NotBlank @Size(min = 8, max = 128) String password,
       @NotBlank @Size(min = 2, max = 120) String fullName) {}
 
+  public record MfaVerifyRequest(@NotBlank String challengeId, @NotBlank String code) {}
+
+  public record MfaCodeRequest(@NotBlank String code) {}
+
   private final UserStore users;
   private final PasswordEncoder encoder;
   private final JwtService jwt;
@@ -58,7 +67,14 @@ public class AuthController {
   private final AuthTokenStore tokens;
   private final BillingStore billing;
   private final EmailService email;
+  private final RbacBootstrap rbac;
+  private final TotpService totp;
+  private final TokenCrypto crypto;
+  private final MfaChallengeStore mfaChallenges;
   private final String frontendUrl;
+  private final String googleClientId;
+  private final String googleClientSecret;
+  private final String googleRedirectUri;
 
   public AuthController(
       UserStore users,
@@ -68,7 +84,14 @@ public class AuthController {
       AuthTokenStore tokens,
       BillingStore billing,
       EmailService email,
-      @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl) {
+      RbacBootstrap rbac,
+      TotpService totp,
+      TokenCrypto crypto,
+      MfaChallengeStore mfaChallenges,
+      @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl,
+      @Value("${leadorbit.google.client-id:}") String googleClientId,
+      @Value("${leadorbit.google.client-secret:}") String googleClientSecret,
+      @Value("${leadorbit.google.redirect-uri:}") String googleRedirectUri) {
     this.users = users;
     this.encoder = encoder;
     this.jwt = jwt;
@@ -76,8 +99,15 @@ public class AuthController {
     this.tokens = tokens;
     this.billing = billing;
     this.email = email;
+    this.rbac = rbac;
+    this.totp = totp;
+    this.crypto = crypto;
+    this.mfaChallenges = mfaChallenges;
     this.frontendUrl =
         frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
+    this.googleClientId = googleClientId;
+    this.googleClientSecret = googleClientSecret;
+    this.googleRedirectUri = googleRedirectUri;
   }
 
   @PostMapping("/api/v1/auth/register")
@@ -88,6 +118,7 @@ public class AuthController {
     var user = users.create(body.email(), encoder.encode(body.password()), body.fullName());
     String orgId = users.createOrg(body.organizationName());
     users.addMember(orgId, user.id(), "owner");
+    rbac.onOrgCreated(orgId, user.id());
     billing.ensureTrial(orgId);
 
     Map<String, Object> emailVerification = new LinkedHashMap<>();
@@ -140,6 +171,200 @@ public class AuthController {
     if (!encoder.matches(body.password(), user.passwordHash())) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
     }
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
+    var security = users.security(user.id());
+    if (security.mfaEnabled()) {
+      String challenge = mfaChallenges.issue(user.id(), Instant.now().plus(5, ChronoUnit.MINUTES));
+      Map<String, Object> pending = new LinkedHashMap<>();
+      pending.put("mfaRequired", true);
+      pending.put("challengeId", challenge);
+      return pending;
+    }
+    return issueSession(user);
+  }
+
+  @PostMapping("/api/v1/auth/mfa/verify")
+  public Map<String, Object> verifyMfa(@RequestBody MfaVerifyRequest body) {
+    String userId =
+        mfaChallenges
+            .consume(body.challengeId())
+            .orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid MFA challenge"));
+    var user =
+        users
+            .findById(userId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid MFA challenge"));
+    var security = users.security(userId);
+    String secret = security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
+    if (!totp.verify(secret, body.code())) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid verification code");
+    }
+    users.audit(null, userId, "auth.mfa_verified", "login");
+    return issueSession(user);
+  }
+
+  @GetMapping("/api/v1/auth/providers")
+  public Map<String, Object> providers() {
+    return Map.of(
+        "google",
+        googleClientId != null
+            && !googleClientId.isBlank()
+            && googleClientSecret != null
+            && !googleClientSecret.isBlank(),
+        "mfa",
+        true);
+  }
+
+  @GetMapping("/api/v1/auth/google/start")
+  public Map<String, Object> googleStart() {
+    if (googleClientId == null || googleClientId.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Google sign-in is not configured");
+    }
+    String redirect =
+        googleRedirectUri == null || googleRedirectUri.isBlank()
+            ? frontendUrl + "/auth/callback"
+            : googleRedirectUri;
+    String url =
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id="
+            + googleClientId
+            + "&redirect_uri="
+            + java.net.URLEncoder.encode(redirect, java.nio.charset.StandardCharsets.UTF_8)
+            + "&response_type=code&scope=openid%20email%20profile&prompt=select_account";
+    return Map.of("url", url);
+  }
+
+  @PostMapping("/api/v1/auth/google/callback")
+  public Map<String, Object> googleCallback(@RequestBody Map<String, String> body) {
+    if (googleClientId == null
+        || googleClientId.isBlank()
+        || googleClientSecret == null
+        || googleClientSecret.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Google sign-in is not configured");
+    }
+    String code = body.getOrDefault("code", "");
+    if (code.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing authorization code");
+    }
+    try {
+      String redirect =
+          googleRedirectUri == null || googleRedirectUri.isBlank()
+              ? frontendUrl + "/auth/callback"
+              : googleRedirectUri;
+      var client = java.net.http.HttpClient.newHttpClient();
+      String form =
+          "code="
+              + java.net.URLEncoder.encode(code, java.nio.charset.StandardCharsets.UTF_8)
+              + "&client_id="
+              + java.net.URLEncoder.encode(googleClientId, java.nio.charset.StandardCharsets.UTF_8)
+              + "&client_secret="
+              + java.net.URLEncoder.encode(googleClientSecret, java.nio.charset.StandardCharsets.UTF_8)
+              + "&redirect_uri="
+              + java.net.URLEncoder.encode(redirect, java.nio.charset.StandardCharsets.UTF_8)
+              + "&grant_type=authorization_code";
+      var tokenRes =
+          client.send(
+              java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://oauth2.googleapis.com/token"))
+                  .header("Content-Type", "application/x-www-form-urlencoded")
+                  .POST(java.net.http.HttpRequest.BodyPublishers.ofString(form))
+                  .build(),
+              java.net.http.HttpResponse.BodyHandlers.ofString());
+      var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+      var tokenJson = mapper.readTree(tokenRes.body());
+      String accessToken = tokenJson.path("access_token").asText("");
+      if (accessToken.isBlank()) {
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google sign-in failed");
+      }
+      var profileRes =
+          client.send(
+              java.net.http.HttpRequest.newBuilder(
+                      java.net.URI.create("https://openidconnect.googleapis.com/v1/userinfo"))
+                  .header("Authorization", "Bearer " + accessToken)
+                  .GET()
+                  .build(),
+              java.net.http.HttpResponse.BodyHandlers.ofString());
+      var profile = mapper.readTree(profileRes.body());
+      String sub = profile.path("sub").asText("");
+      String emailAddr = profile.path("email").asText("").toLowerCase();
+      String name = profile.path("name").asText(emailAddr);
+      if (sub.isBlank() || emailAddr.isBlank()) {
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google sign-in failed");
+      }
+      var existing = users.findByGoogleSub(sub).or(() -> users.findByEmail(emailAddr));
+      UserStore.User user;
+      if (existing.isPresent()) {
+        user = existing.get();
+        users.bindGoogle(user.id(), sub);
+      } else {
+        user = users.create(emailAddr, encoder.encode(UUID.randomUUID().toString()), name);
+        users.bindGoogle(user.id(), sub);
+        users.markEmailVerified(user.id());
+        String orgId = users.createOrg(name + " workspace");
+        users.addMember(orgId, user.id(), "owner");
+        rbac.onOrgCreated(orgId, user.id());
+        billing.ensureTrial(orgId);
+      }
+      if (users.isDeactivated(user.id())) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+      }
+      var security = users.security(user.id());
+      if (security.mfaEnabled()) {
+        String challenge = mfaChallenges.issue(user.id(), Instant.now().plus(5, ChronoUnit.MINUTES));
+        return Map.of("mfaRequired", true, "challengeId", challenge);
+      }
+      return issueSession(user);
+    } catch (ResponseStatusException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google sign-in failed");
+    }
+  }
+
+  @PostMapping("/api/v1/auth/mfa/enroll")
+  public Map<String, Object> enrollMfa() {
+    UserPrincipal principal = access.requireUser();
+    String secret = totp.newSecret();
+    users.saveMfaSecret(principal.id(), crypto.encrypt(secret));
+    return Map.of("secret", secret, "otpauthUri", totp.otpauthUri(principal.email(), secret));
+  }
+
+  @PostMapping("/api/v1/auth/mfa/confirm")
+  public Map<String, Object> confirmMfa(@RequestBody MfaCodeRequest body) {
+    UserPrincipal principal = access.requireUser();
+    var security = users.security(principal.id());
+    String secret = security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
+    if (!totp.verify(secret, body.code())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification code");
+    }
+    users.enableMfa(principal.id());
+    users.audit(null, principal.id(), "auth.mfa_enabled", "totp");
+    return Map.of("ok", true);
+  }
+
+  @PostMapping("/api/v1/auth/mfa/disable")
+  public Map<String, Object> disableMfa(@RequestBody MfaCodeRequest body) {
+    UserPrincipal principal = access.requireUser();
+    var security = users.security(principal.id());
+    String secret = security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
+    if (!totp.verify(secret, body.code())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification code");
+    }
+    users.disableMfa(principal.id());
+    users.audit(null, principal.id(), "auth.mfa_disabled", "totp");
+    return Map.of("ok", true);
+  }
+
+  @PostMapping("/api/v1/auth/sessions/revoke-all")
+  public Map<String, Object> revokeAllSessions() {
+    UserPrincipal principal = access.requireUser();
+    jwt.revokeAll(principal.id());
+    users.audit(null, principal.id(), "auth.sessions_revoked", "all");
+    return Map.of("ok", true);
+  }
+
+  private Map<String, Object> issueSession(UserStore.User user) {
+    users.touchLastLogin(user.id());
     String token = jwt.issue(user.id(), user.email(), user.fullName());
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("token", token);
@@ -147,6 +372,7 @@ public class AuthController {
         "user",
         Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()));
     out.put("organizations", users.listMemberships(user.id()));
+    users.audit(null, user.id(), "auth.login", "session issued");
     return out;
   }
 
@@ -256,6 +482,7 @@ public class AuthController {
     }
     if (!users.isMember(token.orgId(), userId)) {
       users.addMember(token.orgId(), userId, token.role() == null ? "agent" : token.role());
+      rbac.onMemberAdded(token.orgId(), userId, token.role() == null ? "agent" : token.role());
     }
     users.markEmailVerified(userId);
     users.audit(token.orgId(), userId, "auth.invite_accepted", token.email());

@@ -7,6 +7,7 @@ import com.leadorbit.meta.CreativeTemplates;
 import com.leadorbit.meta.MetaAudienceTargeting;
 import com.leadorbit.meta.MetaLaunchService;
 import com.leadorbit.meta.MetaTargetingAdapter;
+import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.UserStore;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import org.springframework.stereotype.Service;
 public class CampaignWizardService {
 
   private final OrgAccessService access;
+  private final AuthorizationService authz;
   private final QuotaService quotas;
   private final MetaLaunchService launch;
   private final MetaTargetingAdapter targetingAdapter;
@@ -43,7 +45,31 @@ public class CampaignWizardService {
       JdbcTemplate jdbc,
       ObjectMapper mapper,
       StudioWizardBridge studioWizardBridge) {
+    this(
+        access,
+        null,
+        quotas,
+        launch,
+        targetingAdapter,
+        users,
+        jdbc,
+        mapper,
+        studioWizardBridge);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public CampaignWizardService(
+      OrgAccessService access,
+      AuthorizationService authz,
+      QuotaService quotas,
+      MetaLaunchService launch,
+      MetaTargetingAdapter targetingAdapter,
+      UserStore users,
+      JdbcTemplate jdbc,
+      ObjectMapper mapper,
+      StudioWizardBridge studioWizardBridge) {
     this.access = access;
+    this.authz = authz;
     this.quotas = quotas;
     this.launch = launch;
     this.targetingAdapter = targetingAdapter;
@@ -706,6 +732,9 @@ public class CampaignWizardService {
   public Map<String, Object> saveDraft(String orgId, Map<String, Object> brief, Map<String, Object> pack)
       throws Exception {
     String userId = access.requireMembership(orgId);
+    if (authz != null) {
+      authz.requirePermission(orgId, "ads.create");
+    }
     String proposalId = UUID.randomUUID().toString();
     jdbc.update(
         """
@@ -750,6 +779,9 @@ public class CampaignWizardService {
       Map<String, Object> creative)
       throws Exception {
     String userId = access.requireMembership(orgId);
+    if (authz != null) {
+      authz.requirePermission(orgId, "ads.create");
+    }
     quotas.assertCanLaunchCampaign(orgId);
 
     Map<String, Object> pack = buildPack(brief);

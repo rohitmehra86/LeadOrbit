@@ -13,6 +13,13 @@ public class UserStore {
 
   public record Membership(String orgId, String orgName, String role) {}
 
+  public record UserSecurity(
+      boolean emailVerified,
+      boolean deactivated,
+      boolean mfaEnabled,
+      String mfaSecretEnc,
+      String googleSub) {}
+
   private final JdbcTemplate jdbc;
 
   public UserStore(JdbcTemplate jdbc) {
@@ -89,6 +96,26 @@ public class UserStore {
     return roleInOrg(orgId, userId).isPresent();
   }
 
+  public boolean isActiveMember(String orgId, String userId) {
+    if (!isMember(orgId, userId)) {
+      return false;
+    }
+    try {
+      String status =
+          jdbc.query(
+                  "SELECT COALESCE(status, 'active') FROM lo_org_members WHERE org_id = ? AND user_id = ?",
+                  (rs, i) -> rs.getString(1),
+                  orgId,
+                  userId)
+              .stream()
+              .findFirst()
+              .orElse("active");
+      return "active".equalsIgnoreCase(status);
+    } catch (Exception e) {
+      return true;
+    }
+  }
+
   public List<Membership> listMemberships(String userId) {
     return jdbc.query(
         """
@@ -133,6 +160,100 @@ public class UserStore {
 
   public void updatePassword(String userId, String passwordHash) {
     jdbc.update("UPDATE lo_users SET password_hash = ? WHERE id = ?", passwordHash, userId);
+  }
+
+  public boolean isDeactivated(String userId) {
+    try {
+      Boolean flag =
+          jdbc.query(
+                  "SELECT deactivated_at FROM lo_users WHERE id = ?",
+                  (rs, i) -> rs.getTimestamp("deactivated_at") != null,
+                  userId)
+              .stream()
+              .findFirst()
+              .orElse(false);
+      return Boolean.TRUE.equals(flag);
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  public void setDeactivated(String userId, boolean deactivated) {
+    jdbc.update(
+        deactivated
+            ? "UPDATE lo_users SET deactivated_at = CURRENT_TIMESTAMP WHERE id = ?"
+            : "UPDATE lo_users SET deactivated_at = NULL WHERE id = ?",
+        userId);
+  }
+
+  public void touchLastLogin(String userId) {
+    try {
+      jdbc.update("UPDATE lo_users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?", userId);
+    } catch (Exception ignored) {
+    }
+  }
+
+  public UserSecurity security(String userId) {
+    try {
+      return jdbc
+          .query(
+              """
+              SELECT email_verified, deactivated_at, mfa_enabled, mfa_secret_enc, google_sub
+              FROM lo_users WHERE id = ?
+              """,
+              (rs, i) ->
+                  new UserSecurity(
+                      rs.getBoolean("email_verified"),
+                      rs.getTimestamp("deactivated_at") != null,
+                      rs.getBoolean("mfa_enabled"),
+                      rs.getString("mfa_secret_enc"),
+                      rs.getString("google_sub")),
+              userId)
+          .stream()
+          .findFirst()
+          .orElse(new UserSecurity(false, false, false, null, null));
+    } catch (Exception e) {
+      return new UserSecurity(false, false, false, null, null);
+    }
+  }
+
+  public void saveMfaSecret(String userId, String encryptedSecret) {
+    jdbc.update(
+        "UPDATE lo_users SET mfa_secret_enc = ?, mfa_enabled = FALSE WHERE id = ?",
+        encryptedSecret,
+        userId);
+  }
+
+  public void enableMfa(String userId) {
+    jdbc.update("UPDATE lo_users SET mfa_enabled = TRUE WHERE id = ?", userId);
+  }
+
+  public void disableMfa(String userId) {
+    jdbc.update(
+        "UPDATE lo_users SET mfa_enabled = FALSE, mfa_secret_enc = NULL WHERE id = ?", userId);
+  }
+
+  public void bindGoogle(String userId, String googleSub) {
+    jdbc.update("UPDATE lo_users SET google_sub = ? WHERE id = ?", googleSub, userId);
+  }
+
+  public Optional<User> findByGoogleSub(String googleSub) {
+    try {
+      return jdbc
+          .query(
+              "SELECT id, email, password_hash, full_name FROM lo_users WHERE google_sub = ?",
+              (rs, i) ->
+                  new User(
+                      rs.getString("id"),
+                      rs.getString("email"),
+                      rs.getString("password_hash"),
+                      rs.getString("full_name")),
+              googleSub)
+          .stream()
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
   }
 
   public void markEmailVerified(String userId) {

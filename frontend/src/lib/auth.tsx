@@ -22,7 +22,8 @@ type AuthState = {
   orgId: string | null;
   loading: boolean;
   sessionError: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<AuthResponse>;
+  completeMfa: (challengeId: string, code: string) => Promise<void>;
   register: (input: {
     email: string;
     password: string;
@@ -102,12 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void hydrate();
   }, [hydrate]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const data = await api<AuthResponse>("/api/v1/auth/login", {
-      method: "POST",
-      body: { email, password },
-      timeoutMs: 60000,
-    });
+  const applyAuth = useCallback((data: AuthResponse) => {
     const selected = applySession(data);
     setToken(data.token);
     setUser(data.user);
@@ -115,6 +111,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setOrgIdState(selected);
     setSessionError(null);
   }, []);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const data = await api<AuthResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body: { email, password },
+      timeoutMs: 60000,
+    });
+    if (data.mfaRequired) {
+      return data;
+    }
+    applyAuth(data);
+    return data;
+  }, [applyAuth]);
+
+  const completeMfa = useCallback(
+    async (challengeId: string, code: string) => {
+      const data = await api<AuthResponse>("/api/v1/auth/mfa/verify", {
+        method: "POST",
+        body: { challengeId, code },
+      });
+      applyAuth(data);
+    },
+    [applyAuth],
+  );
 
   const register = useCallback(
     async (input: {
@@ -182,6 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       sessionError,
       login,
+      completeMfa,
       register,
       logout,
       setSession,
@@ -196,6 +217,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       sessionError,
       login,
+      completeMfa,
       register,
       logout,
       setSession,

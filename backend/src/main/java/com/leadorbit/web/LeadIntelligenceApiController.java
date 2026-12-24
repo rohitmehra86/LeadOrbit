@@ -1,6 +1,7 @@
 package com.leadorbit.web;
 
 import com.leadorbit.crm.LeadIntelligenceService;
+import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.OrgAccessService;
 import java.util.Map;
 import org.springframework.web.bind.annotation.*;
@@ -10,11 +11,15 @@ import org.springframework.web.bind.annotation.*;
 public class LeadIntelligenceApiController {
 
   private final OrgAccessService access;
+  private final AuthorizationService authz;
   private final LeadIntelligenceService intelligence;
 
   public LeadIntelligenceApiController(
-      OrgAccessService access, LeadIntelligenceService intelligence) {
+      OrgAccessService access,
+      AuthorizationService authz,
+      LeadIntelligenceService intelligence) {
     this.access = access;
+    this.authz = authz;
     this.intelligence = intelligence;
   }
 
@@ -24,7 +29,8 @@ public class LeadIntelligenceApiController {
       @PathVariable String leadId,
       @RequestBody(required = false) Map<String, Object> body)
       throws Exception {
-    String userId = access.requireMembership(orgId);
+    authz.requireLeadAccess(orgId, leadId);
+    String userId = access.requireUser().id();
     boolean useAi = body == null || !Boolean.FALSE.equals(body.get("useAi"));
     return intelligence.scoreLead(orgId, userId, leadId, useAi);
   }
@@ -34,7 +40,8 @@ public class LeadIntelligenceApiController {
       @PathVariable String orgId,
       @PathVariable String leadId,
       @RequestBody Map<String, Object> body) {
-    access.requireMembership(orgId);
+    authz.requirePermission(orgId, "leads.edit");
+    authz.requireLeadAccess(orgId, leadId);
     return intelligence.applyHumanOverride(
         orgId,
         leadId,
@@ -44,14 +51,14 @@ public class LeadIntelligenceApiController {
 
   @GetMapping("/score-config")
   public Map<String, Object> getConfig(@PathVariable String orgId) {
-    access.requireMembership(orgId);
+    authz.requirePermission(orgId, "leads.view");
     return intelligence.scoreConfig(orgId);
   }
 
   @PutMapping("/score-config")
   public Map<String, Object> putConfig(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) {
-    access.requireMinRole(orgId, com.leadorbit.security.OrgRole.ADMIN);
+    authz.requirePermission(orgId, "leads.manage_pipeline");
     int hot = body.get("hotThreshold") instanceof Number n ? n.intValue() : 75;
     int warm = body.get("warmThreshold") instanceof Number n ? n.intValue() : 45;
     boolean enableAi = !Boolean.FALSE.equals(body.get("enableAi"));

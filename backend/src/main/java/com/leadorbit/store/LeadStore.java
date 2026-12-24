@@ -350,6 +350,22 @@ public class LeadStore {
         orgId);
   }
 
+  public Optional<String> createdBy(String orgId, String leadId) {
+    try {
+      return jdbc
+          .query(
+              "SELECT created_by_user_id FROM lo_leads WHERE org_id = ? AND id = ?",
+              (rs, i) -> rs.getString(1),
+              orgId,
+              leadId)
+          .stream()
+          .filter(v -> v != null && !v.isBlank())
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
+  }
+
   public Optional<Lead> findLead(String orgId, String leadId) {
     return jdbc
         .query(
