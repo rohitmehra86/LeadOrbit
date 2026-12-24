@@ -31,6 +31,7 @@ import {
   daysLeft,
   daysOfFunds,
   formatAmount,
+  formatSpend,
   funnel,
   healthTips,
   moneyStatus,
@@ -204,11 +205,12 @@ export function PerformancePanel({
   const b = p.budget;
   const a = p.account;
   const money = (x: number) => formatAmount(x, p.currency || "INR");
-  const spent = t?.spend ?? 0;
+  const spentKnown = t?.spend != null && Number.isFinite(t.spend);
+  const spent = spentKnown ? t!.spend! : 0;
   const n = results(p.leads, t);
   const leadsToday = results(0, p.today);
   const cpl = costPerResult(spent, n);
-  const preLaunch = !active && spent === 0;
+  const preLaunch = !active && spentKnown && spent === 0;
   const v = rejected
     ? {
         tone: "bad" as const,
@@ -365,7 +367,11 @@ export function PerformancePanel({
               </>
             }
           />
-          <Tile label="Money spent" value={money(spent)} sub={`${money(p.today?.spend ?? 0)} today${b?.type === "daily" ? ` · budget ${money(b.amount)}/day` : ""}`} />
+          <Tile
+            label="Money spent"
+            value={formatSpend(t?.spend, p.currency || "INR")}
+            sub={`${formatSpend(p.today?.spend, p.currency || "INR")} today${b?.type === "daily" ? ` · budget ${money(b.amount)}/day` : ""}`}
+          />
           <Tile
             label="Cost of one lead"
             value={cpl != null ? money(Math.round(cpl)) : "—"}
@@ -505,7 +511,7 @@ export function PerformancePanel({
               <div className="flex flex-wrap gap-2">
                 {(p.platforms || []).filter((r) => r.impressions > 0).map((r) => (
                   <span key={r.platform} className="rounded-full border border-ink/10 px-3 py-1 text-xs text-slate-mute">
-                    <b className="text-ink">{platformName(r.platform)}</b>: {r.metaLeads + r.chats} leads · {compactCount(r.reach)} people · {money(r.spend)}
+                    <b className="text-ink">{platformName(r.platform)}</b>: {r.metaLeads + r.chats} leads · {compactCount(r.reach)} people · {formatSpend(r.spend, p.currency || "INR")}
                   </span>
                 ))}
               </div>
@@ -559,7 +565,7 @@ export function PerformancePanel({
                       <td className="py-1.5 pr-3">
                         {new Date(`${d.date}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}
                       </td>
-                      <td className="py-1.5 pr-3 text-right tabular-nums">{money(d.spend)}</td>
+                      <td className="py-1.5 pr-3 text-right tabular-nums">{formatSpend(d.spend, p.currency || "INR")}</td>
                       <td className="py-1.5 pr-3 text-right tabular-nums">{compactCount(d.impressions)}</td>
                       <td className="py-1.5 pr-3 text-right tabular-nums">{d.clicks}</td>
                       <td className="py-1.5 text-right tabular-nums">{d.metaLeads + d.chats}</td>

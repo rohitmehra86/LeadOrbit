@@ -79,6 +79,20 @@ class CampaignOverviewServiceTest {
   }
 
   @Test
+  void summarizeDoesNotUseBudgetWhenMetaOmitsSpend() throws Exception {
+    JsonNode ad =
+        JSON.readTree(
+            """
+            {"effective_status":"ACTIVE","campaign":{"status":"ACTIVE"},
+             "adset":{"daily_budget":"30000"},
+             "insights":{"data":[{"impressions":"190","reach":"190"}]}}
+            """);
+    Map<String, Object> s = CampaignOverviewService.summarize(ad, NOW);
+    assertEquals(300.0, s.get("budgetAmount"));
+    assertNull(s.get("spend"));
+  }
+
+  @Test
   void summarizeReadsLinkClicksResultsBudgetSpendAndLeavesMissingMetricsEmpty() throws Exception {
     JsonNode ad =
         JSON.readTree(

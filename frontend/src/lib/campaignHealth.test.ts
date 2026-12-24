@@ -8,6 +8,7 @@ import {
   daysLeft,
   daysOfFunds,
   formatAmount,
+  formatSpend,
   healthTips,
   moneyStatus,
   moneyStillNeeded,
@@ -84,6 +85,13 @@ describe("numbers", () => {
     expect(compactCount(950)).toBe("950");
     expect(compactCount(18400)).toBe("18.4K");
     expect(compactCount(250000)).toBe("2.5L");
+  });
+
+  it("shows Meta spend and a dash when Meta has not reported spend", () => {
+    expect(formatSpend(26.27)).toBe("₹26.27");
+    expect(formatSpend(0)).toBe("₹0");
+    expect(formatSpend(null)).toBe("—");
+    expect(formatSpend(undefined)).toBe("—");
   });
 });
 

@@ -7,7 +7,8 @@ export type PerfStats = {
   impressions: number;
   reach: number;
   frequency: number;
-  spend: number;
+  /** Meta insights spend. Null when Meta has not reported spend. */
+  spend: number | null;
   clicks: number;
   /** Link click-through rate, in percent. */
   ctr: number;
@@ -75,6 +76,17 @@ export function costPerResult(spend: number, n: number): number | null {
   return n > 0 && spend > 0 ? spend / n : null;
 }
 
+/** Meta spend for health math. Unknown spend is not treated as a made-up amount on screen. */
+export function knownSpend(spend: number | null | undefined): number {
+  return spend != null && Number.isFinite(spend) ? spend : 0;
+}
+
+/** Show Meta spend, or — when Meta has not reported it. Never substitutes a budget. */
+export function formatSpend(amount: number | null | undefined, currency = "INR"): string {
+  if (amount == null || !Number.isFinite(amount)) return "—";
+  return formatAmount(amount, currency);
+}
+
 /** Whole days until `end` (rounded up), or null for no end date. */
 export function daysLeft(end: string | null | undefined, now = new Date()): number | null {
   if (!end) return null;
@@ -124,7 +136,7 @@ export function healthTips(p: Performance, active: boolean, now = new Date()): H
   const a = p.account;
   const b = p.budget;
   const n = results(p.leads, t);
-  const spend = t?.spend ?? 0;
+  const spend = knownSpend(t?.spend);
   const cpl = costPerResult(spend, n);
   const inr = (p.currency || "INR").toUpperCase() === "INR";
   const money = (x: number) => formatAmount(x, p.currency);
@@ -305,11 +317,12 @@ export function verdict(p: Performance, active: boolean, now = new Date()): Verd
   const t = p.totals;
   const b = p.budget;
   const n = results(p.leads, t);
-  const spend = t?.spend ?? 0;
+  const spend = knownSpend(t?.spend);
   const cpl = costPerResult(spend, n);
   const money = (x: number) => formatAmount(x, p.currency);
   const shown = compactCount(t?.impressions ?? 0);
-  const so = `So far: shown ${shown} times, ${leadWord(n)} for ${money(spend)}.`;
+  const spentText = t?.spend == null ? "an unknown amount" : money(spend);
+  const so = `So far: shown ${shown} times, ${leadWord(n)} for ${spentText}.`;
 
   if (p.account && p.account.status !== "ok") {
     return { tone: "bad", title: "Your ads may stop: there is a payment problem", detail: `${p.account.statusText}. Fix it in Meta billing.` };
@@ -382,7 +395,7 @@ export type Trend = { direction: "better" | "worse" | "steady"; text: string };
 export function trend(p: Performance): Trend | null {
   const days = p.days || [];
   if (days.length < 5) return null;
-  const sum = (rows: PerfStats[]) => rows.reduce((a, r) => ({ spend: a.spend + r.spend, res: a.res + r.metaLeads + r.chats }), { spend: 0, res: 0 });
+  const sum = (rows: PerfStats[]) => rows.reduce((a, r) => ({ spend: a.spend + knownSpend(r.spend), res: a.res + r.metaLeads + r.chats }), { spend: 0, res: 0 });
   const r = sum(days.slice(-3));
   const o = sum(days.slice(0, -3));
   if (r.spend <= 0 || o.spend <= 0 || r.res + o.res < 3) return null;
@@ -403,7 +416,7 @@ export const platformName = (x: string) => PLATFORM_NAME[x] || "Other apps";
 
 /** "Instagram brought the most leads (9 of 14)." from the platform split, or null. */
 export function platformSummary(p: Performance): string | null {
-  const rows = (p.platforms || []).filter((r) => r.spend > 0 || r.impressions > 0);
+  const rows = (p.platforms || []).filter((r) => knownSpend(r.spend) > 0 || r.impressions > 0);
   if (rows.length < 2) return null;
   const res = (r: PerfStats) => r.metaLeads + r.chats;
   const total = rows.reduce((a, r) => a + res(r), 0);
@@ -462,7 +475,7 @@ export function quickActions(p: Performance, active: boolean, now = new Date()):
   const out: QuickAction[] = [];
   const b = p.budget;
   const n = results(p.leads, p.totals);
-  const cpl = costPerResult(p.totals?.spend ?? 0, n);
+  const cpl = costPerResult(knownSpend(p.totals?.spend), n);
   const working = cpl != null && cpl <= CPL_HIGH && n >= 3;
   if (working && b.type === "daily" && b.remaining != null && b.remaining <= b.amount * 0.15) {
     const next = Math.max(b.amount + 50, Math.round((b.amount * 1.2) / 50) * 50);
