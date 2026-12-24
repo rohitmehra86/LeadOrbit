@@ -1,0 +1,45 @@
+package com.leadorbit.store;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class MfaChallengeStore {
+
+  private final JdbcTemplate jdbc;
+
+  public MfaChallengeStore(JdbcTemplate jdbc) {
+    this.jdbc = jdbc;
+  }
+
+  public String issue(String userId, Instant expiresAt) {
+    String id = UUID.randomUUID().toString();
+    jdbc.update(
+        "INSERT INTO lo_mfa_challenges (id, user_id, expires_at) VALUES (?, ?, ?)",
+        id,
+        userId,
+        Timestamp.from(expiresAt));
+    return id;
+  }
+
+  public Optional<String> consume(String challengeId) {
+    var row =
+        jdbc.query(
+            """
+            SELECT user_id FROM lo_mfa_challenges
+            WHERE id = ? AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+            """,
+            (rs, i) -> rs.getString(1),
+            challengeId);
+    if (row.isEmpty()) {
+      return Optional.empty();
+    }
+    jdbc.update(
+        "UPDATE lo_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?", challengeId);
+    return Optional.of(row.get(0));
+  }
+}

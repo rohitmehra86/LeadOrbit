@@ -2,7 +2,6 @@ package com.leadorbit.web;
 
 import com.leadorbit.meta.MetaCommentsService;
 import com.leadorbit.security.OrgAccessService;
-import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.UserStore;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -21,11 +20,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class CommentsApiController {
 
   private final OrgAccessService access;
+  private final com.leadorbit.security.AuthorizationService authz;
   private final MetaCommentsService comments;
   private final UserStore users;
 
-  public CommentsApiController(OrgAccessService access, MetaCommentsService comments, UserStore users) {
+  public CommentsApiController(
+      OrgAccessService access,
+      com.leadorbit.security.AuthorizationService authz,
+      MetaCommentsService comments,
+      UserStore users) {
     this.access = access;
+    this.authz = authz;
     this.comments = comments;
     this.users = users;
   }
@@ -33,13 +38,13 @@ public class CommentsApiController {
   @GetMapping("/api/v1/orgs/{orgId}/comments")
   public Map<String, Object> list(
       @PathVariable String orgId, @RequestParam(required = false) String campaignId) {
-    access.requireMembership(orgId);
+    authz.requireAnyPermission(orgId, "ads.view", "leads.view_customer_conversations");
     return comments.list(orgId, campaignId == null || campaignId.isBlank() ? null : campaignId.trim());
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/comments/reply")
   public Map<String, Object> reply(@PathVariable String orgId, @RequestBody Map<String, Object> body) {
-    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
+    String userId = authz.requireAuthenticatedPermission(orgId, "ads.edit").userId();
     String postId = str(body.get("postId"));
     String commentId = str(body.get("commentId"));
     Map<String, Object> out = comments.reply(orgId, postId, commentId, str(body.get("message")));

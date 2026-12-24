@@ -16,9 +16,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class JwtAuthFilter extends OncePerRequestFilter {
 
   private final JwtService jwt;
+  private final SupabaseIdentityService supabaseIdentity;
 
-  public JwtAuthFilter(JwtService jwt) {
+  public JwtAuthFilter(JwtService jwt, SupabaseIdentityService supabaseIdentity) {
     this.jwt = jwt;
+    this.supabaseIdentity = supabaseIdentity;
   }
 
   @Override
@@ -44,6 +46,15 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
       } catch (Exception ignored) {
         SecurityContextHolder.clearContext();
+        supabaseIdentity
+            .principalForAccessToken(token)
+            .ifPresent(
+                principal -> {
+                  var auth =
+                      new UsernamePasswordAuthenticationToken(
+                          principal, null, principal.getAuthorities());
+                  SecurityContextHolder.getContext().setAuthentication(auth);
+                });
       }
     }
     filterChain.doFilter(request, response);

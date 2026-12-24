@@ -41,6 +41,26 @@ function AcceptForm() {
           password: String(fd.get("password")),
         },
       });
+      const { getSupabaseBrowserClient } = await import("@/lib/supabaseAuth");
+      const supabase = await getSupabaseBrowserClient();
+      if (supabase) {
+        const signed = await supabase.auth.signInWithPassword({
+          email: res.user.email,
+          password: String(fd.get("password")),
+        });
+        if (signed.error || !signed.data.session) {
+          throw new ApiError(401, "Unauthorized", "Invite accepted. Sign in to continue.");
+        }
+        const linked = await api<{
+          token: string;
+          user: { id: string; email: string; fullName: string };
+          organizations: { orgId: string; orgName: string; role: string }[];
+        }>("/api/v1/auth/session", { method: "POST", token: signed.data.session.access_token, body: {} });
+        setSession(linked.token, linked.user, linked.organizations);
+        const orgId = linked.organizations[0]?.orgId;
+        router.push(orgId ? `/app/${orgId}/dashboard` : "/onboarding");
+        return;
+      }
       setSession(res.token, res.user, res.organizations);
       const orgId = res.organizations[0]?.orgId;
       router.push(orgId ? `/app/${orgId}/dashboard` : "/onboarding");

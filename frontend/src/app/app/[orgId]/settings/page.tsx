@@ -52,6 +52,9 @@ export default function SettingsPage() {
             <Link className="btn-ghost w-full" href={`/app/${orgId}/settings/ai`}>AI Providers (BYOK)</Link>
             <Link className="btn-ghost w-full" href={`/app/${orgId}/meta`}>Meta connection</Link>
             <Link className="btn-ghost w-full" href={`/app/${orgId}/team`}>Team & roles</Link>
+            <Link className="btn-ghost w-full" href={`/app/${orgId}/settings/users`}>Users</Link>
+            <Link className="btn-ghost w-full" href={`/app/${orgId}/settings/roles`}>Roles</Link>
+            <Link className="btn-ghost w-full" href={`/app/${orgId}/settings/security`}>Security</Link>
             <Link className="btn-ghost w-full" href="/onboarding">Create another organization</Link>
           </div>
         </div>

@@ -4,7 +4,6 @@ import com.leadorbit.campaign.AdRules;
 import com.leadorbit.campaign.CampaignWizardService;
 import com.leadorbit.meta.MetaLaunchProblem;
 import com.leadorbit.security.OrgAccessService;
-import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.CampaignDraftStore;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,12 +18,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class CampaignWizardApiController {
 
   private final OrgAccessService access;
+  private final com.leadorbit.security.AuthorizationService authz;
   private final CampaignWizardService wizard;
   private final CampaignDraftStore drafts;
 
   public CampaignWizardApiController(
-      OrgAccessService access, CampaignWizardService wizard, CampaignDraftStore drafts) {
+      OrgAccessService access,
+      com.leadorbit.security.AuthorizationService authz,
+      CampaignWizardService wizard,
+      CampaignDraftStore drafts) {
     this.access = access;
+    this.authz = authz;
     this.wizard = wizard;
     this.drafts = drafts;
   }
@@ -32,7 +36,7 @@ public class CampaignWizardApiController {
   @PostMapping("/api/v1/orgs/{orgId}/campaign-wizard/pack")
   public Map<String, Object> pack(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) {
-    access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
+    authz.requireAuthenticatedPermission(orgId, "ads.create");
     Map<String, Object> brief = briefFrom(body);
     return Map.of("pack", wizard.buildPack(brief), "brief", brief);
   }
@@ -40,7 +44,7 @@ public class CampaignWizardApiController {
   @PostMapping("/api/v1/orgs/{orgId}/campaign-wizard/draft")
   public Map<String, Object> draft(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
-    access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
+    authz.requireAuthenticatedPermission(orgId, "ads.create");
     Map<String, Object> brief = briefFrom(body);
     Map<String, Object> pack = wizard.buildPack(brief);
     return wizard.saveDraft(orgId, brief, pack);
@@ -50,7 +54,7 @@ public class CampaignWizardApiController {
   public ResponseEntity<Map<String, Object>> launch(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
     // Any signed-in org member can publish PAUSED ads after connecting their Meta Ad Account.
-    String userId = access.requireAuthenticatedMinRole(orgId, OrgRole.AGENT);
+    String userId = authz.requireAuthenticatedPermission(orgId, "ads.create").userId();
     Map<String, Object> brief = briefFrom(body);
     String variantId = String.valueOf(body.getOrDefault("variantId", "A"));
     boolean approve = Boolean.parseBoolean(String.valueOf(body.getOrDefault("approve", "true")));

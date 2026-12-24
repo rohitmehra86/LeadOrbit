@@ -2,6 +2,7 @@ package com.leadorbit.web;
 
 import com.leadorbit.billing.PaymentProviders;
 import com.leadorbit.billing.QuotaService;
+import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.store.BillingStore;
 import com.leadorbit.store.UserStore;
@@ -19,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class BillingApiController {
 
   private final OrgAccessService access;
+  private final AuthorizationService authz;
   private final BillingStore billing;
   private final UserStore users;
   private final QuotaService quotas;
@@ -26,11 +28,13 @@ public class BillingApiController {
 
   public BillingApiController(
       OrgAccessService access,
+      AuthorizationService authz,
       BillingStore billing,
       UserStore users,
       QuotaService quotas,
       PaymentProviders payments) {
     this.access = access;
+    this.authz = authz;
     this.billing = billing;
     this.users = users;
     this.quotas = quotas;
@@ -50,7 +54,7 @@ public class BillingApiController {
 
   @GetMapping("/api/v1/orgs/{orgId}/billing")
   public Map<String, Object> billing(@PathVariable String orgId) {
-    access.requireMembership(orgId);
+    authz.requirePermission(orgId, "billing.view");
     Map<String, Object> snap = quotas.snapshot(orgId);
     @SuppressWarnings("unchecked")
     Map<String, Object> sub = (Map<String, Object>) snap.getOrDefault("subscription", Map.of());
@@ -84,7 +88,7 @@ public class BillingApiController {
   @PostMapping("/api/v1/orgs/{orgId}/billing/checkout")
   public Map<String, Object> checkout(
       @PathVariable String orgId, @RequestBody Map<String, String> body) throws Exception {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = authz.requirePermission(orgId, "billing.change_plan").userId();
     String planCode = body.getOrDefault("planCode", "growth");
     String cycle = body.getOrDefault("billingCycle", "monthly");
     String provider = body.getOrDefault("provider", payments.razorpayConfigured() ? "razorpay" : "stripe");
@@ -115,7 +119,7 @@ public class BillingApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/billing/cancel")
   public Map<String, Object> cancel(@PathVariable String orgId) {
-    String userId = access.requireRole(orgId, "owner", "admin");
+    String userId = authz.requirePermission(orgId, "billing.manage").userId();
     billing.cancel(orgId);
     users.audit(orgId, userId, "billing.cancel", "user_requested");
     return Map.of("ok", true, "status", "canceled");

@@ -13,7 +13,25 @@ public enum OrgRole {
     if (raw == null || raw.isBlank()) {
       return AGENT;
     }
-    return OrgRole.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+    String normalized = raw.trim().toLowerCase(Locale.ROOT);
+    return switch (normalized) {
+      case "owner", "organization_owner" -> OWNER;
+      case "admin", "organization_admin" -> ADMIN;
+      case "manager",
+          "legacy_manager",
+          "marketing_manager",
+          "crm_manager",
+          "sales_manager",
+          "team_leader" -> MANAGER;
+      case "agent", "sales_executive", "telecaller", "analyst", "viewer", "sales" -> AGENT;
+      default -> {
+        try {
+          yield OrgRole.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+          yield AGENT;
+        }
+      }
+    };
   }
 
   public boolean isAtLeast(OrgRole required) {

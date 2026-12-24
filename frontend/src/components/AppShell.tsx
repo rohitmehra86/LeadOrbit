@@ -27,12 +27,14 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
+import { can, type AccessPayload } from "@/lib/permissions";
 import clsx from "clsx";
 
 type NavItem = {
   href: string;
   label: string;
   icon: React.ComponentType<{ size?: number; className?: string }>;
+  permission?: string;
 };
 
 type NavGroup = { title: string; items: NavItem[] };
@@ -45,18 +47,18 @@ const NAV: NavGroup[] = [
   {
     title: "AI & Marketing",
     items: [
-      { href: "studio", label: "Creative Studio", icon: Sparkles },
-      { href: "wizard", label: "Campaign Wizard", icon: Wand2 },
-      { href: "campaigns", label: "Campaigns", icon: Workflow },
-      { href: "analyst", label: "Marketing Analytics", icon: LineChart },
+      { href: "studio", label: "Creative Studio", icon: Sparkles, permission: "ads.manage_creatives" },
+      { href: "wizard", label: "Campaign Wizard", icon: Wand2, permission: "ads.create" },
+      { href: "campaigns", label: "Campaigns", icon: Workflow, permission: "ads.view" },
+      { href: "analyst", label: "Marketing Analytics", icon: LineChart, permission: "analytics.view" },
     ],
   },
   {
     title: "Sales",
     items: [
-      { href: "leads", label: "Leads", icon: Users },
-      { href: "comments", label: "Ad comments", icon: MessageCircle },
-      { href: "crm", label: "CRM Pipeline", icon: Workflow },
+      { href: "leads", label: "Leads", icon: Users, permission: "leads.view" },
+      { href: "comments", label: "Ad comments", icon: MessageCircle, permission: "ads.view" },
+      { href: "crm", label: "CRM Pipeline", icon: Workflow, permission: "leads.view" },
       { href: "sales-copilot", label: "Follow-ups", icon: MessageSquareText },
       { href: "properties", label: "Properties", icon: Building2 },
     ],
@@ -64,15 +66,15 @@ const NAV: NavGroup[] = [
   {
     title: "Management",
     items: [
-      { href: "team", label: "Team", icon: Users },
-      { href: "reports", label: "Reports", icon: BarChart3 },
-      { href: "meta", label: "Integrations", icon: Link2 },
+      { href: "team", label: "Team", icon: Users, permission: "users.view" },
+      { href: "reports", label: "Reports", icon: BarChart3, permission: "reports.view" },
+      { href: "meta", label: "Integrations", icon: Link2, permission: "integrations.view" },
     ],
   },
   {
     title: "Configuration",
     items: [
-      { href: "billing", label: "Billing", icon: CreditCard },
+      { href: "billing", label: "Billing", icon: CreditCard, permission: "billing.view" },
       { href: "settings", label: "Settings", icon: Settings },
     ],
   },
@@ -93,6 +95,7 @@ export function AppShell({
   const [search, setSearch] = useState("");
   const [notifOpen, setNotifOpen] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [access, setAccess] = useState<AccessPayload | null>(null);
   const [notifs, setNotifs] = useState<
     Array<{ id: string; title: string; body: string; kind: string; readAt?: string | null }>
   >([]);
@@ -101,6 +104,13 @@ export function AppShell({
     () => organizations.find((o) => o.orgId === orgId),
     [organizations, orgId],
   );
+
+  useEffect(() => {
+    if (!token || !orgId) return;
+    api<AccessPayload>(`/api/v1/orgs/${orgId}/access`, { token })
+      .then(setAccess)
+      .catch(() => setAccess(null));
+  }, [token, orgId]);
 
   useEffect(() => {
     if (!token || !orgId) return;
@@ -207,7 +217,12 @@ export function AppShell({
           ) : null}
 
           <nav className="flex-1 space-y-5 overflow-y-auto px-2 py-4">
-            {NAV.map((group) => (
+            {NAV.map((group) => {
+              const items = group.items.filter(
+                (link) => !link.permission || !access || can(access, link.permission),
+              );
+              if (items.length === 0) return null;
+              return (
               <div key={group.title}>
                 {!isCollapsed ? (
                   <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-white/35">
@@ -215,7 +230,7 @@ export function AppShell({
                   </p>
                 ) : null}
                 <div className="space-y-0.5">
-                  {group.items.map((link) => {
+                  {items.map((link) => {
                     const href = `/app/${orgId}/${link.href}`;
                     const active = Boolean(pathname?.startsWith(href));
                     const Icon = link.icon;
@@ -238,7 +253,8 @@ export function AppShell({
                   })}
                 </div>
               </div>
-            ))}
+            );
+            })}
           </nav>
 
           <div className="border-t border-white/10 p-3">

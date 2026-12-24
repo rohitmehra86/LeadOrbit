@@ -2,8 +2,11 @@ package com.leadorbit.web;
 
 import com.leadorbit.billing.QuotaService;
 import com.leadorbit.email.EmailService;
+import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.OrgRole;
+import com.leadorbit.security.RbacBootstrap;
+import com.leadorbit.security.RoleTemplates;
 import com.leadorbit.security.UserPrincipal;
 import com.leadorbit.store.AuthTokenStore;
 import com.leadorbit.store.BillingStore;
@@ -36,6 +39,8 @@ public class OrgApiController {
       @NotBlank String email, @NotBlank @Size(min = 2, max = 32) String role) {}
 
   private final OrgAccessService access;
+  private final AuthorizationService authz;
+  private final RbacBootstrap rbac;
   private final UserStore users;
   private final LeadStore leads;
   private final PropertyStore properties;
@@ -47,6 +52,8 @@ public class OrgApiController {
 
   public OrgApiController(
       OrgAccessService access,
+      AuthorizationService authz,
+      RbacBootstrap rbac,
       UserStore users,
       LeadStore leads,
       PropertyStore properties,
@@ -56,6 +63,8 @@ public class OrgApiController {
       QuotaService quotas,
       BillingStore billing) {
     this.access = access;
+    this.authz = authz;
+    this.rbac = rbac;
     this.users = users;
     this.leads = leads;
     this.properties = properties;
@@ -71,6 +80,7 @@ public class OrgApiController {
     UserPrincipal principal = access.requireUser();
     String orgId = users.createOrg(body.name());
     users.addMember(orgId, principal.id(), "owner");
+    rbac.onOrgCreated(orgId, principal.id());
     billing.ensureTrial(orgId);
     users.audit(orgId, principal.id(), "org.create", body.name());
     return Map.of("id", orgId, "name", body.name(), "role", "owner");
@@ -78,22 +88,27 @@ public class OrgApiController {
 
   @GetMapping("/api/v1/orgs/{orgId}/dashboard")
   public Map<String, Object> dashboard(@PathVariable String orgId) {
-    access.requireMembership(orgId);
+    var ctx = authz.requirePermission(orgId, "organization.view");
+    rbac.ensureOrg(orgId);
+    var visibleLeads = ctx.has("leads.view") ? authz.visibleLeads(orgId) : java.util.List.<com.leadorbit.store.LeadStore.Lead>of();
     Map<String, Object> out = new LinkedHashMap<>();
-    out.put("leadCount", leads.countLeads(orgId));
-    out.put("campaignCount", leads.countLaunchPlans(orgId));
+    out.put("leadCount", visibleLeads.size());
+    out.put("campaignCount", ctx.has("ads.view") ? leads.countLaunchPlans(orgId) : 0);
     out.put("propertyCount", properties.list(orgId).size());
     out.put("meta", connections.toPublic(orgId));
-    // Show enough recent plans so the dashboard matches campaignCount for typical orgs.
-    out.put("recentCampaigns", leads.listLaunchPlans(orgId).stream().limit(10).toList());
-    out.put("recentLeads", leads.listLeads(orgId).stream().limit(8).toList());
+    out.put(
+        "recentCampaigns",
+        ctx.has("ads.view") ? leads.listLaunchPlans(orgId).stream().limit(10).toList() : java.util.List.of());
+    out.put(
+        "recentLeads",
+        visibleLeads.stream().limit(8).map(lead -> authz.presentLead(ctx, lead)).toList());
     out.put("pipeline", leads.pipelineCounts(orgId));
     return out;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/members")
   public Map<String, Object> members(@PathVariable String orgId) {
-    access.requireMembership(orgId);
+    authz.requirePermission(orgId, "users.view");
     var items =
         users.listOrgMembers(orgId).stream()
             .map(
@@ -114,12 +129,15 @@ public class OrgApiController {
   @PostMapping("/api/v1/orgs/{orgId}/members")
   public Map<String, Object> invite(
       @PathVariable String orgId, @RequestBody InviteMemberRequest body) {
-    String actorId = access.requireRole(orgId, "owner", "admin");
+    String actorId = authz.requirePermission(orgId, "users.invite").userId();
     quotas.assertCanAddUser(orgId);
     String role = body.role().toLowerCase();
-    if (!OrgRole.ASSIGNABLE.contains(role)) {
+    if (!OrgRole.ASSIGNABLE.contains(role)
+        && !RoleTemplates.SYSTEM_CODES.contains(RoleTemplates.fromLegacyRole(role))
+        && !"manager".equals(role)) {
       throw new ResponseStatusException(
-          HttpStatus.BAD_REQUEST, "role must be admin, manager, or agent");
+          HttpStatus.BAD_REQUEST,
+          "role must be admin, manager, agent, or a system role code");
     }
     String emailAddr = body.email().trim().toLowerCase();
     var existing = users.findByEmail(emailAddr);
@@ -131,7 +149,8 @@ public class OrgApiController {
     out.put("emailConfigured", email.configured());
 
     if (existing.isPresent()) {
-      users.addMember(orgId, existing.get().id(), role);
+      users.addMember(orgId, existing.get().id(), RoleTemplates.toLegacyRole(RoleTemplates.fromLegacyRole(role)));
+      rbac.onMemberAdded(orgId, existing.get().id(), role);
       users.audit(orgId, actorId, "org.invite", existing.get().email() + " as " + role);
       out.put("ok", true);
       out.put("userId", existing.get().id());

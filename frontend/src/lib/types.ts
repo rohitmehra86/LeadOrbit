@@ -14,6 +14,8 @@ export type AuthResponse = {
   token: string;
   user: User;
   organizations: Membership[];
+  mfaRequired?: boolean;
+  challengeId?: string;
 };
 
 export type Property = {

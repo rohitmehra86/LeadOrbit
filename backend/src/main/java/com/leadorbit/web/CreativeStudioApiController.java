@@ -15,7 +15,6 @@ import com.leadorbit.media.FfmpegVideoComposer;
 import com.leadorbit.media.StudioWizardBridge;
 import com.leadorbit.media.SupabaseStorageService;
 import com.leadorbit.security.OrgAccessService;
-import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.AiCreatorStore;
 import com.leadorbit.store.AiJobStore;
 import com.leadorbit.store.AiUsageStore;
@@ -39,6 +38,7 @@ public class CreativeStudioApiController {
   private static final int ASSET_PREVIEW_TTL_SECONDS = 3600;
 
   private final OrgAccessService access;
+  private final com.leadorbit.security.AuthorizationService authz;
   private final AiConfigResolver aiConfig;
   private final ProviderAiGateway gateway;
   private final GeminiVideoClient geminiVideo;
@@ -56,6 +56,7 @@ public class CreativeStudioApiController {
 
   public CreativeStudioApiController(
       OrgAccessService access,
+      com.leadorbit.security.AuthorizationService authz,
       AiConfigResolver aiConfig,
       ProviderAiGateway gateway,
       GeminiVideoClient geminiVideo,
@@ -71,6 +72,7 @@ public class CreativeStudioApiController {
       SupabaseStorageService storage,
       ObjectMapper mapper) {
     this.access = access;
+    this.authz = authz;
     this.aiConfig = aiConfig;
     this.gateway = gateway;
     this.geminiVideo = geminiVideo;
@@ -305,13 +307,13 @@ public class CreativeStudioApiController {
   @PostMapping("/assets/{id}/restore/{versionId}")
   public Asset restore(
       @PathVariable String orgId, @PathVariable String id, @PathVariable String versionId) {
-    String userId = access.requireMembership(orgId);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     return assets.restoreVersion(orgId, id, versionId, userId);
   }
 
   @PostMapping("/assets/{id}/approve")
   public Asset approve(@PathVariable String orgId, @PathVariable String id) {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     Asset approved = assets.approve(orgId, id);
     users.audit(orgId, userId, "studio.asset.approve", id);
     return approved;
@@ -320,7 +322,7 @@ public class CreativeStudioApiController {
   @PostMapping("/assets/{id}/attach-campaign")
   public Asset attach(
       @PathVariable String orgId, @PathVariable String id, @RequestBody Map<String, Object> body) {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     String campaignId = str(body, "campaignId", "");
     if (campaignId.isBlank()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "campaignId required");
@@ -337,7 +339,7 @@ public class CreativeStudioApiController {
   @PostMapping("/assets/{id}/export-wizard-media")
   public Map<String, Object> exportWizardMedia(
       @PathVariable String orgId, @PathVariable String id) throws Exception {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     CreativeMediaService.MediaAsset media = wizardBridge.importApprovedAsset(orgId, userId, id);
     users.audit(orgId, userId, "studio.asset.export_wizard", id + "->" + media.id());
     Map<String, Object> out = new LinkedHashMap<>();
@@ -520,7 +522,7 @@ public class CreativeStudioApiController {
       @PathVariable String orgId,
       @PathVariable String creatorId,
       @RequestBody Map<String, Object> body) {
-    access.requireMinRole(orgId, OrgRole.MANAGER);
+    authz.requirePermission(orgId, "ads.manage_creatives").userId();
     String voiceId = str(body, "voiceId", "");
     if (voiceId.isBlank()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "voiceId is required");
@@ -539,7 +541,7 @@ public class CreativeStudioApiController {
   @PostMapping("/creators")
   public Map<String, Object> createCreator(
       @PathVariable String orgId, @RequestBody Map<String, Object> body) throws Exception {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     boolean consent = Boolean.TRUE.equals(body.get("consentAccepted")) || isTruthy(body.get("consentAccepted"));
     if (!consent) {
       throw new ResponseStatusException(
@@ -594,7 +596,7 @@ public class CreativeStudioApiController {
       @PathVariable String creatorId,
       @RequestBody(required = false) Map<String, Object> body)
       throws Exception {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     if (!heygen.configured()) {
       throw new ResponseStatusException(HttpStatus.FAILED_DEPENDENCY, "HEYGEN_API_KEY required");
     }
@@ -684,7 +686,7 @@ public class CreativeStudioApiController {
   @PostMapping("/creators/{creatorId}/revoke")
   public Map<String, Object> revokeCreator(
       @PathVariable String orgId, @PathVariable String creatorId) {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     var existing =
         creators
             .find(orgId, creatorId)
@@ -731,7 +733,7 @@ public class CreativeStudioApiController {
       @PathVariable String creatorId,
       @RequestBody Map<String, Object> body)
       throws Exception {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     quotas.assertCanUseAi(orgId);
     usage.assertWithinLimits(orgId);
     if (!heygen.configured()) {

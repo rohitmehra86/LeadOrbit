@@ -37,6 +37,10 @@ leadorbit:
   jwt:
     secret: ${JWT_SECRET:leadorbit-dev-secret-change-me-32chars!!}
     ttl-seconds: ${JWT_TTL_SECONDS:86400}
+  google:
+    client-id: ${GOOGLE_OAUTH_CLIENT_ID:}
+    client-secret: ${GOOGLE_OAUTH_CLIENT_SECRET:}
+    redirect-uri: ${GOOGLE_OAUTH_REDIRECT_URI:}
   openai:
     api-key: ${OPENAI_API_KEY:}
     model: ${OPENAI_MODEL:gpt-4o-mini}
@@ -139,7 +143,7 @@ spring:
   sql:
     init:
       mode: always
-      schema-locations: classpath:schema.sql
+      schema-locations: classpath:schema.sql,classpath:schema-rbac.sql
   h2:
     console:
       enabled: true

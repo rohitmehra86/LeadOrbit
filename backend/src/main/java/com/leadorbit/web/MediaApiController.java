@@ -2,7 +2,6 @@ package com.leadorbit.web;
 
 import com.leadorbit.media.SupabaseStorageService;
 import com.leadorbit.security.OrgAccessService;
-import com.leadorbit.security.OrgRole;
 import com.leadorbit.store.UserStore;
 import java.util.Base64;
 import java.util.Map;
@@ -19,16 +18,19 @@ import org.springframework.web.server.ResponseStatusException;
 public class MediaApiController {
 
   private final OrgAccessService access;
+  private final com.leadorbit.security.AuthorizationService authz;
   private final SupabaseStorageService storage;
   private final UserStore users;
   private final JdbcTemplate jdbc;
 
   public MediaApiController(
       OrgAccessService access,
+      com.leadorbit.security.AuthorizationService authz,
       SupabaseStorageService storage,
       UserStore users,
       JdbcTemplate jdbc) {
     this.access = access;
+    this.authz = authz;
     this.storage = storage;
     this.users = users;
     this.jdbc = jdbc;
@@ -37,7 +39,7 @@ public class MediaApiController {
   @PostMapping("/api/v1/orgs/{orgId}/media/upload")
   public Map<String, Object> upload(
       @PathVariable String orgId, @RequestBody Map<String, String> body) throws Exception {
-    String userId = access.requireMinRole(orgId, OrgRole.MANAGER);
+    String userId = authz.requirePermission(orgId, "ads.manage_creatives").userId();
     String filename = body.getOrDefault("filename", "upload.bin");
     String contentType = body.getOrDefault("contentType", "application/octet-stream");
     String folder = body.getOrDefault("folder", "general");
