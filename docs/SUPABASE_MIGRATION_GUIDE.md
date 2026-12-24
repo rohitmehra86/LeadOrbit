@@ -10,6 +10,10 @@ It adds MFA and deactivation columns, RBAC tables, the permission catalog, helpe
 
 It adds `lo_lead_shares` and updates `lo_can_access_lead` so a lead is visible when it is shared with the caller or one of the caller's teams. `EXPLICITLY_SHARED` no longer falls back to assigned-only.
 
+`database/supabase/migrations/20261224180000_lo_auth_user_link.sql`
+
+It adds nullable `lo_users.auth_user_id` so an existing LeadOrbit user can be linked to Supabase Auth without changing `lo_org_members`.
+
 ## Local validation performed
 
 The full migration directory was applied in filename order to a throwaway local Postgres 16 database. The RBAC migration created 112 permission rows and the helper functions. Staging and production were not changed.
@@ -17,7 +21,7 @@ The full migration directory was applied in filename order to a throwaway local 
 ## Staging procedure
 
 1. Confirm the target is the staging project, not production.
-2. Review migration history and confirm `20261224120000_lo_rbac.sql` and `20261224153000_lo_lead_shares.sql` are not already applied.
+2. Review migration history and confirm `20261224120000_lo_rbac.sql`, `20261224153000_lo_lead_shares.sql`, and `20261224180000_lo_auth_user_link.sql` are not already applied.
 3. Apply the pending migrations.
 4. Start the API so each organization seeds role templates on first access.
 5. Sign in as an existing owner, manager, and agent.

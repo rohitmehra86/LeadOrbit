@@ -14,6 +14,7 @@ export default function RegisterPage() {
   const { register } = useAuth();
   const router = useRouter();
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
 
@@ -21,6 +22,7 @@ export default function RegisterPage() {
     e.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     const fd = new FormData(e.currentTarget);
     try {
       await register({
@@ -32,7 +34,11 @@ export default function RegisterPage() {
       const org = localStorage.getItem("lo_org");
       router.push(org ? `/app/${org}/dashboard` : "/onboarding");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Registration failed");
+      if (err instanceof ApiError && err.status === 200) {
+        setNotice(err.message);
+      } else {
+        setError(err instanceof ApiError ? err.message : "Registration failed");
+      }
     } finally {
       setBusy(false);
     }
@@ -52,6 +58,7 @@ export default function RegisterPage() {
       }
     >
       {error ? <ErrorBanner message={error} /> : null}
+      {notice ? <p className="mb-4 text-sm text-success">{notice}</p> : null}
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
           <label className="label">Full name</label>

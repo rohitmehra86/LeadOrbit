@@ -1,6 +1,10 @@
 # Authentication and authorization
 
-LeadOrbit keeps its existing identity model. Users sign in with email and password against `lo_users`. The API issues a JWT. This work does not migrate production identity to Supabase Auth.
+When `SUPABASE_URL` and `SUPABASE_ANON_KEY` are set, Supabase Auth is the identity provider for login, signup, email verification, password reset, Google sign-in, MFA, logout, session expiry, and session revocation. LeadOrbit still stores organization membership on `lo_users.id`. `lo_users.auth_user_id` links that profile to `auth.users.id`. There is no second application auth table.
+
+Existing users keep their organization because a matching email links to the existing `lo_users` row. Before cutover, `SUPABASE_SERVICE_ROLE_KEY` is required so the first successful password check can import the existing BCrypt hash into Supabase Auth. That backfill is not run against staging or production in this change.
+
+When those Supabase keys are absent, local development and automated tests keep the previous LeadOrbit JWT login.
 
 ## Sign-in surfaces
 
@@ -8,9 +12,11 @@ LeadOrbit keeps its existing identity model. Users sign in with email and passwo
 - `/forgot-password`, `/reset-password`, `/verify-email`
 - `/auth/callback`, `/mfa`, `/unauthorized`
 
-Passwords are stored with BCrypt. Login returns a JWT unless MFA is enabled, in which case the API returns a short-lived challenge and the session is issued only after TOTP verification. Logout revokes the current `jti`. `/api/v1/auth/sessions/revoke-all` revokes every session for the signed-in user.
+When Supabase Auth is configured, the browser signs in with Supabase and sends the access token to the API. The API verifies that token with the Supabase Auth server, then maps it to the existing `lo_users` row. MFA-protected accounts must complete TOTP before the API accepts the session. Logout signs out the current Supabase session. `/api/v1/auth/sessions/revoke-all` signs out every Supabase session for that user.
 
-Google sign-in is available only when `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REDIRECT_URI` are set. Redirects after login are limited to same-origin relative paths.
+When Supabase Auth is not configured, passwords stay on `lo_users` with BCrypt and login returns a LeadOrbit JWT. MFA then uses a short-lived challenge. Logout revokes the current `jti`.
+
+Google sign-in uses the Supabase Google provider when Supabase Auth is configured. Otherwise it is available only when `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REDIRECT_URI` are set. Redirects after login are limited to same-origin relative paths.
 
 Deactivated accounts cannot sign in. Deactivated memberships cannot call org APIs.
 
@@ -40,4 +46,8 @@ The organization owner administers one customer organization. Owner is not a pla
 - `JWT_SECRET` unique and strong
 - `TOKEN_ENCRYPTION_KEY` for MFA secrets and Meta tokens
 - Optional Google OAuth variables above
-- Apply `database/supabase/migrations/20261224120000_lo_rbac.sql` on staging before production
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for Supabase Auth
+- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are optional because the browser reads the publishable Auth config from `/api/v1/auth/providers`
+- Supabase Auth redirect URLs must include `/auth/callback`, `/reset-password`, and `/verify-email`
+- Enable the Google provider in the Supabase project before Google sign-in can work
+- Apply `database/supabase/migrations/20261224120000_lo_rbac.sql`, `20261224153000_lo_lead_shares.sql`, and `20261224180000_lo_auth_user_link.sql` on staging before production

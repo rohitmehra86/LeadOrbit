@@ -20,8 +20,8 @@ export default function ResetPasswordPage() {
 function ResetForm() {
   const search = useSearchParams();
   const router = useRouter();
-  const token = search.get("token") || "";
-  const [error, setError] = useState(token ? "" : "Missing reset token");
+  const token = search.get("token") || search.get("code") || "";
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [password, setPassword] = useState("");
 
@@ -30,6 +30,21 @@ function ResetForm() {
     setBusy(true);
     setError("");
     try {
+      const { getSupabaseBrowserClient } = await import("@/lib/supabaseAuth");
+      const supabase = await getSupabaseBrowserClient();
+      if (supabase) {
+        const code = search.get("code");
+        if (code) {
+          const exchanged = await supabase.auth.exchangeCodeForSession(code);
+          if (exchanged.error) throw new ApiError(400, "Bad Request", "Invalid or expired token");
+        }
+        const updated = await supabase.auth.updateUser({ password });
+        if (updated.error) throw new ApiError(400, "Bad Request", "Reset failed");
+        await supabase.auth.signOut();
+        router.push("/login?error=Password%20updated%20—%20sign%20in");
+        return;
+      }
+      if (!token) throw new ApiError(400, "Bad Request", "Missing reset token");
       await api("/api/v1/auth/password/reset", {
         method: "POST",
         body: { token, password },
@@ -57,7 +72,7 @@ function ResetForm() {
           />
           <PasswordStrengthMeter password={password} />
         </div>
-        <button className="btn-signal w-full" disabled={busy || !token}>
+        <button className="btn-signal w-full" disabled={busy}>
           {busy ? "Saving…" : "Update password"}
         </button>
       </form>

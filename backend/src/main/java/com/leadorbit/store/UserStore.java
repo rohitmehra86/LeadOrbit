@@ -52,6 +52,67 @@ public class UserStore {
         .findFirst();
   }
 
+  public Optional<User> findByAuthUserId(String authUserId) {
+    if (authUserId == null || authUserId.isBlank()) {
+      return Optional.empty();
+    }
+    try {
+      return jdbc
+          .query(
+              "SELECT id, email, password_hash, full_name FROM lo_users WHERE auth_user_id = ?",
+              (rs, i) ->
+                  new User(
+                      rs.getString("id"),
+                      rs.getString("email"),
+                      rs.getString("password_hash"),
+                      rs.getString("full_name")),
+              authUserId)
+          .stream()
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
+  }
+
+  public void linkAuthUser(String userId, String authUserId) {
+    jdbc.update("UPDATE lo_users SET auth_user_id = ? WHERE id = ?", authUserId, userId);
+  }
+
+  public Optional<String> authUserId(String userId) {
+    try {
+      return jdbc
+          .query(
+              "SELECT auth_user_id FROM lo_users WHERE id = ?",
+              (rs, i) -> rs.getString(1),
+              userId)
+          .stream()
+          .filter(v -> v != null && !v.isBlank())
+          .findFirst();
+    } catch (Exception e) {
+      return Optional.empty();
+    }
+  }
+
+  public List<User> listUsersMissingAuthLink() {
+    try {
+      return jdbc.query(
+          """
+          SELECT id, email, password_hash, full_name
+          FROM lo_users
+          WHERE auth_user_id IS NULL OR auth_user_id = ''
+          ORDER BY email
+          """,
+          (rs, i) ->
+              new User(
+                  rs.getString("id"),
+                  rs.getString("email"),
+                  rs.getString("password_hash"),
+                  rs.getString("full_name")));
+    } catch (Exception e) {
+      return List.of();
+    }
+  }
+
   public Optional<User> findById(String id) {
     return jdbc
         .query(

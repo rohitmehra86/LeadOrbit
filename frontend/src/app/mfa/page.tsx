@@ -22,7 +22,7 @@ function MfaForm() {
   const router = useRouter();
   const challengeId = search.get("challengeId") || "";
   const next = search.get("next");
-  const [error, setError] = useState(challengeId ? "" : "Missing verification challenge");
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -53,7 +53,7 @@ function MfaForm() {
           <label className="label">Authentication code</label>
           <input className="field" name="code" inputMode="numeric" pattern="[0-9]{6}" required />
         </div>
-        <button className="btn-signal w-full" disabled={busy || !challengeId}>
+        <button className="btn-signal w-full" disabled={busy}>
           {busy ? "Verifying…" : "Verify"}
         </button>
       </form>

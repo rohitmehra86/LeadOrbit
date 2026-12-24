@@ -20,6 +20,15 @@ export default function ForgotPasswordPage() {
     setResult(null);
     const fd = new FormData(e.currentTarget);
     try {
+      const { getSupabaseBrowserClient } = await import("@/lib/supabaseAuth");
+      const supabase = await getSupabaseBrowserClient();
+      if (supabase) {
+        await supabase.auth.resetPasswordForEmail(String(fd.get("email")), {
+          redirectTo: `${window.location.origin}/reset-password`,
+        });
+        setResult({ message: "If an account exists, a reset email was attempted" });
+        return;
+      }
       const res = await api<{ message: string; resetUrl?: string; note?: string }>(
         "/api/v1/auth/password/forgot",
         { method: "POST", body: { email: String(fd.get("email")) } },

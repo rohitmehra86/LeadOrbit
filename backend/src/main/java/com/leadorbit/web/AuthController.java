@@ -71,6 +71,8 @@ public class AuthController {
   private final TotpService totp;
   private final TokenCrypto crypto;
   private final MfaChallengeStore mfaChallenges;
+  private final com.leadorbit.security.SupabaseAuthClient supabaseAuth;
+  private final com.leadorbit.security.SupabaseIdentityService supabaseIdentity;
   private final String frontendUrl;
   private final String googleClientId;
   private final String googleClientSecret;
@@ -88,6 +90,8 @@ public class AuthController {
       TotpService totp,
       TokenCrypto crypto,
       MfaChallengeStore mfaChallenges,
+      com.leadorbit.security.SupabaseAuthClient supabaseAuth,
+      com.leadorbit.security.SupabaseIdentityService supabaseIdentity,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl,
       @Value("${leadorbit.google.client-id:}") String googleClientId,
       @Value("${leadorbit.google.client-secret:}") String googleClientSecret,
@@ -103,6 +107,8 @@ public class AuthController {
     this.totp = totp;
     this.crypto = crypto;
     this.mfaChallenges = mfaChallenges;
+    this.supabaseAuth = supabaseAuth;
+    this.supabaseIdentity = supabaseIdentity;
     this.frontendUrl =
         frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
     this.googleClientId = googleClientId;
@@ -110,8 +116,16 @@ public class AuthController {
     this.googleRedirectUri = googleRedirectUri;
   }
 
+  public record SessionLinkRequest(String fullName, String organizationName) {}
+
+  public record PrepareLoginRequest(@Email @NotBlank String email, @NotBlank String password) {}
+
   @PostMapping("/api/v1/auth/register")
   public Map<String, Object> register(@RequestBody RegisterRequest body) {
+    if (supabaseAuth.configured()) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Create the account with Supabase Auth");
+    }
     if (users.findByEmail(body.email()).isPresent()) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already registered");
     }
@@ -163,6 +177,9 @@ public class AuthController {
 
   @PostMapping("/api/v1/auth/login")
   public Map<String, Object> login(@RequestBody LoginRequest body) {
+    if (supabaseAuth.configured()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sign in with Supabase Auth");
+    }
     var user =
         users
             .findByEmail(body.email())
@@ -207,14 +224,88 @@ public class AuthController {
 
   @GetMapping("/api/v1/auth/providers")
   public Map<String, Object> providers() {
-    return Map.of(
+    Map<String, Object> out = new LinkedHashMap<>();
+    boolean supabase = supabaseAuth.configured();
+    out.put("supabase", supabase);
+    out.put(
         "google",
-        googleClientId != null
-            && !googleClientId.isBlank()
-            && googleClientSecret != null
-            && !googleClientSecret.isBlank(),
-        "mfa",
-        true);
+        supabase
+            || (googleClientId != null
+                && !googleClientId.isBlank()
+                && googleClientSecret != null
+                && !googleClientSecret.isBlank()));
+    out.put("mfa", true);
+    out.put("supabaseAdmin", supabaseAuth.adminConfigured());
+    if (supabase) {
+      out.put("supabaseUrl", supabaseAuth.url());
+      out.put("supabaseAnonKey", supabaseAuth.anonKey());
+    }
+    return out;
+  }
+
+  @PostMapping("/api/v1/auth/supabase/prepare-login")
+  public Map<String, Object> prepareLogin(@RequestBody PrepareLoginRequest body) {
+    if (!supabaseAuth.configured()) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Supabase Auth is not configured");
+    }
+    supabaseIdentity.prepareExistingLogin(body.email(), body.password());
+    return Map.of("ok", true);
+  }
+
+  @PostMapping("/api/v1/auth/session")
+  public Map<String, Object> linkSession(
+      HttpServletRequest request, @RequestBody(required = false) SessionLinkRequest body) {
+    if (!supabaseAuth.configured()) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Supabase Auth is not configured");
+    }
+    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+    if (header == null || !header.startsWith("Bearer ")) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+    }
+    String accessToken = header.substring(7).trim();
+    var authUser =
+        supabaseAuth
+            .userFromAccessToken(accessToken)
+            .orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
+    if (authUser.mfaRequired()) {
+      return Map.of("mfaRequired", true);
+    }
+    if (!authUser.emailConfirmed()) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Confirm your email before signing in");
+    }
+    String fullName = body == null ? null : body.fullName();
+    var user = supabaseIdentity.linkOrCreate(authUser, fullName);
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
+    String organizationName =
+        body != null && body.organizationName() != null && !body.organizationName().isBlank()
+            ? body.organizationName().trim()
+            : authUser.organizationName();
+    if (organizationName != null
+        && !organizationName.isBlank()
+        && users.listMemberships(user.id()).isEmpty()) {
+      String orgId = users.createOrg(organizationName.trim());
+      users.addMember(orgId, user.id(), "owner");
+      rbac.onOrgCreated(orgId, user.id());
+      billing.ensureTrial(orgId);
+      users.audit(orgId, user.id(), "auth.register", "Created org " + organizationName.trim());
+    }
+    users.touchLastLogin(user.id());
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("token", accessToken);
+    out.put("user", Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()));
+    out.put("organizations", users.listMemberships(user.id()));
+    out.put("emailConfirmed", authUser.emailConfirmed());
+    return out;
+  }
+
+  @GetMapping("/api/v1/auth/mfa/status")
+  public Map<String, Object> mfaStatus() {
+    UserPrincipal principal = access.requireUser();
+    var security = users.security(principal.id());
+    return Map.of("enabled", security.mfaEnabled(), "supabase", supabaseAuth.configured());
   }
 
   @GetMapping("/api/v1/auth/google/start")
@@ -356,9 +447,14 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/sessions/revoke-all")
-  public Map<String, Object> revokeAllSessions() {
+  public Map<String, Object> revokeAllSessions(HttpServletRequest request) {
     UserPrincipal principal = access.requireUser();
     jwt.revokeAll(principal.id());
+    users.authUserId(principal.id()).ifPresent(supabaseAuth::logoutAllSessions);
+    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+    if (header != null && header.startsWith("Bearer ")) {
+      supabaseAuth.logoutAccessToken(header.substring(7).trim(), true);
+    }
     users.audit(null, principal.id(), "auth.sessions_revoked", "all");
     return Map.of("ok", true);
   }
@@ -390,10 +486,12 @@ public class AuthController {
   public Map<String, Object> logout(HttpServletRequest request) {
     String header = request.getHeader(HttpHeaders.AUTHORIZATION);
     if (header != null && header.startsWith("Bearer ")) {
+      String token = header.substring(7).trim();
       try {
-        Claims claims = jwt.parse(header.substring(7).trim());
+        Claims claims = jwt.parse(token);
         jwt.revoke(claims);
       } catch (Exception ignored) {
+        supabaseAuth.logoutAccessToken(token, false);
       }
     }
     return Map.of("ok", true);
@@ -474,11 +572,27 @@ public class AuthController {
     String userId;
     if (existing.isPresent()) {
       userId = existing.get().id();
+      users.updatePassword(userId, encoder.encode(body.password()));
     } else {
       userId =
           users
               .create(token.email(), encoder.encode(body.password()), body.fullName())
               .id();
+    }
+    if (supabaseAuth.adminConfigured()) {
+      String authId =
+          users
+              .authUserId(userId)
+              .or(() -> supabaseAuth.findUserIdByEmail(token.email()))
+              .or(
+                  () ->
+                      supabaseAuth.createConfirmedUser(
+                          token.email(), body.password(), body.fullName()))
+              .orElse(null);
+      if (authId != null) {
+        supabaseAuth.updateUserPassword(authId, body.password());
+        users.linkAuthUser(userId, authId);
+      }
     }
     if (!users.isMember(token.orgId(), userId)) {
       users.addMember(token.orgId(), userId, token.role() == null ? "agent" : token.role());

@@ -22,14 +22,31 @@ function VerifyInner() {
   const [ok, setOk] = useState(false);
 
   useEffect(() => {
-    if (!token) {
-      setError("Missing verification token");
-      return;
+    async function verify() {
+      const { getSupabaseBrowserClient } = await import("@/lib/supabaseAuth");
+      const supabase = await getSupabaseBrowserClient();
+      const code = search.get("code") || search.get("token_hash");
+      if (supabase && (code || search.get("type"))) {
+        if (search.get("code")) {
+          const exchanged = await supabase.auth.exchangeCodeForSession(search.get("code") || "");
+          if (exchanged.error) {
+            setError("Verification failed");
+            return;
+          }
+        }
+        setOk(true);
+        return;
+      }
+      if (!token) {
+        setError("Missing verification token");
+        return;
+      }
+      api("/api/v1/auth/email/verify", { method: "POST", body: { token } })
+        .then(() => setOk(true))
+        .catch((e) => setError(e instanceof ApiError ? e.message : "Verification failed"));
     }
-    api("/api/v1/auth/email/verify", { method: "POST", body: { token } })
-      .then(() => setOk(true))
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Verification failed"));
-  }, [token]);
+    void verify();
+  }, [search, token]);
 
   return (
     <AuthLayout title="Email verification" subtitle="Confirming the address on this account.">

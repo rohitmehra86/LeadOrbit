@@ -59,6 +59,16 @@ function LoginForm() {
 
   async function googleStart() {
     try {
+      const { getSupabaseBrowserClient } = await import("@/lib/supabaseAuth");
+      const supabase = await getSupabaseBrowserClient();
+      if (supabase) {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo: `${window.location.origin}/auth/callback` },
+        });
+        if (error) throw new Error("google");
+        return;
+      }
       const res = await api<{ url: string }>("/api/v1/auth/google/start");
       window.location.href = res.url;
     } catch (err) {
