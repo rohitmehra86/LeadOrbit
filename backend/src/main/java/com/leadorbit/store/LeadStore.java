@@ -566,7 +566,7 @@ public class LeadStore {
         SELECT id, org_id, local_campaign_id, name, geo, budget_amount, currency,
                landing_page_url, meta_campaign_id, meta_adset_id, meta_ad_id, status, created_at
         FROM lo_meta_launch_plans
-        WHERE org_id = ?
+        WHERE org_id = ? AND COALESCE(status, '') <> 'deleted'
         ORDER BY created_at DESC
         LIMIT 50
         """,
@@ -613,10 +613,23 @@ public class LeadStore {
     return counts;
   }
 
+  /** Orgs with at least one published (not deleted) Meta campaign, for background refresh. */
+  public List<String> orgsWithCampaigns() {
+    return jdbc.queryForList(
+        """
+        SELECT DISTINCT org_id FROM lo_meta_launch_plans
+        WHERE meta_campaign_id IS NOT NULL AND meta_campaign_id NOT LIKE 'demo_%'
+          AND COALESCE(status, '') <> 'deleted'
+        """,
+        String.class);
+  }
+
   public int countLaunchPlans(String orgId) {
     Integer n =
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM lo_meta_launch_plans WHERE org_id = ?", Integer.class, orgId);
+            "SELECT COUNT(*) FROM lo_meta_launch_plans WHERE org_id = ? AND COALESCE(status, '') <> 'deleted'",
+            Integer.class,
+            orgId);
     return n == null ? 0 : n;
   }
 

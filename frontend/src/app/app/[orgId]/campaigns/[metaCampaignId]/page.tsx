@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ExternalLink, Pause, RefreshCw, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Pause, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { formatMoney, goLiveChecklist, readyToGoLive, type CheckItem } from "@/lib/campaignPhase";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -156,6 +156,8 @@ function CampaignDetail() {
   const [refreshing, setRefreshing] = useState(false);
   const [confirmActivate, setConfirmActivate] = useState(false);
   const [confirmPause, setConfirmPause] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const router = useRouter();
   const [placement, setPlacement] = useState<Placement>("feed_1_1");
   const [toasts, setToasts] = useState<Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>>([]);
 
@@ -324,6 +326,27 @@ function CampaignDetail() {
     }
   }
 
+  /** Deletes on Meta (Facebook and Instagram) and in LeadOrbit. Leads already received stay. */
+  async function deleteCampaign() {
+    if (!token) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/v1/orgs/${orgId}/campaigns/${encodeURIComponent(metaCampaignId)}`, { method: "DELETE", token });
+      router.push(`/app/${orgId}/campaigns?deleted=1`);
+    } catch (err) {
+      setConfirmDelete(false);
+      setError(
+        err instanceof ApiError && err.status === 403
+          ? "Only an owner or admin can delete campaigns."
+          : err instanceof ApiError
+            ? err.message
+            : "Couldn't delete the campaign. Try again.",
+      );
+      setBusy(false);
+    }
+  }
+
   if (!item) {
     return loadError ? (
       <div className="space-y-4">
@@ -408,6 +431,9 @@ function CampaignDetail() {
                 </button>
               )
             ) : null}
+            <button type="button" className="btn-ghost text-danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              <Trash2 size={14} /> Delete
+            </button>
           </div>
         </div>
       </div>
@@ -750,6 +776,20 @@ function CampaignDetail() {
         busy={busy}
         onCancel={() => setConfirmPause(false)}
         onConfirm={() => void setStatus("PAUSED")}
+      />
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete this campaign?"
+        body={
+          item.demo
+            ? "It is removed from LeadOrbit. Leads you already got stay in your lead list."
+            : "It is deleted from Facebook and Instagram (Meta Ads Manager) and from LeadOrbit. This can't be undone. Leads you already got stay in your lead list. To stop it for now instead, use Pause."
+        }
+        confirmLabel="Delete campaign"
+        danger
+        busy={busy}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => void deleteCampaign()}
       />
       <ToastStack items={toasts} onDismiss={(id) => setToasts((t) => t.filter((x) => x.id !== id))} />
     </div>

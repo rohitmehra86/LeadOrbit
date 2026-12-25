@@ -4,6 +4,8 @@ export type CampaignPhase = "not_live" | "in_review" | "live" | "paused" | "reje
 /** One row of GET /campaigns/overview → items[metaCampaignId]. */
 export type CampaignSummary = {
   phase: CampaignPhase;
+  /** Campaign name on Meta, when it was renamed in Ads Manager. */
+  name?: string;
   /** True when read from Meta just now; false means LeadOrbit's saved copy. */
   live: boolean;
   leads: number;
@@ -59,6 +61,12 @@ export type CampaignOverview = {
   live: boolean;
   instagram?: string | null;
   warning?: string;
+  /** Campaigns found deleted in Ads Manager and removed from LeadOrbit just now. */
+  removed?: number;
+  /** When these numbers were read from Meta (saved for up to 15 minutes). */
+  cachedAt?: string;
+  /** Meta couldn't be reached, so older saved numbers are shown. */
+  staleWarning?: string;
 };
 
 type Tone = "neutral" | "success" | "warn" | "danger" | "info";

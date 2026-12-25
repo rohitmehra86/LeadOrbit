@@ -34,7 +34,7 @@ public class CampaignOverviewService {
       "effective_status,ad_review_feedback,"
           + "creative{image_url,thumbnail_url},"
           + "adset{start_time,end_time,daily_budget,lifetime_budget,optimization_goal,destination_type,targeting},"
-          + "campaign{status,effective_status,insights.date_preset(maximum){"
+          + "campaign{name,status,effective_status,insights.date_preset(maximum){"
           + INSIGHT_FIELDS
           + "}},"
           + "insights.date_preset(maximum){"
@@ -246,7 +246,9 @@ public class CampaignOverviewService {
     Map<String, Integer> leadCounts = leads.countLeadsByCampaign(orgId);
     Map<String, Map<String, Object>> items = new LinkedHashMap<>();
     Map<String, String> adToCampaign = new LinkedHashMap<>();
+    Map<String, String> savedNames = new LinkedHashMap<>();
     for (LeadStore.LaunchPlan p : plans) {
+      if (p.metaCampaignId() != null) savedNames.put(p.metaCampaignId(), p.name());
       if (p.metaCampaignId() == null || p.metaCampaignId().isBlank()) continue;
       Map<String, Object> s = new LinkedHashMap<>();
       // Local fallback until (or unless) Meta answers.
@@ -275,16 +277,44 @@ public class CampaignOverviewService {
     out.put("adAccountId", conn.adAccountId());
 
     Instant now = Instant.now();
-    Map<String, JsonNode> ads = readAds(new ArrayList<>(adToCampaign.keySet()), conn.accessToken());
+    java.util.Set<String> goneAds = new java.util.LinkedHashSet<>();
+    Map<String, JsonNode> ads = readAds(new ArrayList<>(adToCampaign.keySet()), conn.accessToken(), goneAds);
     int read = 0;
+    int removed = 0;
     for (var e : adToCampaign.entrySet()) {
       JsonNode ad = ads.get(e.getKey());
       if (ad == null) continue;
-      Map<String, Object> s = items.get(e.getValue());
+      String campaignId = e.getValue();
+      read++;
+      // Deleted or archived in Ads Manager: remove it here too.
+      if (deletedOnMeta(ad.path("effective_status")) || deletedOnMeta(ad.path("campaign").path("effective_status"))) {
+        markDeleted(orgId, campaignId, items);
+        removed++;
+        continue;
+      }
+      Map<String, Object> s = items.get(campaignId);
       s.putAll(summarize(ad, now));
       s.put("live", true);
-      read++;
+      // Renamed in Ads Manager: keep LeadOrbit's name the same.
+      String metaName = textOrNull(ad.path("campaign").path("name"));
+      if (metaName != null && !metaName.equals(savedNames.get(campaignId))) {
+        leads.updateLaunchPlanDetails(orgId, campaignId, metaName, null, null, null, null);
+        s.put("name", metaName);
+      }
     }
+    // An ad Meta can't find while the rest of the account reads fine: check the campaign itself,
+    // so deleting one ad in Ads Manager doesn't remove a campaign that still runs.
+    if (read > 0) {
+      for (String adId : goneAds) {
+        String campaignId = adToCampaign.get(adId);
+        if (campaignGone(campaignId, conn.accessToken())) {
+          markDeleted(orgId, campaignId, items);
+          removed++;
+          read++;
+        }
+      }
+    }
+    if (removed > 0) out.put("removed", removed);
     out.put("live", read > 0);
     if (read < adToCampaign.size()) {
       out.put(
@@ -296,8 +326,30 @@ public class CampaignOverviewService {
     return out;
   }
 
-  /** Batched read, falling back to one-by-one so a single deleted ad doesn't hide the rest. */
-  private Map<String, JsonNode> readAds(List<String> adIds, String token) {
+  /** Meta's status for a deleted or archived object. */
+  static boolean deletedOnMeta(JsonNode status) {
+    String s = textOrNull(status);
+    return s != null && (s.equalsIgnoreCase("DELETED") || s.equalsIgnoreCase("ARCHIVED"));
+  }
+
+  private void markDeleted(String orgId, String campaignId, Map<String, Map<String, Object>> items) {
+    leads.updateLaunchPlanStatus(orgId, campaignId, MetaCampaignEditService.DELETED);
+    items.remove(campaignId);
+  }
+
+  private boolean campaignGone(String campaignId, String token) {
+    try {
+      return deletedOnMeta(graph.getObject(campaignId, token, "effective_status").path("effective_status"));
+    } catch (Exception e) {
+      return MetaCampaignEditService.isGone(e.getMessage());
+    }
+  }
+
+  /**
+   * Batched read, falling back to one-by-one so a single deleted ad doesn't hide the rest. Ads
+   * Meta says don't exist are added to {@code gone}.
+   */
+  private Map<String, JsonNode> readAds(List<String> adIds, String token, java.util.Set<String> gone) {
     Map<String, JsonNode> out = new LinkedHashMap<>();
     try {
       JsonNode root = graph.getMany(adIds, token, AD_FIELDS);
@@ -309,8 +361,9 @@ public class CampaignOverviewService {
       for (String id : adIds) {
         try {
           out.put(id, graph.getObject(id, token, AD_FIELDS));
-        } catch (Exception ignored) {
-          // skipped — reported via the warning
+        } catch (Exception e) {
+          // skipped — reported via the warning, or checked as deleted
+          if (MetaCampaignEditService.isGone(e.getMessage())) gone.add(id);
         }
       }
       return out;

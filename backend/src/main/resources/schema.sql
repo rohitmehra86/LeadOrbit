@@ -617,3 +617,13 @@ CREATE TABLE IF NOT EXISTS lo_org_brand (
   updated_by VARCHAR(64),
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Saved Meta results (campaign list overview, one campaign's performance) so pages load from
+-- LeadOrbit instead of waiting for Facebook. Refreshed in the background; cleared on edits.
+CREATE TABLE IF NOT EXISTS lo_meta_cache (
+  org_id VARCHAR(64) NOT NULL,
+  cache_key VARCHAR(128) NOT NULL,
+  payload CLOB NOT NULL,
+  fetched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  PRIMARY KEY (org_id, cache_key)
+);

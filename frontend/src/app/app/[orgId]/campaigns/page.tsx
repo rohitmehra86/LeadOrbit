@@ -42,7 +42,9 @@ function rowFor(c: Campaign, overview: CampaignOverview | null): Row {
   const id = c.metaCampaignId || "";
   const s = id ? overview?.items[id] ?? null : null;
   const fallback: CampaignPhase = (c.status || "").toLowerCase() === "active" ? "live" : "not_live";
-  return { c, s, phase: s?.phase ?? fallback, demo: id.startsWith("demo_") };
+  // A name changed in Ads Manager shows straight away.
+  const named = s?.name && s.name !== c.name ? { ...c, name: s.name } : c;
+  return { c: named, s, phase: s?.phase ?? fallback, demo: id.startsWith("demo_") };
 }
 
 export default function CampaignsPage() {
@@ -57,6 +59,7 @@ export default function CampaignsPage() {
   const [filter, setFilter] = useState<PhaseFilter>("all");
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [confirmPauseAll, setConfirmPauseAll] = useState(false);
+  const [removedNote, setRemovedNote] = useState("");
   const [toasts, setToasts] = useState<Array<{ id: string; message: string; tone?: "ok" | "error" | "info" }>>([]);
 
   function toast(message: string, tone: "ok" | "error" | "info" = "ok") {
@@ -72,13 +75,22 @@ export default function CampaignsPage() {
   }
 
   /** Live phase/review/spend from Meta — slower, so the list renders first and fills in. */
-  async function loadOverview() {
+  async function loadOverview(fresh = false) {
     if (!token) return;
     setOverviewLoading(true);
     try {
-      setOverview(
-        await api<CampaignOverview>(`/api/v1/orgs/${orgId}/campaigns/overview`, { token, timeoutMs: 60000 }),
-      );
+      const o = await api<CampaignOverview>(`/api/v1/orgs/${orgId}/campaigns/overview${fresh ? "?refresh=true" : ""}`, {
+        token,
+        timeoutMs: 60000,
+      });
+      setOverview(o);
+      // Deleted in Ads Manager: LeadOrbit removed them too, so reload the list.
+      if (o.removed) {
+        setRemovedNote(
+          `${o.removed} campaign${o.removed === 1 ? " was" : "s were"} deleted in Meta Ads Manager, so ${o.removed === 1 ? "it was" : "they were"} removed here too. Leads stay in your lead list.`,
+        );
+        await load();
+      }
     } catch {
       /* the list still works from LeadOrbit's saved copy */
     } finally {
@@ -95,6 +107,14 @@ export default function CampaignsPage() {
       /* drafts are optional on this page */
     }
   }
+
+  // Back from deleting a campaign on its page.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("deleted") === "1") {
+      toast("Campaign deleted from Facebook, Instagram and LeadOrbit");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     load().catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load campaigns"));
@@ -169,7 +189,7 @@ export default function CampaignsPage() {
             <button
               type="button"
               className="btn-ghost"
-              onClick={() => void Promise.all([load(), loadOverview()])}
+              onClick={() => void Promise.all([load(), loadOverview(true)])}
               disabled={overviewLoading}
             >
               <RefreshCw size={14} className={overviewLoading ? "animate-spin" : ""} /> Refresh
@@ -186,6 +206,20 @@ export default function CampaignsPage() {
         }
       />
       {error ? <ErrorBanner message={error} /> : null}
+      {removedNote ? (
+        <div className="mb-4 rounded-xl border border-slate-line bg-electric-mist px-4 py-2.5 text-sm text-ink">{removedNote}</div>
+      ) : null}
+      {overview?.staleWarning ? (
+        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-950">
+          {overview.staleWarning}
+        </div>
+      ) : null}
+      {overview?.cachedAt ? (
+        <p className="-mt-2 mb-3 text-xs text-slate-mute">
+          Numbers from Meta, updated {new Date(overview.cachedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}.
+          Press Refresh for the latest.
+        </p>
+      ) : null}
       {overview?.warning ? (
         <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-950">
           {overview.warning}

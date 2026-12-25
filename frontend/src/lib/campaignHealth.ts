@@ -46,6 +46,11 @@ export type PerfAccount = {
 };
 
 export type Performance = {
+  /** When these numbers were read from Meta (LeadOrbit saves them for up to 15 minutes). */
+  cachedAt?: string;
+  fromCache?: boolean;
+  /** Meta couldn't be reached, so older saved numbers are shown. */
+  staleWarning?: string;
   demo: boolean;
   live: boolean;
   currency: string;

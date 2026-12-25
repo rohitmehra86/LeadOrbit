@@ -277,8 +277,64 @@ public class MetaCampaignEditService {
   }
 
   /** Live view of one published campaign. Falls back to our saved copy if Meta can't be read. */
+  /** Status saved on a campaign LeadOrbit no longer shows (deleted here or in Ads Manager). */
+  public static final String DELETED = "deleted";
+
+  /**
+   * True when Meta says the object doesn't exist. Meta uses the same error for "no permission",
+   * so callers confirm the ad account is still readable before treating it as deleted.
+   */
+  public static boolean isGone(String message) {
+    if (message == null) return false;
+    String m = message.toLowerCase(java.util.Locale.ROOT);
+    return m.contains("subcode=33") || m.contains("does not exist");
+  }
+
+  /**
+   * Deletes the campaign on Meta (its ad sets and ads go with it), then hides it in LeadOrbit.
+   * Leads already received stay. If Meta says it is already gone and the ad account is still
+   * readable, it was deleted in Ads Manager: LeadOrbit just catches up.
+   *
+   * @return true when Meta deleted it now, false when it was already gone (or a demo campaign)
+   */
+  public boolean delete(String orgId, String metaCampaignId) throws Exception {
+    Map<String, Object> plan = requirePlan(orgId, metaCampaignId);
+    String id = metaCampaignId.trim();
+    MetaConnectionStore.Connection conn = connection(orgId);
+    if (DELETED.equals(plan.get("status")) || isDemo(id, conn)) {
+      leads.updateLaunchPlanStatus(orgId, id, DELETED);
+      return false;
+    }
+    boolean deletedNow = true;
+    try {
+      graph.deleteObjectOrThrow(id, conn.accessToken());
+    } catch (Exception e) {
+      if (!isGone(e.getMessage()) || !accountReadable(conn)) {
+        throw new IllegalStateException(
+            "Meta couldn't delete this campaign, so nothing was changed. " + e.getMessage(), e);
+      }
+      deletedNow = false;
+    }
+    leads.updateLaunchPlanStatus(orgId, id, DELETED);
+    return deletedNow;
+  }
+
+  private boolean accountReadable(MetaConnectionStore.Connection conn) {
+    String act = conn.adAccountId();
+    if (act == null || act.isBlank()) return false;
+    try {
+      graph.getObject(act.startsWith("act_") ? act : "act_" + act, conn.accessToken(), "id");
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   public Map<String, Object> details(String orgId, String metaCampaignId) {
     Map<String, Object> plan = requirePlan(orgId, metaCampaignId);
+    if (DELETED.equals(plan.get("status"))) {
+      throw new IllegalArgumentException("This campaign was deleted");
+    }
     Map<String, Object> out = baseView(plan);
     MetaConnectionStore.Connection conn = connection(orgId);
     if (isDemo(metaCampaignId, conn)) {

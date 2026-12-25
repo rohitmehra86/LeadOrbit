@@ -141,12 +141,17 @@ export function PerformancePanel({
   const [openComments, setOpenComments] = useState(0);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
-  const load = useCallback(async () => {
+  /** `fresh` = the user pressed Refresh: ask Meta now instead of using the saved copy. */
+  const load = useCallback(async (fresh = false) => {
     setLoading(true);
     setError("");
     try {
-      setP(await api<Performance>(`/api/v1/orgs/${orgId}/campaigns/${encodeURIComponent(metaCampaignId)}/performance`, { token }));
-      setUpdatedAt(new Date());
+      const r = await api<Performance>(
+        `/api/v1/orgs/${orgId}/campaigns/${encodeURIComponent(metaCampaignId)}/performance${fresh ? "?refresh=true" : ""}`,
+        { token },
+      );
+      setP(r);
+      setUpdatedAt(r.cachedAt ? new Date(r.cachedAt) : new Date());
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't read results from Meta.");
     } finally {
@@ -319,7 +324,7 @@ export function PerformancePanel({
             </p>
           ) : null}
         </div>
-        <button type="button" className="btn-ghost" disabled={loading} onClick={() => void load()}>
+        <button type="button" className="btn-ghost" disabled={loading} onClick={() => void load(true)}>
           <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
         </button>
       </div>
@@ -344,6 +349,7 @@ export function PerformancePanel({
 
       {error ? <p className="text-sm text-danger">{error}</p> : null}
       {done ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">✓ {done}</p> : null}
+      {p.staleWarning ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">{p.staleWarning}</p> : null}
       {p.warnings.map((w) => (
         <p key={w} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
           {w}

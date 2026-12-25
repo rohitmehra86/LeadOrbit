@@ -227,6 +227,89 @@ class CampaignOverviewServiceTest {
     verify(leads, never()).findLaunchPlan(anyString(), anyString());
   }
 
+  @Test
+  void campaignsDeletedOrRenamedInAdsManagerAreSyncedHere() throws Exception {
+    LeadStore leads = mock(LeadStore.class);
+    MetaConnectionStore connections = mock(MetaConnectionStore.class);
+    MetaGraphClient graph = mock(MetaGraphClient.class);
+    when(leads.listLaunchPlans("o1"))
+        .thenReturn(List.of(plan("c1", "ad1", "active"), plan("c2", "ad2", "active"), plan("c3", "ad3", "active"), plan("c4", "ad4", "active")));
+    when(leads.countLeadsByCampaign("o1")).thenReturn(Map.of());
+    when(connections.findSecrets("o1")).thenReturn(Optional.of(conn()));
+    when(graph.getMany(any(), anyString(), anyString())).thenThrow(new IllegalStateException("batch failed"));
+    // c1 renamed in Ads Manager, c2 deleted there (Meta still returns it as DELETED).
+    when(graph.getObject(eq("ad1"), anyString(), anyString()))
+        .thenReturn(JSON.readTree("{\"effective_status\":\"ACTIVE\",\"campaign\":{\"name\":\"New name\",\"status\":\"ACTIVE\"}}"));
+    when(graph.getObject(eq("ad2"), anyString(), anyString()))
+        .thenReturn(JSON.readTree("{\"effective_status\":\"DELETED\",\"campaign\":{\"effective_status\":\"DELETED\"}}"));
+    // c3: the ad no longer exists and neither does the campaign.
+    String missing = "Meta ad3: Object with ID 'x' does not exist (code=100 subcode=33)";
+    when(graph.getObject(eq("ad3"), anyString(), anyString())).thenThrow(new IllegalStateException(missing));
+    when(graph.getObject(eq("c3"), anyString(), anyString())).thenThrow(new IllegalStateException(missing));
+    // c4: only its first ad was deleted; the campaign still runs, so it stays.
+    when(graph.getObject(eq("ad4"), anyString(), anyString())).thenThrow(new IllegalStateException(missing));
+    when(graph.getObject(eq("c4"), anyString(), anyString())).thenReturn(JSON.readTree("{\"effective_status\":\"ACTIVE\"}"));
+
+    Map<String, Object> out = new CampaignOverviewService(leads, connections, graph).overview("o1");
+
+    @SuppressWarnings("unchecked")
+    Map<String, Map<String, Object>> items = (Map<String, Map<String, Object>>) out.get("items");
+    assertEquals(List.of("c1", "c4"), List.copyOf(items.keySet()));
+    assertEquals(2, out.get("removed"));
+    assertEquals("New name", items.get("c1").get("name"));
+    verify(leads).updateLaunchPlanDetails("o1", "c1", "New name", null, null, null, null);
+    verify(leads).updateLaunchPlanStatus("o1", "c2", "deleted");
+    verify(leads).updateLaunchPlanStatus("o1", "c3", "deleted");
+    verify(leads, never()).updateLaunchPlanStatus("o1", "c4", "deleted");
+  }
+
+  @Test
+  void deletingRemovesTheCampaignOnMetaThenHere() throws Exception {
+    LeadStore leads = mock(LeadStore.class);
+    MetaConnectionStore connections = mock(MetaConnectionStore.class);
+    MetaGraphClient graph = mock(MetaGraphClient.class);
+    when(connections.findSecrets("o1")).thenReturn(Optional.of(conn()));
+    when(leads.findLaunchPlan("o1", "c1")).thenReturn(Optional.of(Map.of("status", "active")));
+    MetaCampaignEditService svc = new MetaCampaignEditService(connections, leads, graph, JSON);
+
+    assertTrue(svc.delete("o1", "c1"));
+    var order = inOrder(graph, leads);
+    order.verify(graph).deleteObjectOrThrow("c1", "tok");
+    order.verify(leads).updateLaunchPlanStatus("o1", "c1", "deleted");
+  }
+
+  @Test
+  void deletingSomethingAlreadyDeletedInAdsManagerJustCatchesUp() throws Exception {
+    LeadStore leads = mock(LeadStore.class);
+    MetaConnectionStore connections = mock(MetaConnectionStore.class);
+    MetaGraphClient graph = mock(MetaGraphClient.class);
+    when(connections.findSecrets("o1")).thenReturn(Optional.of(conn()));
+    when(leads.findLaunchPlan("o1", "c1")).thenReturn(Optional.of(Map.of("status", "active")));
+    org.mockito.Mockito.doThrow(new IllegalStateException("Meta c1: does not exist (code=100 subcode=33)"))
+        .when(graph).deleteObjectOrThrow("c1", "tok");
+    when(graph.getObject(eq("act_1"), anyString(), anyString())).thenReturn(JSON.readTree("{\"id\":\"act_1\"}"));
+    MetaCampaignEditService svc = new MetaCampaignEditService(connections, leads, graph, JSON);
+
+    assertFalse(svc.delete("o1", "c1"));
+    verify(leads).updateLaunchPlanStatus("o1", "c1", "deleted");
+  }
+
+  @Test
+  void aMetaRefusalLeavesTheCampaignInLeadOrbit() throws Exception {
+    LeadStore leads = mock(LeadStore.class);
+    MetaConnectionStore connections = mock(MetaConnectionStore.class);
+    MetaGraphClient graph = mock(MetaGraphClient.class);
+    when(connections.findSecrets("o1")).thenReturn(Optional.of(conn()));
+    when(leads.findLaunchPlan("o1", "c1")).thenReturn(Optional.of(Map.of("status", "active")));
+    org.mockito.Mockito.doThrow(new IllegalStateException("Meta c1: Permissions error (code=200)"))
+        .when(graph).deleteObjectOrThrow("c1", "tok");
+    MetaCampaignEditService svc = new MetaCampaignEditService(connections, leads, graph, JSON);
+
+    IllegalStateException e = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> svc.delete("o1", "c1"));
+    assertTrue(e.getMessage().startsWith("Meta couldn't delete this campaign"));
+    verify(leads, never()).updateLaunchPlanStatus(anyString(), anyString(), anyString());
+  }
+
   private static LeadStore.LaunchPlan plan(String campaignId, String adId, String status) {
     return new LeadStore.LaunchPlan(
         "id-" + campaignId, "o1", null, "Plan " + campaignId, "Zirakpur", 500.0, "INR", null,

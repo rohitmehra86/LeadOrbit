@@ -746,6 +746,19 @@ public class MetaGraphClient {
     }
   }
 
+  /** DELETE on a Graph object; throws Meta's error (deleting a campaign also deletes its ad sets and ads). */
+  public void deleteObjectOrThrow(String objectId, String accessToken) throws Exception {
+    HttpRequest req =
+        HttpRequest.newBuilder(URI.create(graphRoot() + "/" + objectId))
+            .timeout(Duration.ofSeconds(30))
+            .header("Authorization", "Bearer " + accessToken)
+            .DELETE()
+            .build();
+    HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+    JsonNode root = mapper.readTree(res.body() == null || res.body().isBlank() ? "{}" : res.body());
+    throwIfError(root, objectId);
+  }
+
   private static void throwIfError(JsonNode root, String path) {
     if (root.has("error")) {
       throw new IllegalStateException(formatMetaError(path, root.path("error")));

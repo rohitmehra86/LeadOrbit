@@ -46,6 +46,7 @@ public class MetaApiController {
   private final QuotaService quotas;
   private final MetaProperties metaProps;
   private final MetaProductionValidator metaGate;
+  private final com.leadorbit.meta.MetaResultsCache resultsCache;
   private final String frontendUrl;
 
   public MetaApiController(
@@ -60,6 +61,7 @@ public class MetaApiController {
       QuotaService quotas,
       MetaProperties metaProps,
       MetaProductionValidator metaGate,
+      com.leadorbit.meta.MetaResultsCache resultsCache,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl) {
     this.oauth = oauth;
     this.graph = graph;
@@ -72,6 +74,7 @@ public class MetaApiController {
     this.quotas = quotas;
     this.metaProps = metaProps;
     this.metaGate = metaGate;
+    this.resultsCache = resultsCache;
     this.frontendUrl =
         frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
   }
@@ -574,6 +577,7 @@ public class MetaApiController {
       quotas.assertCanActivateCampaign(orgId);
     }
     Map<String, Object> result = launch.setCampaignStatus(orgId, metaCampaignId, status, confirm);
+    resultsCache.invalidate(orgId, metaCampaignId);
     users.audit(orgId, userId, "meta.campaign.status", metaCampaignId + ":" + status);
     return result;
   }
