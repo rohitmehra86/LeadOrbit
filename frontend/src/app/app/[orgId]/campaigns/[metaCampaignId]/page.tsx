@@ -326,6 +326,14 @@ function CampaignDetail() {
     }
   }
 
+  // "Edit ad" from the campaign list opens #edit-ad: scroll there once the form has loaded.
+  const loaded = Boolean(item);
+  useEffect(() => {
+    if (loaded && window.location.hash === "#edit-ad") {
+      document.getElementById("edit-ad")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [loaded]);
+
   /** Deletes on Meta (Facebook and Instagram) and in LeadOrbit. Leads already received stay. */
   async function deleteCampaign() {
     if (!token) return;

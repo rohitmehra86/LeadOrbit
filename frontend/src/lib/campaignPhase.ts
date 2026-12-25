@@ -60,6 +60,8 @@ export type CampaignOverview = {
   items: Record<string, CampaignSummary>;
   live: boolean;
   instagram?: string | null;
+  /** The connected Meta ad account (for "Open in Ads Manager"). */
+  adAccountId?: string | null;
   warning?: string;
   /** Campaigns found deleted in Ads Manager and removed from LeadOrbit just now. */
   removed?: number;
