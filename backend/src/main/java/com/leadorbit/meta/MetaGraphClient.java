@@ -305,6 +305,17 @@ public class MetaGraphClient {
     return id;
   }
 
+  /** Sends server events (JSON array in {@code dataJson}) to a Meta dataset / Pixel. */
+  public JsonNode sendDatasetEvents(String datasetId, String accessToken, String dataJson)
+      throws Exception {
+    String path = datasetId + "/events";
+    JsonNode root = postForm(graphRoot() + "/" + path, accessToken, Map.of("data", dataJson));
+    if (root.has("error")) {
+      throw new IllegalStateException(formatMetaError(path, root.path("error")));
+    }
+    return root;
+  }
+
   /** Updates an existing Graph object (e.g. campaign status). */
   public JsonNode updateObject(String objectId, String accessToken, Map<String, Object> body)
       throws Exception {

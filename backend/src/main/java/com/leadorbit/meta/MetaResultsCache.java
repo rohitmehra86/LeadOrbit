@@ -86,7 +86,9 @@ public class MetaResultsCache {
             () -> performance.performance(orgId, metaCampaignId),
             p -> !Boolean.TRUE.equals(p.get("demo")),
             cachedCopy -> true);
-    out.put("leads", leads.countLeadsByCampaign(orgId).getOrDefault(metaCampaignId, 0));
+    LeadStore.Funnel f = leads.funnelByCampaign(orgId).get(metaCampaignId);
+    out.put("leads", f == null ? 0 : f.leads());
+    out.put("funnel", funnelMap(f));
     return out;
   }
 
@@ -210,16 +212,28 @@ public class MetaResultsCache {
   @SuppressWarnings("unchecked")
   private void freshLeadCounts(String orgId, Map<String, Object> out) {
     if (!(out.get("items") instanceof Map<?, ?> items)) return;
-    Map<String, Integer> counts = leads.countLeadsByCampaign(orgId);
+    Map<String, LeadStore.Funnel> funnels = leads.funnelByCampaign(orgId);
     Map<String, Object> copy = new LinkedHashMap<>();
     for (var e : items.entrySet()) {
       if (e.getValue() instanceof Map<?, ?> s) {
         Map<String, Object> row = new LinkedHashMap<>((Map<String, Object>) s);
-        row.put("leads", counts.getOrDefault(String.valueOf(e.getKey()), 0));
+        LeadStore.Funnel f = funnels.get(String.valueOf(e.getKey()));
+        row.put("leads", f == null ? 0 : f.leads());
+        row.put("funnel", funnelMap(f));
         copy.put(String.valueOf(e.getKey()), row);
       }
     }
     out.put("items", copy);
+  }
+
+  /** Leads → talked to → site visits → deals, from the CRM. */
+  static Map<String, Object> funnelMap(LeadStore.Funnel f) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("leads", f == null ? 0 : f.leads());
+    m.put("contacted", f == null ? 0 : f.contacted());
+    m.put("siteVisits", f == null ? 0 : f.siteVisits());
+    m.put("deals", f == null ? 0 : f.deals());
+    return m;
   }
 
   private java.util.List<String> safeOrgs() {

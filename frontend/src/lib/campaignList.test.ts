@@ -29,7 +29,10 @@ describe("campaign list", () => {
 
   it("totals real campaigns only", () => {
     const demo = { ...row("Demo", "2026-12-01T00:00:00Z", 5000, 50), demo: true };
-    expect(listTotals([a, b, c, demo])).toEqual({ spend: 3200, leads: 23, costPerLead: 3200 / 23, live: 1, campaigns: 3 });
+    expect(listTotals([a, b, c, demo])).toMatchObject({ spend: 3200, leads: 23, costPerLead: 3200 / 23, live: 1, campaigns: 3 });
+    const visited = { ...a, s: { spend: 1600, leads: 8, funnel: { siteVisits: 4, deals: 1 } } };
+    expect(listTotals([visited, b])).toMatchObject({ siteVisits: 4, costPerVisit: (1600 + (b.s?.spend ?? 0)) / 4, deals: 1 });
+    expect(listTotals([b]).costPerVisit).toBeNull();
     expect(listTotals([c]).costPerLead).toBeNull();
   });
 });

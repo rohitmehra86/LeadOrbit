@@ -6,7 +6,7 @@ import type { CampaignPhase } from "./campaignPhase";
 
 export type ListRow = {
   c: { name: string; createdAt: string; geo?: string | null };
-  s: { spend?: number | null; leads: number } | null;
+  s: { spend?: number | null; leads: number; funnel?: { siteVisits: number; deals: number } } | null;
   phase: CampaignPhase;
   demo: boolean;
 };
@@ -59,17 +59,34 @@ export function sortRows<T extends ListRow>(rows: T[], key: SortKey): T[] {
   return copy.sort(newest);
 }
 
-export type ListTotals = { spend: number; leads: number; costPerLead: number | null; live: number; campaigns: number };
+export type ListTotals = {
+  spend: number;
+  leads: number;
+  costPerLead: number | null;
+  siteVisits: number;
+  costPerVisit: number | null;
+  deals: number;
+  costPerDeal: number | null;
+  live: number;
+  campaigns: number;
+};
 
 /** Totals across real (non-demo) campaigns. */
 export function listTotals(rows: ListRow[]): ListTotals {
   const real = rows.filter((r) => !r.demo);
   const spend = real.reduce((a, r) => a + spendOf(r), 0);
   const leads = real.reduce((a, r) => a + leadsOf(r), 0);
+  const siteVisits = real.reduce((a, r) => a + (r.s?.funnel?.siteVisits ?? 0), 0);
+  const deals = real.reduce((a, r) => a + (r.s?.funnel?.deals ?? 0), 0);
+  const each = (n: number) => (n > 0 && spend > 0 ? spend / n : null);
   return {
     spend,
     leads,
-    costPerLead: leads > 0 && spend > 0 ? spend / leads : null,
+    costPerLead: each(leads),
+    siteVisits,
+    costPerVisit: each(siteVisits),
+    deals,
+    costPerDeal: each(deals),
     live: real.filter((r) => r.phase === "live").length,
     campaigns: real.length,
   };

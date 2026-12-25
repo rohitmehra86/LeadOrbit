@@ -1,3 +1,5 @@
+import type { LeadFunnel } from "./leadFunnel";
+
 /** Campaign lifecycle as users see it (mirrors CampaignOverviewService on the backend). */
 export type CampaignPhase = "not_live" | "in_review" | "live" | "paused" | "rejected" | "ended";
 
@@ -9,6 +11,8 @@ export type CampaignSummary = {
   /** True when read from Meta just now; false means LeadOrbit's saved copy. */
   live: boolean;
   leads: number;
+  /** What happened to the leads afterwards (CRM stages). */
+  funnel?: LeadFunnel;
   review?: "pending" | "approved" | "rejected" | null;
   reviewMessages?: string[];
   thumbnailUrl?: string | null;

@@ -15,6 +15,7 @@ import { explainReview } from "@/lib/metaReview";
 import { useAuth } from "@/lib/auth";
 import type { Campaign, DraftSummary } from "@/lib/types";
 import { visibleDrafts } from "@/lib/drafts";
+import { funnelLine, hasFollowUp, headlineCost } from "@/lib/leadFunnel";
 import {
   FILTERS,
   PHASES,
@@ -174,6 +175,7 @@ export default function CampaignsPage() {
         ? selectedRows.filter((r) => !r.demo && r.phase === "paused")
         : selectedRows;
   const totals = listTotals(rows);
+  const money = items?.[0]?.currency || "INR";
 
   function toggleSelected(id: string, on: boolean) {
     setSelected((prev) => {
@@ -338,14 +340,26 @@ export default function CampaignsPage() {
       ) : (
         <>
           {/* Totals: the plain-words version of Ads Manager's "Results from N campaigns". */}
-          <dl className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <dl className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
             {[
-              { label: "Money spent", value: formatMoney(totals.spend, items[0]?.currency || "INR"), sub: `across ${totals.campaigns} campaign${totals.campaigns === 1 ? "" : "s"}` },
-              { label: "Leads", value: String(totals.leads), sub: "people who shared their number" },
+              { label: "Money spent", value: formatMoney(totals.spend, money), sub: `across ${totals.campaigns} campaign${totals.campaigns === 1 ? "" : "s"}` },
               {
-                label: "Cost of one lead",
-                value: totals.costPerLead != null ? formatMoney(Math.round(totals.costPerLead), items[0]?.currency || "INR") : "—",
-                sub: totals.costPerLead != null ? "money spent ÷ leads" : "shows once you get leads",
+                label: "Leads",
+                value: String(totals.leads),
+                sub: totals.costPerLead != null ? `${formatMoney(Math.round(totals.costPerLead), money)} each` : "people who shared their number",
+              },
+              {
+                label: "Site visits",
+                value: String(totals.siteVisits),
+                sub:
+                  totals.costPerVisit != null
+                    ? `${formatMoney(Math.round(totals.costPerVisit), money)} each`
+                    : "mark them in CRM Pipeline",
+              },
+              {
+                label: "Deals",
+                value: String(totals.deals),
+                sub: totals.costPerDeal != null ? `${formatMoney(Math.round(totals.costPerDeal), money)} each` : "mark won leads in CRM",
               },
               { label: "Live now", value: String(totals.live), sub: totals.live ? "showing to people" : "nothing is spending" },
             ].map((t) => (
@@ -688,9 +702,23 @@ function CampaignCard({
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <span className="inline-flex items-center gap-1">
               <Users size={14} className="text-slate-mute" />
-              <span className="font-semibold text-ink">{s.leads}</span>
-              <span className="text-slate-mute">lead{s.leads === 1 ? "" : "s"}</span>
+              {hasFollowUp(s.funnel) ? (
+                <span className="font-semibold text-ink">{funnelLine(s.funnel)}</span>
+              ) : (
+                <>
+                  <span className="font-semibold text-ink">{s.leads}</span>
+                  <span className="text-slate-mute">lead{s.leads === 1 ? "" : "s"}</span>
+                </>
+              )}
             </span>
+            {(() => {
+              const hc = headlineCost(hasFollowUp(s.funnel) ? s.funnel : null, s.live ? s.spend : null);
+              return hc ? (
+                <span className="font-medium text-ink">
+                  {formatMoney(Math.round(hc.value), currency)} <span className="font-normal text-slate-mute">{hc.label}</span>
+                </span>
+              ) : null;
+            })()}
             {s.reach ? <span className="text-slate-mute">{s.reach.toLocaleString()} people reached</span> : null}
           </p>
         ) : s?.reach ? (

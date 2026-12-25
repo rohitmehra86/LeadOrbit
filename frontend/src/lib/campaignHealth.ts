@@ -56,6 +56,8 @@ export type Performance = {
   currency: string;
   /** Leads saved in LeadOrbit for this campaign. */
   leads: number;
+  /** What happened to the leads afterwards (CRM stages). */
+  funnel?: import("./leadFunnel").LeadFunnel;
   totals: PerfStats | null;
   today: PerfStats | null;
   days: (PerfStats & { date: string })[];

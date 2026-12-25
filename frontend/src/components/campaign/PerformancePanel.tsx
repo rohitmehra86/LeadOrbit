@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { funnelSteps, hasFollowUp } from "@/lib/leadFunnel";
 import {
   type HealthAction,
   type HealthTip,
@@ -403,6 +404,30 @@ export function PerformancePanel({
               {i < steps.length - 1 ? <ArrowRight size={16} className="text-slate-mute" aria-hidden /> : null}
             </span>
           ))}
+        </div>
+      )}
+
+      {/* 3b. From ad to deal: what Meta can't see. Our CRM stages. */}
+      {preLaunch || p.leads <= 0 ? null : (
+        <div className="rounded-xl border border-ink/10 p-4">
+          <p className="text-sm font-semibold text-ink">From ad to deal</p>
+          <ol className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
+            {funnelSteps(p.funnel ?? { leads: p.leads, contacted: 0, siteVisits: 0, deals: 0 }, t?.spend).map((s) => (
+              <li key={s.key}>
+                <p className="text-2xl font-bold text-ink">{s.count}</p>
+                <p className="text-sm text-slate-mute">{s.label}</p>
+                <p className="text-xs text-ink">{s.costEach != null ? `${money(Math.round(s.costEach))} each` : "\u00a0"}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 text-xs text-slate-mute">
+            {hasFollowUp(p.funnel)
+              ? "From your CRM stages. Each update is also sent to Meta, so it looks for more people like the ones who visit and buy."
+              : "Mark leads as Contacted, Site visit or Won to see what each site visit and deal really costs. LeadOrbit also tells Meta, so it finds more buyers like them."}{" "}
+            <Link href={`/app/${orgId}/crm`} className="font-semibold text-electric underline">
+              Open CRM Pipeline
+            </Link>
+          </p>
         </div>
       )}
 

@@ -1,5 +1,6 @@
 package com.leadorbit.web;
 
+import com.leadorbit.meta.MetaLeadFeedback;
 import com.leadorbit.security.AccessContext;
 import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.OrgAccessService;
@@ -41,6 +42,7 @@ public class CrmApiController {
   private final UserStore users;
   private final LeadShareStore shares;
   private final RbacStore rbac;
+  private final MetaLeadFeedback metaFeedback;
 
   public CrmApiController(
       OrgAccessService access,
@@ -48,7 +50,9 @@ public class CrmApiController {
       LeadStore leads,
       UserStore users,
       LeadShareStore shares,
-      RbacStore rbac) {
+      RbacStore rbac,
+      MetaLeadFeedback metaFeedback) {
+    this.metaFeedback = metaFeedback;
     this.access = access;
     this.authz = authz;
     this.leads = leads;
@@ -133,6 +137,7 @@ public class CrmApiController {
           userId,
           "stage_change",
           "Stage " + existing.stage() + " → " + body.stage());
+      metaFeedback.stageChanged(orgId, updated, body.stage());
     }
     if (body.assignedUserId() != null
         && !body.assignedUserId().equals(String.valueOf(existing.assignedUserId()))) {

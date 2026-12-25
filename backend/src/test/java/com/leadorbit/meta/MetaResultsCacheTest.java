@@ -48,7 +48,7 @@ class MetaResultsCacheTest {
     performance = mock(MetaPerformanceService.class);
     leads = mock(LeadStore.class);
     when(leads.listLaunchPlans("o1")).thenReturn(List.of(plan("c1")));
-    when(leads.countLeadsByCampaign("o1")).thenReturn(Map.of("c1", 3));
+    when(leads.funnelByCampaign("o1")).thenReturn(Map.of("c1", new LeadStore.Funnel(3, 2, 1, 0)));
     cache = build(true);
   }
 
@@ -75,7 +75,9 @@ class MetaResultsCacheTest {
     assertEquals(true, second.get("fromCache"));
     assertTrue(second.get("cachedAt") instanceof String);
     // Lead counts come from our database, not the saved copy.
-    assertEquals(3, ((Map<?, ?>) ((Map<?, ?>) second.get("items")).get("c1")).get("leads"));
+    Map<?, ?> row = (Map<?, ?>) ((Map<?, ?>) second.get("items")).get("c1");
+    assertEquals(3, row.get("leads"));
+    assertEquals(1, ((Map<?, ?>) row.get("funnel")).get("siteVisits"));
   }
 
   @Test

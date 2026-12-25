@@ -597,6 +597,56 @@ public class LeadStore {
     return n == null ? 0 : n;
   }
 
+  /**
+   * What happened to a campaign's leads after they arrived, from the CRM stages. A lead counts as a
+   * site visit once it reached site visit, negotiation or won, even if it was lost later.
+   */
+  public record Funnel(int leads, int contacted, int siteVisits, int deals) {}
+
+  public Map<String, Funnel> funnelByCampaign(String orgId) {
+    Map<String, Funnel> out = new java.util.HashMap<>();
+    jdbc.query(
+        """
+        SELECT l.campaign_id,
+               COUNT(*) AS leads,
+               SUM(CASE WHEN COALESCE(l.stage, 'new') <> 'new' THEN 1 ELSE 0 END) AS contacted,
+               SUM(CASE WHEN COALESCE(l.stage, 'new') IN ('site_visit', 'negotiation', 'won')
+                          OR EXISTS (
+                            SELECT 1 FROM lo_lead_activities a
+                            WHERE a.org_id = l.org_id AND a.lead_id = l.id
+                              AND a.activity_type = 'stage_change'
+                              AND (a.body LIKE ? OR a.body LIKE ? OR a.body LIKE ?))
+                        THEN 1 ELSE 0 END) AS visits,
+               SUM(CASE WHEN l.stage = 'won' THEN 1 ELSE 0 END) AS deals
+        FROM lo_leads l
+        WHERE l.org_id = ? AND l.campaign_id IS NOT NULL
+        GROUP BY l.campaign_id
+        """,
+        rs -> {
+          out.put(
+              rs.getString("campaign_id"),
+              new Funnel(rs.getInt("leads"), rs.getInt("contacted"), rs.getInt("visits"), rs.getInt("deals")));
+        },
+        "%\u2192 site_visit",
+        "%\u2192 negotiation",
+        "%\u2192 won",
+        orgId);
+    return out;
+  }
+
+  /** The Meta lead id of an Instant Form lead, or empty for website and manual leads. */
+  public Optional<String> findMetaLeadgenId(String orgId, String leadId) {
+    return jdbc
+        .query(
+            "SELECT meta_leadgen_id FROM lo_leads WHERE org_id = ? AND id = ?",
+            (rs, i) -> rs.getString("meta_leadgen_id"),
+            orgId,
+            leadId)
+        .stream()
+        .filter(v -> v != null && !v.isBlank())
+        .findFirst();
+  }
+
   /** Leads per campaign id (Meta leadgen stores the Meta campaign id on the lead). */
   public Map<String, Integer> countLeadsByCampaign(String orgId) {
     Map<String, Integer> counts = new java.util.HashMap<>();

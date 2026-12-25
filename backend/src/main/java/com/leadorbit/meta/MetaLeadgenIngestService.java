@@ -130,6 +130,8 @@ public class MetaLeadgenIngestService {
               """
               SELECT org_id FROM lo_meta_connections
               WHERE page_id = ? OR lead_gen_form_id = ?
+              ORDER BY CASE WHEN leadgen_sub_status = 'subscribed' THEN 0 ELSE 1 END,
+                       updated_at DESC
               LIMIT 1
               """,
               (rs, i) -> rs.getString("org_id"),

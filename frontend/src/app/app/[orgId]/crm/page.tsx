@@ -593,7 +593,16 @@ function CrmPageInner() {
                           className="rounded-lg border border-slate-line bg-electric-mist/40 px-3 py-2"
                         >
                           <p className="text-xs font-semibold uppercase tracking-wide text-slate-mute">
-                            {a.activityType || a.type || "note"}
+                            {(() => {
+                              const t = String(a.activityType || a.type || "note");
+                              const names: Record<string, string> = {
+                                note: "Note",
+                                stage_change: "Stage changed",
+                                assign: "Assigned",
+                                meta_feedback: "Sent to Meta",
+                              };
+                              return names[t] ?? t.replace(/_/g, " ");
+                            })()}
                           </p>
                           <p className="mt-1">{a.body || a.note || JSON.stringify(a)}</p>
                         </li>
