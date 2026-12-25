@@ -32,7 +32,11 @@ class MetaAudienceTargetingTest {
         MetaLaunchService.buildTargetingJson(Map.of("ageMin", 35, "ageMax", 65), "IN", true);
     assertThat(json).contains("\"age_min\":35").contains("\"age_max\":65");
     assertThat(json).contains("\"user_age_unknown\":false");
+    assertThat(json).contains("\"targeting_automation\":{\"advantage_audience\":0}");
     assertThat(json).doesNotContain("genders").doesNotContain("income");
+    // The full 18-65 range leaves Meta's Advantage+ audience default alone.
+    assertThat(MetaLaunchService.buildTargetingJson(Map.of("ageMin", 18, "ageMax", 65), "IN", true))
+        .doesNotContain("targeting_automation");
   }
 
   @Test

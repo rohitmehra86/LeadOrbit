@@ -1061,6 +1061,9 @@ public class MetaLaunchService {
       // WhatsApp Status includes unknown-age people unless this is explicitly false.
       if (MetaAudienceTargeting.narrowedAge(choice)) {
         json.append(",\"user_age_unknown\":false");
+        // Since Graph v23 new ad sets default to Advantage+ audience, which only accepts age_min
+        // 18-25 and age_max 65. Turn it off so the dealer's age is a strict limit.
+        json.append(",\"targeting_automation\":{\"advantage_audience\":0}");
       }
     }
     if (!housingCategory) {
@@ -1215,6 +1218,7 @@ public class MetaLaunchService {
       updated.put("age_max", choice.ageMax());
       if (MetaAudienceTargeting.narrowedAge(choice)) {
         updated.put("user_age_unknown", false);
+        updated.putObject("targeting_automation").put("advantage_audience", 0);
       }
       if (!interests.isEmpty()) {
         var specs = updated.putArray("flexible_spec");

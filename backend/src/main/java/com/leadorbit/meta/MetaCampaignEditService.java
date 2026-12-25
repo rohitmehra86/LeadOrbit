@@ -234,6 +234,8 @@ public class MetaCampaignEditService {
       int max = targeting.path("age_max").asInt(AGE_MAX);
       if (min > AGE_MIN || max < AGE_MAX) {
         targeting.put("user_age_unknown", false);
+        // Advantage+ audience only allows age_min 18-25 and age_max 65; a narrower age needs it off.
+        targeting.putObject("targeting_automation").put("advantage_audience", 0);
       }
     }
     return targeting;

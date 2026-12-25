@@ -91,6 +91,7 @@ class MetaAudienceEditTest {
     ObjectNode out = MetaCampaignEditService.applyTargeting(t, edit, "IN");
     assertThat(out.path("age_min").asInt()).isEqualTo(35);
     assertThat(out.path("user_age_unknown").asBoolean()).isFalse();
+    assertThat(out.path("targeting_automation").path("advantage_audience").asInt(-1)).isZero();
   }
 
   @Test
