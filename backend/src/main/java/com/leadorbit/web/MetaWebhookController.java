@@ -10,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -23,6 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 public class MetaWebhookController {
+
+  private static final Logger log = LoggerFactory.getLogger(MetaWebhookController.class);
 
   private final ObjectMapper mapper;
   private final MetaWebhookEventStore events;
@@ -60,22 +64,57 @@ public class MetaWebhookController {
       @RequestHeader(value = "X-Hub-Signature-256", required = false) String signature)
       throws Exception {
     if (!verifySignature(rawBody, signature)) {
+      log.warn(
+          "Meta lead webhook rejected: invalid signature signaturePresent={} bodyBytes={}",
+          signature != null && !signature.isBlank(),
+          rawBody == null ? 0 : rawBody.length());
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Meta signature");
     }
-    JsonNode root = mapper.readTree(rawBody);
+    JsonNode root;
+    try {
+      root = mapper.readTree(rawBody);
+    } catch (Exception e) {
+      log.warn("Meta lead webhook payload parse failed: {}", e.getClass().getSimpleName());
+      throw e;
+    }
+    int entries = root.path("entry").isArray() ? root.path("entry").size() : 0;
+    log.info(
+        "Meta lead webhook received object={} entries={} bodyBytes={}",
+        root.path("object").asText(""),
+        entries,
+        rawBody == null ? 0 : rawBody.length());
     int accepted = 0;
     int duplicate = 0;
+    int skipped = 0;
     if (root.path("entry").isArray()) {
       for (JsonNode entry : root.path("entry")) {
         String pageId = entry.path("id").asText("");
+        if (!entry.path("changes").isArray()) {
+          skipped++;
+          log.warn("Meta lead webhook entry missing changes pageId={}", pageId);
+          continue;
+        }
         for (JsonNode change : entry.path("changes")) {
-          if (!"leadgen".equals(change.path("field").asText())) {
+          String field = change.path("field").asText("");
+          if (!"leadgen".equals(field)) {
+            skipped++;
+            log.info("Meta lead webhook skipped non-leadgen field={} pageId={}", field, pageId);
             continue;
           }
           JsonNode value = change.path("value");
           String leadgenId = value.path("leadgen_id").asText("");
           String formId = value.path("form_id").asText("");
+          if (pageId.isBlank()) {
+            pageId = value.path("page_id").asText("");
+          }
+          log.info(
+              "Meta lead webhook leadgen pageId={} formId={} leadgenId={}",
+              pageId,
+              formId,
+              leadgenId);
           if (leadgenId.isBlank()) {
+            skipped++;
+            log.warn("Meta lead webhook skipped blank leadgen id pageId={} formId={}", pageId, formId);
             continue;
           }
           // Enrich payload with page id for durable processing
@@ -85,17 +124,31 @@ public class MetaWebhookController {
           var acceptedEvent = events.acceptDelivery(leadgenId, pageId, formId, payloadJson);
           if (acceptedEvent.isEmpty()) {
             duplicate++;
+            log.info(
+                "Meta lead webhook duplicate or in-flight pageId={} leadgenId={}", pageId, leadgenId);
             continue;
           }
           accepted++;
           // Best-effort immediate process; durable worker recovers failures
           try {
             ingest.processLeadgenId(leadgenId);
-          } catch (Exception ignored) {
+          } catch (Exception e) {
+            log.warn(
+                "Meta lead webhook immediate process failed pageId={} leadgenId={} err={}",
+                pageId,
+                leadgenId,
+                e.getClass().getSimpleName());
           }
         }
       }
+    } else {
+      log.warn("Meta lead webhook payload has no entry array");
     }
+    log.info(
+        "Meta lead webhook handled accepted={} duplicateOrInFlight={} skipped={}",
+        accepted,
+        duplicate,
+        skipped);
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("ok", true);
     out.put("accepted", accepted);

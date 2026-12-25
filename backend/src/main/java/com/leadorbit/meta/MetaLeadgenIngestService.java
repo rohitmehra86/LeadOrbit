@@ -68,8 +68,15 @@ public class MetaLeadgenIngestService {
         if (pageId.isBlank()) pageId = value.path("page_id").asText(pageId);
         if (formId.isBlank()) formId = value.path("form_id").asText(formId);
       }
+      log.info(
+          "Leadgen processing start leadgenId={} pageId={} formId={}", leadgenId, pageId, formId);
       String orgId = resolveOrgForPage(pageId, formId);
       if (orgId == null) {
+        log.warn(
+            "Leadgen processing stopped: no organization mapped leadgenId={} pageId={} formId={}",
+            leadgenId,
+            pageId,
+            formId);
         throw new IllegalStateException("No organization mapped for Page/form");
       }
       var sub = connections.readLeadgenSubscription(orgId);
@@ -77,13 +84,26 @@ public class MetaLeadgenIngestService {
           && !connections.findSecrets(orgId).map(c -> MetaDemoSupport.isDemoToken(c.accessToken())).orElse(false)) {
         // Still attempt ingest if token present, but record warning in audit
         users.audit(orgId, null, "meta.leadgen.warn", "ingest while subscription status=" + sub.status());
+        log.warn(
+            "Leadgen ingest while subscription status={} leadgenId={} orgId={} pageId={}",
+            sub.status(),
+            leadgenId,
+            orgId,
+            pageId);
       }
       quotas.assertCanAddLead(orgId);
+      var pageToken = connections.findPageAccessToken(orgId);
+      String tokenSource = pageToken.isPresent() ? "page" : "user";
       String token =
-          connections
-              .findPageAccessToken(orgId)
+          pageToken
               .or(() -> connections.findSecrets(orgId).map(MetaConnectionStore.Connection::accessToken))
               .orElseThrow(() -> new IllegalStateException("No Meta token for organization"));
+      log.info(
+          "Leadgen Graph fetch leadgenId={} orgId={} pageId={} tokenSource={}",
+          leadgenId,
+          orgId,
+          pageId,
+          tokenSource);
       JsonNode leadJson = graph.getLeadById(token, leadgenId);
       if (leadJson == null) {
         throw new IllegalStateException("Meta Graph returned empty lead payload");
@@ -114,6 +134,12 @@ public class MetaLeadgenIngestService {
       } catch (Exception ignored) {
       }
       events.markSucceeded(leadgenId, orgId);
+      log.info(
+          "Leadgen ingest succeeded leadgenId={} orgId={} pageId={} leadId={}",
+          leadgenId,
+          orgId,
+          pageId,
+          created.id());
     } catch (ResponseStatusException e) {
       events.markRetryOrFailed(leadgenId, e.getReason() == null ? e.getMessage() : e.getReason());
       log.warn("Leadgen ingest quota/blocked leadgenId={} detail={}", leadgenId, e.getReason());
@@ -137,8 +163,17 @@ public class MetaLeadgenIngestService {
               (rs, i) -> rs.getString("org_id"),
               pageId,
               formId);
-      return rows.isEmpty() ? null : rows.get(0);
+      if (rows.isEmpty()) {
+        log.warn("Leadgen org lookup found no connection pageId={} formId={}", pageId, formId);
+        return null;
+      }
+      return rows.get(0);
     } catch (Exception e) {
+      log.warn(
+          "Leadgen org lookup failed pageId={} formId={} err={}",
+          pageId,
+          formId,
+          e.getClass().getSimpleName());
       return null;
     }
   }
