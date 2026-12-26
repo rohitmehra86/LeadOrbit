@@ -769,6 +769,9 @@ public class AuthController {
     if (orgId == null || invitedEmail == null || invitedRole == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invite incomplete");
     }
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The invited organization is no longer available");
+    }
 
     UserStore.User user;
     if (supabaseAuth.configured()) {
