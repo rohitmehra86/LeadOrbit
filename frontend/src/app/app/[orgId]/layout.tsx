@@ -24,7 +24,7 @@ function OrgLayoutInner({ children }: { children: React.ReactNode }) {
   const params = useParams<{ orgId: string }>();
   const orgId = params.orgId;
   const search = useSearchParams();
-  const { organizations, loading, setOrgId } = useAuth();
+  const { organizations, loading, setOrgId, mfaEnrollmentRequired } = useAuth();
   const router = useRouter();
 
   const metaOAuthReturn = useMemo(() => {
@@ -36,6 +36,12 @@ function OrgLayoutInner({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!loading && orgId) setOrgId(orgId);
   }, [loading, orgId, setOrgId]);
+
+  useEffect(() => {
+    if (!loading && mfaEnrollmentRequired && orgId && !window.location.pathname.includes("/settings/security")) {
+      router.replace(`/app/${orgId}/settings/security`);
+    }
+  }, [loading, mfaEnrollmentRequired, orgId, router]);
 
   // Restore pre-Next Meta callback UX: show picker immediately after OAuth.
   if (metaOAuthReturn) {

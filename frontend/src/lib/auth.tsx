@@ -24,7 +24,8 @@ type AuthState = {
   loading: boolean;
   sessionError: string | null;
   login: (email: string, password: string) => Promise<AuthResponse>;
-  completeMfa: (challengeId: string, code: string) => Promise<void>;
+  completeMfa: (challengeId: string, code: string, recoveryCode?: string) => Promise<void>;
+  mfaEnrollmentRequired: boolean;
   register: (input: {
     email: string;
     password: string;
@@ -49,6 +50,7 @@ function applySession(data: AuthResponse, preferOrg?: string | null) {
 type MeResponse = {
   user: User;
   organizations: Membership[];
+  mfaEnrollmentRequired?: boolean;
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -58,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [orgId, setOrgIdState] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false);
 
   const hydrate = useCallback(async () => {
     setSessionError(null);
@@ -72,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUser(null);
           setOrganizations([]);
           setOrgIdState(null);
+          setMfaEnrollmentRequired(false);
           setLoading(false);
           return;
         }
@@ -92,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(linked.user);
         setOrganizations(linked.organizations || []);
         setOrgIdState(selected);
+        setMfaEnrollmentRequired(Boolean(linked.mfaEnrollmentRequired));
         setLoading(false);
         return;
       }
@@ -123,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const selected = localStorage.getItem(ORG_KEY) || me.organizations?.[0]?.orgId || null;
       if (selected) localStorage.setItem(ORG_KEY, selected);
       setOrgIdState(selected);
+      setMfaEnrollmentRequired(Boolean(me.mfaEnrollmentRequired));
     } catch (err) {
       localStorage.removeItem(TOKEN_KEY);
       setToken(null);
@@ -166,6 +172,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setOrganizations(data.organizations);
     setOrgIdState(selected);
     setSessionError(null);
+    setMfaEnrollmentRequired(Boolean(data.mfaEnrollmentRequired));
   }, []);
 
   const finishSupabaseSession = useCallback(
@@ -213,9 +220,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const completeMfa = useCallback(
-    async (challengeId: string, code: string) => {
+    async (challengeId: string, code: string, recoveryCode?: string) => {
       const supabase = await getSupabaseBrowserClient();
       if (supabase && (challengeId === "supabase" || !challengeId)) {
+        if (recoveryCode) {
+          const session = await supabase.auth.getSession();
+          const access = session.data.session?.access_token;
+          if (!access) throw new ApiError(401, "Unauthorized", "Invalid session");
+          await api("/api/v1/auth/mfa/recovery", {
+            method: "POST",
+            token: access,
+            body: { challengeId: "supabase", recoveryCode },
+          });
+          await supabase.auth.refreshSession();
+          const refreshed = await supabase.auth.getSession();
+          const next = refreshed.data.session?.access_token;
+          if (!next) throw new ApiError(401, "Unauthorized", "Invalid session");
+          await finishSupabaseSession(next);
+          return;
+        }
         const factors = await supabase.auth.mfa.listFactors();
         const factor = factors.data?.totp.find((item) => item.status === "verified") || factors.data?.totp[0];
         if (!factor) throw new ApiError(401, "Unauthorized", "No authenticator is enrolled");
@@ -236,7 +259,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       const data = await api<AuthResponse>("/api/v1/auth/mfa/verify", {
         method: "POST",
-        body: { challengeId, code },
+        body: recoveryCode ? { challengeId, recoveryCode } : { challengeId, code },
       });
       applyAuth(data);
     },
@@ -276,6 +299,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setOrganizations(data.organizations);
       setOrgIdState(selected);
       setSessionError(null);
+      setMfaEnrollmentRequired(Boolean(data.mfaEnrollmentRequired));
     },
     [finishSupabaseSession],
   );
@@ -293,6 +317,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setOrganizations([]);
     setOrgIdState(null);
     setSessionError(null);
+    setMfaEnrollmentRequired(false);
   }, []);
 
   const setSession = useCallback((nextToken: string, nextUser: User, nextOrgs: Membership[]) => {
@@ -317,6 +342,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       orgId,
       loading,
       sessionError,
+      mfaEnrollmentRequired,
       login,
       completeMfa,
       register,
@@ -325,7 +351,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setOrgId,
       refresh: hydrate,
     }),
-    [token, user, organizations, orgId, loading, sessionError, login, completeMfa, register, logout, setSession, setOrgId, hydrate],
+    [token, user, organizations, orgId, loading, sessionError, mfaEnrollmentRequired, login, completeMfa, register, logout, setSession, setOrgId, hydrate],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

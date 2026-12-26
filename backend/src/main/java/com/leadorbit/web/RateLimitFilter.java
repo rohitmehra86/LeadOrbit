@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,10 +37,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     String path = request.getRequestURI();
     if (path == null) return true;
     if (path.startsWith("/api/v1/public/")) return false;
-    if (path.startsWith("/api/v1/auth/login")
-        || path.startsWith("/api/v1/auth/register")
-        || path.startsWith("/api/v1/auth/password/")
-        || path.startsWith("/api/v1/auth/mfa/")) {
+    if (isSensitiveAuthPath(path)) {
       return false;
     }
     // Do not rate-limit authenticated job status GETs (Studio polls).
@@ -64,7 +62,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     boolean auth = path != null && path.startsWith("/api/v1/auth/");
     int limit = auth ? 12 : pub ? 30 : 60;
     long windowMs = 60_000L;
-    String key = request.getRemoteAddr() + "|" + (pub ? path : bucketGroup(path));
+    String key = clientKey(request) + "|" + (pub ? path : bucketGroup(path));
     long now = Instant.now().toEpochMilli();
     Window window =
         buckets.compute(
@@ -85,6 +83,44 @@ public class RateLimitFilter extends OncePerRequestFilter {
       return;
     }
     filterChain.doFilter(request, response);
+  }
+
+  static boolean isSensitiveAuthPath(String path) {
+    return path.startsWith("/api/v1/auth/login")
+        || path.startsWith("/api/v1/auth/register")
+        || path.startsWith("/api/v1/auth/password/")
+        || path.startsWith("/api/v1/auth/mfa/")
+        || path.startsWith("/api/v1/auth/supabase/prepare-login")
+        || path.startsWith("/api/v1/auth/session")
+        || path.startsWith("/api/v1/auth/invite/accept")
+        || path.startsWith("/api/v1/auth/google/callback")
+        || path.startsWith("/api/v1/auth/google/start");
+  }
+
+  static String clientKey(HttpServletRequest request) {
+    String remote = request.getRemoteAddr() == null ? "" : request.getRemoteAddr();
+    if (isTrustedProxy(remote)) {
+      String forwarded = request.getHeader("X-Forwarded-For");
+      if (forwarded != null && !forwarded.isBlank()) {
+        String first = forwarded.split(",")[0].trim();
+        if (!first.isBlank()) {
+          return first;
+        }
+      }
+    }
+    return remote;
+  }
+
+  private static boolean isTrustedProxy(String remote) {
+    if (remote == null || remote.isBlank()) {
+      return false;
+    }
+    try {
+      InetAddress address = InetAddress.getByName(remote);
+      return address.isLoopbackAddress() || address.isSiteLocalAddress() || address.isLinkLocalAddress();
+    } catch (Exception e) {
+      return false;
+    }
   }
 
   private static String bucketGroup(String path) {

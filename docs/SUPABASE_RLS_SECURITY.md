@@ -1,6 +1,6 @@
 # Supabase RLS and database security
 
-LeadOrbit identity is a LeadOrbit JWT, not a Supabase Auth session. PostgREST therefore cannot evaluate `auth.uid()` as a LeadOrbit user. The Java API is the authorization path for application traffic. The database still protects direct table access.
+LeadOrbit identity is a Supabase Auth session in production, mapped to `lo_users.id`. Organization authorization still uses LeadOrbit membership and permission checks, not `auth.uid()`. The Java API is the authorization path for application traffic. The database still protects direct table access.
 
 ## Existing posture
 
@@ -16,6 +16,8 @@ Migration `20261224120000_lo_rbac.sql` enables and forces RLS on:
 - `lo_platform_support`, `lo_support_access_grants`, `lo_mfa_challenges`
 
 Migration `20261224153000_lo_lead_shares.sql` also enables and forces RLS on `lo_lead_shares`.
+
+Migration `20261226120000_lo_auth_gaps.sql` adds `lo_orgs.mfa_policy` and enables and forces RLS on hashed `lo_mfa_recovery_codes`. Recovery codes stay server-only.
 
 No SELECT policy is granted to `anon` or `authenticated`. Direct reads stay denied.
 

@@ -317,6 +317,31 @@ public class UserStore {
     }
   }
 
+  public java.util.List<java.util.Map<String, Object>> listAuthActivity(String userId, int limit) {
+    try {
+      return jdbc.query(
+          """
+          SELECT id, action, detail, created_at
+          FROM lo_audit_log
+          WHERE user_id = ? AND action LIKE 'auth.%'
+          ORDER BY created_at DESC
+          LIMIT ?
+          """,
+          (rs, i) -> {
+            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("id", rs.getString("id"));
+            row.put("action", rs.getString("action"));
+            row.put("detail", rs.getString("detail"));
+            row.put("createdAt", String.valueOf(rs.getTimestamp("created_at")));
+            return row;
+          },
+          userId,
+          limit);
+    } catch (Exception e) {
+      return java.util.List.of();
+    }
+  }
+
   public void markEmailVerified(String userId) {
     try {
       jdbc.update(

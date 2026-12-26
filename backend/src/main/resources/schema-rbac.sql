@@ -7,6 +7,8 @@ ALTER TABLE lo_users ADD COLUMN IF NOT EXISTS mfa_secret_enc CLOB;
 ALTER TABLE lo_users ADD COLUMN IF NOT EXISTS google_sub VARCHAR(128);
 ALTER TABLE lo_users ADD COLUMN IF NOT EXISTS auth_user_id VARCHAR(64);
 
+ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS mfa_policy VARCHAR(32) DEFAULT 'optional';
+
 ALTER TABLE lo_org_members ADD COLUMN IF NOT EXISTS status VARCHAR(32) DEFAULT 'active';
 ALTER TABLE lo_org_members ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP;
 
@@ -130,6 +132,14 @@ CREATE TABLE IF NOT EXISTS lo_mfa_challenges (
   user_id VARCHAR(64) NOT NULL,
   expires_at TIMESTAMP NOT NULL,
   consumed_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS lo_mfa_recovery_codes (
+  id VARCHAR(64) PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  code_hash VARCHAR(255) NOT NULL,
+  used_at TIMESTAMP,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

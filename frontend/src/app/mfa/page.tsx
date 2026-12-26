@@ -24,6 +24,7 @@ function MfaForm() {
   const next = search.get("next");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [recovery, setRecovery] = useState(false);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -31,7 +32,8 @@ function MfaForm() {
     setError("");
     const fd = new FormData(e.currentTarget);
     try {
-      await completeMfa(challengeId, String(fd.get("code")));
+      const value = String(fd.get("code"));
+      await completeMfa(challengeId, recovery ? "" : value, recovery ? value : undefined);
       if (next) {
         router.push(safeRedirect(next));
         return;
@@ -46,17 +48,29 @@ function MfaForm() {
   }
 
   return (
-    <AuthLayout title="Two-step verification" subtitle="Enter the 6-digit code from your authenticator app.">
+    <AuthLayout
+      title="Two-step verification"
+      subtitle={recovery ? "Enter one unused recovery code." : "Enter the 6-digit code from your authenticator app."}
+    >
       {error ? <ErrorBanner message={error} /> : null}
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
-          <label className="label">Authentication code</label>
-          <input className="field" name="code" inputMode="numeric" pattern="[0-9]{6}" required />
+          <label className="label">{recovery ? "Recovery code" : "Authentication code"}</label>
+          <input
+            className="field"
+            name="code"
+            inputMode={recovery ? "text" : "numeric"}
+            pattern={recovery ? undefined : "[0-9]{6}"}
+            required
+          />
         </div>
         <button className="btn-signal w-full" disabled={busy}>
           {busy ? "Verifying…" : "Verify"}
         </button>
       </form>
+      <button className="btn-ghost mt-3 w-full" type="button" onClick={() => setRecovery((v) => !v)}>
+        {recovery ? "Use authenticator code" : "Use a recovery code"}
+      </button>
     </AuthLayout>
   );
 }

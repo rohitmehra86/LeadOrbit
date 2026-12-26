@@ -2,8 +2,11 @@
 
 ## Implemented
 
-- JWT bearer auth (jjwt), BCrypt passwords; session `jti` tracking + logout revoke
-- Org membership checks on org-scoped APIs; RBAC owner/admin/manager/agent
+- Production identity is Supabase Auth. Local tests keep JWT bearer auth, BCrypt passwords, and `jti` session tracking
+- Org membership checks on org-scoped APIs; permission-based RBAC
+- Google sign-in is hidden unless the Auth provider is enabled
+- Auth password, MFA, session-link, invite-accept, and Google callback paths are rate-limited
+- MFA recovery codes are hashed at rest; org MFA policy and Super Admin MFA are enforced by the API
 - Meta access tokens stored server-side only (`lo_meta_connections`); public DTOs omit secrets
 - Meta tokens encrypted at rest with AES-GCM (`enc:v1:`) via `TOKEN_ENCRYPTION_KEY`
 - OAuth: cryptographically random nonce, pending bound to org + initiating user, 15m expiry, one-time consume
@@ -35,5 +38,6 @@
 - [ ] `META_ADS_DEMO_MODE=false`, `META_ADS_ALLOW_ENV_FALLBACK=false`
 - [ ] Meta App ID/Secret/Login config + redirect URI set on Render
 - [ ] Apply Supabase migration `20261202120000_lo_meta_oauth_harden.sql`
+- [ ] Apply `20261226120000_lo_auth_gaps.sql` on staging before production
 - [ ] CORS locked to frontend origin(s)
 - [ ] Staging OAuth + campaign create verified with a real Meta test ad account

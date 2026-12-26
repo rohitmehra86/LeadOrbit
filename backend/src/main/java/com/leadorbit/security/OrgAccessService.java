@@ -14,12 +14,15 @@ public class OrgAccessService {
   public record OrgAccess(String orgId, String userId, OrgRole role) {}
 
   private final UserStore users;
+  private final MfaPolicyService mfaPolicy;
   private final boolean apiAuthRequired;
 
   public OrgAccessService(
       UserStore users,
+      MfaPolicyService mfaPolicy,
       @Value("${leadorbit.api-auth-required:false}") boolean apiAuthRequired) {
     this.users = users;
+    this.mfaPolicy = mfaPolicy;
     this.apiAuthRequired = apiAuthRequired;
   }
 
@@ -47,6 +50,7 @@ public class OrgAccessService {
     if (users.isDeactivated(user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
     }
+    mfaPolicy.enforce(user.id());
     if (!users.isActiveMember(orgId, user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }

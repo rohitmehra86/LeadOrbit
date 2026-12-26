@@ -56,9 +56,14 @@ public class AuthController {
       @NotBlank @Size(min = 8, max = 128) String password,
       @NotBlank @Size(min = 2, max = 120) String fullName) {}
 
-  public record MfaVerifyRequest(@NotBlank String challengeId, @NotBlank String code) {}
+  public record MfaVerifyRequest(@NotBlank String challengeId, String code, String recoveryCode) {}
 
   public record MfaCodeRequest(@NotBlank String code) {}
+
+  public record MfaRecoveryRequest(String challengeId, @NotBlank String recoveryCode) {}
+
+  public record ChangePasswordRequest(
+      @NotBlank String currentPassword, @NotBlank @Size(min = 8, max = 128) String newPassword) {}
 
   private final UserStore users;
   private final PasswordEncoder encoder;
@@ -73,6 +78,8 @@ public class AuthController {
   private final MfaChallengeStore mfaChallenges;
   private final com.leadorbit.security.SupabaseAuthClient supabaseAuth;
   private final com.leadorbit.security.SupabaseIdentityService supabaseIdentity;
+  private final com.leadorbit.security.RecoveryCodeService recoveryCodes;
+  private final com.leadorbit.security.MfaPolicyService mfaPolicy;
   private final String frontendUrl;
   private final String googleClientId;
   private final String googleClientSecret;
@@ -92,6 +99,8 @@ public class AuthController {
       MfaChallengeStore mfaChallenges,
       com.leadorbit.security.SupabaseAuthClient supabaseAuth,
       com.leadorbit.security.SupabaseIdentityService supabaseIdentity,
+      com.leadorbit.security.RecoveryCodeService recoveryCodes,
+      com.leadorbit.security.MfaPolicyService mfaPolicy,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl,
       @Value("${leadorbit.google.client-id:}") String googleClientId,
       @Value("${leadorbit.google.client-secret:}") String googleClientSecret,
@@ -109,6 +118,8 @@ public class AuthController {
     this.mfaChallenges = mfaChallenges;
     this.supabaseAuth = supabaseAuth;
     this.supabaseIdentity = supabaseIdentity;
+    this.recoveryCodes = recoveryCodes;
+    this.mfaPolicy = mfaPolicy;
     this.frontendUrl =
         frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
     this.googleClientId = googleClientId;
@@ -206,19 +217,24 @@ public class AuthController {
   public Map<String, Object> verifyMfa(@RequestBody MfaVerifyRequest body) {
     String userId =
         mfaChallenges
-            .consume(body.challengeId())
+            .peek(body.challengeId())
             .orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid MFA challenge"));
     var user =
         users
             .findById(userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid MFA challenge"));
-    var security = users.security(userId);
-    String secret = security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
-    if (!totp.verify(secret, body.code())) {
+    boolean totpOk = body.code() != null && totp.verify(decryptMfaSecret(userId), body.code());
+    boolean recoveryOk =
+        !totpOk && body.recoveryCode() != null && recoveryCodes.consume(userId, body.recoveryCode());
+    if (!totpOk && !recoveryOk && body.code() != null) {
+      recoveryOk = recoveryCodes.consume(userId, body.code());
+    }
+    if (!totpOk && !recoveryOk) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid verification code");
     }
-    users.audit(null, userId, "auth.mfa_verified", "login");
+    mfaChallenges.consume(body.challengeId());
+    users.audit(null, userId, recoveryOk ? "auth.mfa_recovery_used" : "auth.mfa_verified", "login");
     return issueSession(user);
   }
 
@@ -230,7 +246,8 @@ public class AuthController {
     out.put(
         "google",
         supabase
-            || (googleClientId != null
+            ? supabaseAuth.googleEnabled()
+            : (googleClientId != null
                 && !googleClientId.isBlank()
                 && googleClientSecret != null
                 && !googleClientSecret.isBlank()));
@@ -279,6 +296,14 @@ public class AuthController {
     if (users.isDeactivated(user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
     }
+    if (authUser.emailConfirmed()) {
+      users.markEmailVerified(user.id());
+    }
+    if (authUser.hasVerifiedFactor()) {
+      users.enableMfa(user.id());
+    } else {
+      users.disableMfa(user.id());
+    }
     String organizationName =
         body != null && body.organizationName() != null && !body.organizationName().isBlank()
             ? body.organizationName().trim()
@@ -293,11 +318,13 @@ public class AuthController {
       users.audit(orgId, user.id(), "auth.register", "Created org " + organizationName.trim());
     }
     users.touchLastLogin(user.id());
+    users.audit(null, user.id(), "auth.login", "session linked");
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("token", accessToken);
     out.put("user", Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()));
     out.put("organizations", users.listMemberships(user.id()));
     out.put("emailConfirmed", authUser.emailConfirmed());
+    out.put("mfaEnrollmentRequired", mfaPolicy.enrollmentRequired(user.id()));
     return out;
   }
 
@@ -305,7 +332,17 @@ public class AuthController {
   public Map<String, Object> mfaStatus() {
     UserPrincipal principal = access.requireUser();
     var security = users.security(principal.id());
-    return Map.of("enabled", security.mfaEnabled(), "supabase", supabaseAuth.configured());
+    return Map.of(
+        "enabled",
+        security.mfaEnabled(),
+        "supabase",
+        supabaseAuth.configured(),
+        "recoveryCodesRemaining",
+        recoveryCodes.remaining(principal.id()),
+        "mfaEnrollmentRequired",
+        mfaPolicy.enrollmentRequired(principal.id()),
+        "mfaRequiredByPolicy",
+        mfaPolicy.policyRequiresMfa(principal.id()));
   }
 
   @GetMapping("/api/v1/auth/google/start")
@@ -430,7 +467,66 @@ public class AuthController {
     }
     users.enableMfa(principal.id());
     users.audit(null, principal.id(), "auth.mfa_enabled", "totp");
-    return Map.of("ok", true);
+    return Map.of("ok", true, "recoveryCodes", recoveryCodes.rotate(principal.id()));
+  }
+
+  @PostMapping("/api/v1/auth/mfa/recovery-codes")
+  public Map<String, Object> rotateRecoveryCodes(
+      HttpServletRequest request, @RequestBody(required = false) MfaCodeRequest body) {
+    UserPrincipal principal = access.requireUser();
+    if (supabaseAuth.configured()) {
+      String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+      String access = header != null && header.startsWith("Bearer ") ? header.substring(7).trim() : "";
+      var authUser =
+          supabaseAuth
+              .userFromAccessToken(access)
+              .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
+      if (!authUser.hasVerifiedFactor() || authUser.mfaRequired()) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Complete MFA before creating recovery codes");
+      }
+      users.enableMfa(principal.id());
+    } else {
+      if (!users.security(principal.id()).mfaEnabled()) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enable MFA before creating recovery codes");
+      }
+      String code = body == null ? "" : body.code();
+      if (!totp.verify(decryptMfaSecret(principal.id()), code)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification code");
+      }
+    }
+    users.audit(null, principal.id(), "auth.mfa_recovery_rotated", "recovery codes");
+    return Map.of("recoveryCodes", recoveryCodes.rotate(principal.id()));
+  }
+
+  @PostMapping("/api/v1/auth/mfa/recovery")
+  public Map<String, Object> recoverMfa(HttpServletRequest request, @RequestBody MfaRecoveryRequest body) {
+    if (body.challengeId() != null && !body.challengeId().isBlank() && !"supabase".equals(body.challengeId())) {
+      return verifyMfa(new MfaVerifyRequest(body.challengeId(), null, body.recoveryCode()));
+    }
+    if (!supabaseAuth.configured()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Recovery code is required with the MFA challenge");
+    }
+    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+    if (header == null || !header.startsWith("Bearer ")) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+    }
+    var authUser =
+        supabaseAuth
+            .userFromAccessToken(header.substring(7).trim())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
+    var user =
+        users
+            .findByAuthUserId(authUser.id())
+            .or(() -> users.findByEmail(authUser.email()))
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
+    if (!recoveryCodes.consume(user.id(), body.recoveryCode())) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid verification code");
+    }
+    users.authUserId(user.id()).ifPresent(supabaseAuth::unenrollAllFactors);
+    users.disableMfa(user.id());
+    recoveryCodes.clear(user.id());
+    users.audit(null, user.id(), "auth.mfa_recovery_used", "factor reset");
+    return Map.of("ok", true, "mfaReset", true, "mfaEnrollmentRequired", mfaPolicy.enrollmentRequired(user.id()));
   }
 
   @PostMapping("/api/v1/auth/mfa/disable")
@@ -441,7 +537,11 @@ public class AuthController {
     if (!totp.verify(secret, body.code())) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification code");
     }
+    if (mfaPolicy.policyRequiresMfa(principal.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "MFA is required for this account");
+    }
     users.disableMfa(principal.id());
+    recoveryCodes.clear(principal.id());
     users.audit(null, principal.id(), "auth.mfa_disabled", "totp");
     return Map.of("ok", true);
   }
@@ -468,8 +568,14 @@ public class AuthController {
         "user",
         Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()));
     out.put("organizations", users.listMemberships(user.id()));
+    out.put("mfaEnrollmentRequired", mfaPolicy.enrollmentRequired(user.id()));
     users.audit(null, user.id(), "auth.login", "session issued");
     return out;
+  }
+
+  private String decryptMfaSecret(String userId) {
+    var security = users.security(userId);
+    return security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
   }
 
   @GetMapping("/api/v1/auth/me")
@@ -479,7 +585,9 @@ public class AuthController {
         "user",
         Map.of("id", principal.id(), "email", principal.email(), "fullName", principal.fullName()),
         "organizations",
-        users.listMemberships(principal.id()));
+        users.listMemberships(principal.id()),
+        "mfaEnrollmentRequired",
+        mfaPolicy.enrollmentRequired(principal.id()));
   }
 
   @PostMapping("/api/v1/auth/logout")
@@ -542,8 +650,76 @@ public class AuthController {
                 () -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired token"));
     users.updatePassword(token.userId(), encoder.encode(body.password()));
     jwt.revokeAll(token.userId());
+    users.authUserId(token.userId()).ifPresent(supabaseAuth::logoutAllSessions);
     users.audit(null, token.userId(), "auth.password_reset", "Password updated");
     return Map.of("ok", true);
+  }
+
+  @PostMapping("/api/v1/auth/password/change")
+  public Map<String, Object> changePassword(
+      HttpServletRequest request, @RequestBody ChangePasswordRequest body) {
+    UserPrincipal principal = access.requireUser();
+    var user =
+        users
+            .findById(principal.id())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required"));
+    boolean currentOk;
+    if (supabaseAuth.configured()) {
+      currentOk = supabaseAuth.verifyPassword(user.email(), body.currentPassword());
+    } else {
+      currentOk = encoder.matches(body.currentPassword(), user.passwordHash());
+    }
+    if (!currentOk) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Current password is incorrect");
+    }
+    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+    String access = header != null && header.startsWith("Bearer ") ? header.substring(7).trim() : "";
+    if (supabaseAuth.configured()) {
+      if (!supabaseAuth.updatePasswordWithAccessToken(access, body.newPassword())) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Could not update password");
+      }
+      supabaseAuth.logoutOtherSessions(access);
+    }
+    users.updatePassword(user.id(), encoder.encode(body.newPassword()));
+    try {
+      jwt.revokeOthers(user.id(), jwt.parse(access).getId());
+    } catch (Exception ignored) {
+      jwt.revokeAll(user.id());
+    }
+    users.audit(null, user.id(), "auth.password_changed", "Password updated");
+    return Map.of("ok", true);
+  }
+
+  @PostMapping("/api/v1/auth/password/revoke-after-reset")
+  public Map<String, Object> revokeAfterReset(HttpServletRequest request) {
+    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+    if (header == null || !header.startsWith("Bearer ")) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+    }
+    String access = header.substring(7).trim();
+    if (supabaseAuth.configured()) {
+      var authUser =
+          supabaseAuth
+              .userFromAccessToken(access)
+              .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
+      users
+          .findByAuthUserId(authUser.id())
+          .or(() -> users.findByEmail(authUser.email()))
+          .ifPresent(
+              user -> {
+                jwt.revokeAll(user.id());
+                users.authUserId(user.id()).ifPresent(supabaseAuth::logoutAllSessions);
+                users.audit(null, user.id(), "auth.password_reset", "Password updated");
+              });
+      supabaseAuth.logoutAccessToken(access, true);
+    }
+    return Map.of("ok", true);
+  }
+
+  @GetMapping("/api/v1/auth/activity")
+  public Map<String, Object> loginActivity() {
+    UserPrincipal principal = access.requireUser();
+    return Map.of("items", users.listAuthActivity(principal.id(), 20));
   }
 
   @PostMapping("/api/v1/auth/email/verify")

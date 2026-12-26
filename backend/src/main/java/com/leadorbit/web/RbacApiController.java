@@ -52,13 +52,19 @@ public class RbacApiController {
   private final RbacStore rbac;
   private final RbacBootstrap bootstrap;
   private final UserStore users;
+  private final com.leadorbit.security.MfaPolicyService mfaPolicy;
 
   public RbacApiController(
-      AuthorizationService authz, RbacStore rbac, RbacBootstrap bootstrap, UserStore users) {
+      AuthorizationService authz,
+      RbacStore rbac,
+      RbacBootstrap bootstrap,
+      UserStore users,
+      com.leadorbit.security.MfaPolicyService mfaPolicy) {
     this.authz = authz;
     this.rbac = rbac;
     this.bootstrap = bootstrap;
     this.users = users;
+    this.mfaPolicy = mfaPolicy;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/access")
@@ -333,6 +339,24 @@ public class RbacApiController {
     rbac.audit(orgId, actor.userId(), "teams.delete", "team", teamId, "");
     authz.invalidateOrg(orgId);
     return Map.of("ok", true);
+  }
+
+  public record MfaPolicyRequest(@NotBlank String mfaPolicy) {}
+
+  @GetMapping("/api/v1/orgs/{orgId}/security/mfa-policy")
+  public Map<String, Object> mfaPolicy(@PathVariable String orgId) {
+    authz.requirePermission(orgId, "organization.security.manage");
+    return Map.of("mfaPolicy", mfaPolicy.policyForOrg(orgId));
+  }
+
+  @PutMapping("/api/v1/orgs/{orgId}/security/mfa-policy")
+  public Map<String, Object> saveMfaPolicy(
+      @PathVariable String orgId, @RequestBody MfaPolicyRequest body) {
+    var actor = authz.requirePermission(orgId, "organization.security.manage");
+    mfaPolicy.savePolicy(orgId, body.mfaPolicy());
+    authz.invalidateOrg(orgId);
+    users.audit(orgId, actor.userId(), "auth.mfa_policy", body.mfaPolicy());
+    return Map.of("ok", true, "mfaPolicy", mfaPolicy.policyForOrg(orgId));
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/audit-logs")

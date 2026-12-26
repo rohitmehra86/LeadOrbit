@@ -44,11 +44,15 @@ function LoginForm() {
         router.push(`/mfa?challengeId=${encodeURIComponent(result.challengeId)}&next=${encodeURIComponent(safeRedirect(next, "/onboarding"))}`);
         return;
       }
+      const nextOrg = localStorage.getItem("lo_org") || orgId;
+      if (result.mfaEnrollmentRequired && nextOrg) {
+        router.push(`/app/${nextOrg}/settings/security`);
+        return;
+      }
       if (next) {
         router.push(safeRedirect(next, "/onboarding"));
         return;
       }
-      const nextOrg = localStorage.getItem("lo_org") || orgId;
       router.push(nextOrg ? `/app/${nextOrg}/dashboard` : "/onboarding");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-in failed");
