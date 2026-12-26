@@ -73,15 +73,38 @@ class DataSourceConfigTest {
   }
 
   @Test
-  void failsFastWhenSupabaseUrlOrProjectRefIsMissingUnderSupabaseProfile() {
+  void derivesProjectRefFromExplicitSupabaseUrlWhenProjectRefEnvIsUnset() {
+    var db =
+        DataSourceConfig.normalize(
+            "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
+            "postgres.stagingref123",
+            "pw-123");
+
+    // Empty SUPABASE_PROJECT_REF derives cleanly from explicit SUPABASE_URL (Render-safe)
+    assertEquals(
+        "stagingref123",
+        DataSourceConfig.resolveAndValidateProjectRef(
+            "https://stagingref123.supabase.co", "", db));
+
+    // Custom domain SUPABASE_URL with empty SUPABASE_PROJECT_REF derives from pooler DATABASE_USERNAME
+    assertEquals(
+        "stagingref123",
+        DataSourceConfig.resolveAndValidateProjectRef("https://auth.example.com", "", db));
+
+    // Still fails fast if SUPABASE_URL is missing
     assertThrows(
         IllegalStateException.class,
-        () -> DataSourceConfig.validateSupabaseEnvironment("", "stagingref123"));
+        () -> DataSourceConfig.resolveAndValidateProjectRef("", "stagingref123", db));
+
+    // Still fails fast if no ref can be determined at all
+    var nonPoolerDb =
+        DataSourceConfig.normalize(
+            "jdbc:postgresql://localhost:5432/postgres", "postgres", "pw-123");
     assertThrows(
         IllegalStateException.class,
-        () -> DataSourceConfig.validateSupabaseEnvironment("https://stagingref123.supabase.co", ""));
-    DataSourceConfig.validateSupabaseEnvironment(
-        "https://stagingref123.supabase.co", "stagingref123");
+        () ->
+            DataSourceConfig.resolveAndValidateProjectRef(
+                "https://auth.example.com", "", nonPoolerDb));
   }
 
   @Test
@@ -91,14 +114,16 @@ class DataSourceConfigTest {
             "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
             "postgres.stagingref123",
             "pw-123");
-    DataSourceConfig.validateTargetConsistency(
-        "https://stagingref123.supabase.co", "stagingref123", stagingDb);
+    assertEquals(
+        "stagingref123",
+        DataSourceConfig.resolveAndValidateProjectRef(
+            "https://stagingref123.supabase.co", "stagingref123", stagingDb));
 
     // Mismatched SUPABASE_URL vs SUPABASE_PROJECT_REF
     assertThrows(
         IllegalStateException.class,
         () ->
-            DataSourceConfig.validateTargetConsistency(
+            DataSourceConfig.resolveAndValidateProjectRef(
                 "https://otherref999.supabase.co", "stagingref123", stagingDb));
 
     // Mismatched pooler DATABASE_USERNAME vs SUPABASE_PROJECT_REF (split-brain protection)
@@ -110,8 +135,15 @@ class DataSourceConfigTest {
     assertThrows(
         IllegalStateException.class,
         () ->
-            DataSourceConfig.validateTargetConsistency(
+            DataSourceConfig.resolveAndValidateProjectRef(
                 "https://stagingref123.supabase.co", "stagingref123", wrongDb));
+
+    // Mismatched pooler DATABASE_USERNAME vs derived SUPABASE_URL ref even when SUPABASE_PROJECT_REF is unset
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            DataSourceConfig.resolveAndValidateProjectRef(
+                "https://stagingref123.supabase.co", "", wrongDb));
   }
 
   @Test

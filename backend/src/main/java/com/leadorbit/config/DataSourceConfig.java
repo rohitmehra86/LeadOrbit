@@ -38,11 +38,12 @@ public class DataSourceConfig {
       @Value("${DATABASE_PASSWORD:${spring.datasource.password:}}") String password,
       @Value("${leadorbit.supabase.url:}") String supabaseUrl,
       @Value("${leadorbit.supabase.project-ref:}") String supabaseProjectRef) {
-    validateSupabaseEnvironment(supabaseUrl, supabaseProjectRef);
+    validateSupabaseUrl(supabaseUrl);
     Normalized n = normalize(rawUrl, username, password);
-    validateTargetConsistency(supabaseUrl, supabaseProjectRef, n);
+    String effectiveRef = resolveAndValidateProjectRef(supabaseUrl, supabaseProjectRef, n);
     log.info(
-        "Supabase JDBC host={} user={} passwordSet={}. Fix Render → Environment if JDBC fails.",
+        "Supabase JDBC projectRef={} host={} user={} passwordSet={}. Fix Render → Environment if JDBC fails.",
+        effectiveRef,
         hostOf(n.jdbcUrl()),
         n.username(),
         n.password() != null && !n.password().isBlank());
@@ -66,43 +67,65 @@ public class DataSourceConfig {
     return ds;
   }
 
-  static void validateSupabaseEnvironment(String supabaseUrl, String supabaseProjectRef) {
+  static void validateSupabaseUrl(String supabaseUrl) {
     if (supabaseUrl == null || supabaseUrl.isBlank()) {
       throw new IllegalStateException(
           "SUPABASE_URL is empty under the 'supabase' profile. Set SUPABASE_URL explicitly for this environment.");
     }
-    if (supabaseProjectRef == null || supabaseProjectRef.isBlank()) {
-      throw new IllegalStateException(
-          "SUPABASE_PROJECT_REF is empty under the 'supabase' profile. Set SUPABASE_PROJECT_REF explicitly for this environment.");
-    }
   }
 
-  static void validateTargetConsistency(
+  /**
+   * Resolves the effective Supabase project ref from SUPABASE_PROJECT_REF, or derives it from the
+   * explicitly configured SUPABASE_URL ({@code https://<ref>.supabase.co}) or pooler
+   * DATABASE_USERNAME ({@code postgres.<ref>}). Fails fast if no ref can be determined or if any
+   * provided refs disagree (preventing split-brain Auth vs DB configuration).
+   */
+  static String resolveAndValidateProjectRef(
       String supabaseUrl, String supabaseProjectRef, Normalized normalized) {
-    String ref = supabaseProjectRef.trim().toLowerCase();
+    validateSupabaseUrl(supabaseUrl);
+
+    String urlRef = null;
     try {
       String host = URI.create(supabaseUrl.trim()).getHost();
       if (host != null) {
         Matcher m = SUPABASE_HOST_REF.matcher(host);
-        if (m.matches() && !m.group(1).equalsIgnoreCase(ref)) {
-          throw new IllegalStateException(
-              "SUPABASE_URL project ref does not match SUPABASE_PROJECT_REF. Refusing to boot with split-brain Supabase configuration.");
+        if (m.matches()) {
+          urlRef = m.group(1).toLowerCase();
         }
       }
     } catch (IllegalArgumentException e) {
       throw new IllegalStateException("Invalid SUPABASE_URL: " + e.getMessage(), e);
     }
 
+    String dbRef = null;
     if (normalized.jdbcUrl().contains("pooler.supabase.com")) {
       int dot = normalized.username().indexOf('.');
       if (dot > 0 && dot < normalized.username().length() - 1) {
-        String dbRef = normalized.username().substring(dot + 1).trim();
-        if (!dbRef.equalsIgnoreCase(ref)) {
-          throw new IllegalStateException(
-              "DATABASE_USERNAME project ref does not match SUPABASE_PROJECT_REF. Refusing to boot with split-brain database configuration.");
-        }
+        dbRef = normalized.username().substring(dot + 1).trim().toLowerCase();
       }
     }
+
+    String explicitRef =
+        supabaseProjectRef == null || supabaseProjectRef.isBlank()
+            ? null
+            : supabaseProjectRef.trim().toLowerCase();
+
+    String effectiveRef =
+        explicitRef != null ? explicitRef : (urlRef != null ? urlRef : dbRef);
+    if (effectiveRef == null || effectiveRef.isBlank()) {
+      throw new IllegalStateException(
+          "SUPABASE_PROJECT_REF is empty and could not be derived from SUPABASE_URL or pooler DATABASE_USERNAME. Set SUPABASE_PROJECT_REF explicitly.");
+    }
+
+    if (urlRef != null && !urlRef.equalsIgnoreCase(effectiveRef)) {
+      throw new IllegalStateException(
+          "SUPABASE_URL project ref does not match SUPABASE_PROJECT_REF. Refusing to boot with split-brain Supabase configuration.");
+    }
+    if (dbRef != null && !dbRef.equalsIgnoreCase(effectiveRef)) {
+      throw new IllegalStateException(
+          "DATABASE_USERNAME project ref does not match Supabase project ref. Refusing to boot with split-brain database configuration.");
+    }
+    return effectiveRef;
   }
 
   record Normalized(String jdbcUrl, String username, String password) {}
