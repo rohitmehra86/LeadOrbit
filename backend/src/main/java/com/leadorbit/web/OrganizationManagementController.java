@@ -257,7 +257,6 @@ public class OrganizationManagementController {
     if (!emailAddress.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid email address");
     }
-    quotas.assertCanAddUser(orgId, invitations.pendingCount(orgId));
     var existing = users.findByEmail(emailAddress);
     if (existing.isPresent() && users.isMember(orgId, existing.get().id())) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "This user is already a member");
@@ -265,6 +264,7 @@ public class OrganizationManagementController {
     if (invitations.hasPending(orgId, emailAddress)) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "An active invitation already exists for this email");
     }
+    quotas.assertCanAddUser(orgId, invitations.pendingCount(orgId));
 
     Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
     String rawToken = tokens.issue(actorId, "invite", expiresAt, orgId, role.code(), emailAddress);
