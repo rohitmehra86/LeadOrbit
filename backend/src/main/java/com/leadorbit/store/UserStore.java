@@ -177,13 +177,20 @@ public class UserStore {
     }
   }
 
+  public boolean isOrgActive(String orgId) {
+    return jdbc.query(
+        "SELECT deleted_at FROM lo_orgs WHERE id = ?",
+        (rs, i) -> rs.getTimestamp("deleted_at") == null,
+        orgId).stream().findFirst().orElse(false);
+  }
+
   public List<Membership> listMemberships(String userId) {
     return jdbc.query(
         """
         SELECT m.org_id, o.name AS org_name, m.role
         FROM lo_org_members m
         JOIN lo_orgs o ON o.id = m.org_id
-        WHERE m.user_id = ?
+        WHERE m.user_id = ? AND o.deleted_at IS NULL
         ORDER BY o.name
         """,
         (rs, i) ->
