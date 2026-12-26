@@ -5,6 +5,7 @@ import com.leadorbit.security.JwtService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.RbacBootstrap;
 import com.leadorbit.security.RoleTemplates;
+import com.leadorbit.security.RoleTemplates;
 import com.leadorbit.security.TokenCrypto;
 import com.leadorbit.security.TotpService;
 import com.leadorbit.security.UserPrincipal;
