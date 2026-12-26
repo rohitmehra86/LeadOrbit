@@ -8,6 +8,26 @@ ALTER TABLE lo_users ADD COLUMN IF NOT EXISTS google_sub VARCHAR(128);
 ALTER TABLE lo_users ADD COLUMN IF NOT EXISTS auth_user_id VARCHAR(64);
 
 ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS mfa_policy VARCHAR(32) DEFAULT 'optional';
+ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS slug VARCHAR(80);
+ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS logo_url VARCHAR(2048);
+ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS business_type VARCHAR(64);
+
+CREATE TABLE IF NOT EXISTS lo_org_invitations (
+  id VARCHAR(64) PRIMARY KEY,
+  org_id VARCHAR(64) NOT NULL,
+  invited_by VARCHAR(64) NOT NULL,
+  email VARCHAR(254) NOT NULL,
+  role VARCHAR(64) NOT NULL,
+  token_hash VARCHAR(64) NOT NULL UNIQUE,
+  status VARCHAR(32) NOT NULL DEFAULT 'pending',
+  expires_at TIMESTAMP NOT NULL,
+  accepted_at TIMESTAMP,
+  revoked_at TIMESTAMP,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS lo_org_invitations_org_status_idx
+  ON lo_org_invitations (org_id, status, created_at);
 
 ALTER TABLE lo_org_members ADD COLUMN IF NOT EXISTS status VARCHAR(32) DEFAULT 'active';
 ALTER TABLE lo_org_members ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP;
