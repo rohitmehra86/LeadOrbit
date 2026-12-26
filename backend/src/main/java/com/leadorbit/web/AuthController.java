@@ -10,6 +10,7 @@ import com.leadorbit.security.UserPrincipal;
 import com.leadorbit.store.AuthTokenStore;
 import com.leadorbit.store.BillingStore;
 import com.leadorbit.store.MfaChallengeStore;
+import com.leadorbit.store.OrgInvitationStore;
 import com.leadorbit.store.UserStore;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
@@ -51,10 +52,7 @@ public class AuthController {
 
   public record VerifyEmailRequest(@NotBlank String token) {}
 
-  public record AcceptInviteRequest(
-      @NotBlank String token,
-      @NotBlank @Size(min = 8, max = 128) String password,
-      @NotBlank @Size(min = 2, max = 120) String fullName) {}
+  public record AcceptInviteRequest(@NotBlank String token, String password, String fullName) {}
 
   public record MfaVerifyRequest(@NotBlank String challengeId, String code, String recoveryCode) {}
 
@@ -70,6 +68,7 @@ public class AuthController {
   private final JwtService jwt;
   private final OrgAccessService access;
   private final AuthTokenStore tokens;
+  private final OrgInvitationStore invitations;
   private final BillingStore billing;
   private final EmailService email;
   private final RbacBootstrap rbac;
@@ -91,6 +90,7 @@ public class AuthController {
       JwtService jwt,
       OrgAccessService access,
       AuthTokenStore tokens,
+      OrgInvitationStore invitations,
       BillingStore billing,
       EmailService email,
       RbacBootstrap rbac,
@@ -110,6 +110,7 @@ public class AuthController {
     this.jwt = jwt;
     this.access = access;
     this.tokens = tokens;
+    this.invitations = invitations;
     this.billing = billing;
     this.email = email;
     this.rbac = rbac;
@@ -735,55 +736,102 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/invite/accept")
-  public Map<String, Object> acceptInvite(@RequestBody AcceptInviteRequest body) {
-    var token =
-        tokens
-            .consume(body.token(), "invite")
-            .orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired invite"));
-    if (token.orgId() == null || token.email() == null) {
+  public Map<String, Object> acceptInvite(
+      HttpServletRequest request, @RequestBody AcceptInviteRequest body) {
+    String tokenHash = AuthTokenStore.hash(body.token());
+    var invitation = invitations.findByTokenHash(tokenHash);
+    String orgId;
+    String invitedEmail;
+    String invitedRole;
+
+    if (invitation.isPresent()) {
+      var row = invitation.get();
+      if (!"pending".equals(row.status()) || !row.expiresAt().isAfter(Instant.now())) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is no longer valid");
+      }
+      orgId = row.orgId();
+      invitedEmail = row.email();
+      invitedRole = row.role();
+    } else {
+      // Backward compatibility for links issued before first-class invitation records existed.
+      var legacy = tokens.consume(body.token(), "invite")
+          .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired invite"));
+      orgId = legacy.orgId();
+      invitedEmail = legacy.email();
+      invitedRole = legacy.role();
+    }
+
+    if (orgId == null || invitedEmail == null || invitedRole == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invite incomplete");
     }
-    var existing = users.findByEmail(token.email());
-    String userId;
-    if (existing.isPresent()) {
-      userId = existing.get().id();
-      users.updatePassword(userId, encoder.encode(body.password()));
+
+    UserStore.User user;
+    if (supabaseAuth.configured()) {
+      String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+      if (header == null || !header.startsWith("Bearer ")) {
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+            "Sign in or create a LeadOrbit account with the invited email before accepting");
+      }
+      var authUser = supabaseAuth.userFromAccessToken(header.substring(7).trim())
+          .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Supabase session"));
+      if (!authUser.emailConfirmed() || authUser.mfaRequired()) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+            "Confirm your email and complete MFA before accepting this invitation");
+      }
+      if (!invitedEmail.equalsIgnoreCase(authUser.email())) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+            "Sign in with the email address that received this invitation");
+      }
+      user = supabaseIdentity.linkOrCreate(authUser, null);
     } else {
-      userId =
-          users
-              .create(token.email(), encoder.encode(body.password()), body.fullName())
-              .id();
-    }
-    if (supabaseAuth.adminConfigured()) {
-      String authId =
-          users
-              .authUserId(userId)
-              .or(() -> supabaseAuth.findUserIdByEmail(token.email()))
-              .or(
-                  () ->
-                      supabaseAuth.createConfirmedUser(
-                          token.email(), body.password(), body.fullName()))
-              .orElse(null);
-      if (authId != null) {
-        supabaseAuth.updateUserPassword(authId, body.password());
-        users.linkAuthUser(userId, authId);
+      var existing = users.findByEmail(invitedEmail);
+      if (existing.isPresent()) {
+        UserPrincipal principal = access.requireUser();
+        if (!invitedEmail.equalsIgnoreCase(principal.email())) {
+          throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+              "Sign in with the email address that received this invitation");
+        }
+        user = users.findById(principal.id())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+      } else {
+        if (body.password() == null || body.password().length() < 8
+            || body.fullName() == null || body.fullName().trim().length() < 2) {
+          throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+              "A name and a password of at least 8 characters are required to create an account");
+        }
+        user = users.create(invitedEmail, encoder.encode(body.password()), body.fullName().trim());
       }
     }
-    if (!users.isMember(token.orgId(), userId)) {
-      users.addMember(token.orgId(), userId, token.role() == null ? "agent" : token.role());
-      rbac.onMemberAdded(token.orgId(), userId, token.role() == null ? "agent" : token.role());
+
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
     }
-    users.markEmailVerified(userId);
-    users.audit(token.orgId(), userId, "auth.invite_accepted", token.email());
-    var user = users.findById(userId).orElseThrow();
+    if (users.isMember(orgId, user.id())) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "This account is already a member");
+    }
+
+    if (invitation.isPresent()) {
+      var authToken = tokens.consume(body.token(), "invite")
+          .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation token is invalid or expired"));
+      if (!orgId.equals(authToken.orgId())
+          || !invitedEmail.equalsIgnoreCase(authToken.email())
+          || !invitedRole.equals(authToken.role())
+          || !invitations.markAcceptedByTokenHash(tokenHash)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is invalid, expired, or already used");
+      }
+    }
+
+    String legacyRole = RoleTemplates.toLegacyRole(RoleTemplates.fromLegacyRole(invitedRole));
+    users.addMember(orgId, user.id(), legacyRole);
+    rbac.onMemberAdded(orgId, user.id(), invitedRole);
+    if (!supabaseAuth.configured()) {
+      users.markEmailVerified(user.id());
+    }
+    users.audit(orgId, user.id(), "auth.invite_accepted", invitedEmail);
     String jwtToken = jwt.issue(user.id(), user.email(), user.fullName());
     return Map.of(
-        "token",
-        jwtToken,
-        "user",
-        Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()),
-        "organizations",
-        users.listMemberships(user.id()));
+        "token", jwtToken,
+        "user", Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()),
+        "organizations", users.listMemberships(user.id()));
   }
 }
