@@ -147,6 +147,39 @@ class OrganizationManagementTest {
   }
 
   @Test
+  void teamManagerMustBeAnOrganizationMemberAndIsReturnedWithTeam() throws Exception {
+    JsonNode owner = register("team-manager");
+    String token = owner.path("token").asText();
+    String orgId = owner.path("organizations").get(0).path("orgId").asText();
+    String userId = owner.path("user").path("id").asText();
+
+    MvcResult created = mvc.perform(post("/api/v1/orgs/" + orgId + "/teams")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(java.util.Map.of(
+                "name", "Sales",
+                "memberIds", java.util.List.of(userId),
+                "managerUserId", userId))))
+        .andExpect(status().isOk())
+        .andReturn();
+    String teamId = mapper.readTree(created.getResponse().getContentAsString()).path("id").asText();
+
+    mvc.perform(get("/api/v1/orgs/" + orgId + "/teams")
+            .header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].managerUserId").value(userId))
+        .andExpect(jsonPath("$.items[0].memberIds[0]").value(userId));
+
+    mvc.perform(put("/api/v1/orgs/" + orgId + "/teams/" + teamId)
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(java.util.Map.of(
+                "name", "Sales",
+                "managerUserId", "not-an-org-member"))))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
   void deletingOrganizationHidesItFromAllMembersAndPreservesSoftDeleteState() throws Exception {
     JsonNode owner = register("delete-org");
     String token = owner.path("token").asText();
