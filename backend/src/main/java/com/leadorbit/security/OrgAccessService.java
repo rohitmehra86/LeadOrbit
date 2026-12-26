@@ -50,6 +50,9 @@ public class OrgAccessService {
     if (users.isDeactivated(user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
     }
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     mfaPolicy.enforce(user.id());
     if (!users.isActiveMember(orgId, user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
@@ -66,6 +69,9 @@ public class OrgAccessService {
     }
     if ("legacy-local".equals(user.id())) {
       return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
+    }
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
     }
     if (!users.isActiveMember(orgId, userId)) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
