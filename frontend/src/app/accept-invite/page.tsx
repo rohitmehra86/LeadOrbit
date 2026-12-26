@@ -61,7 +61,7 @@ function AcceptForm() {
           }
         }
 
-        const accepted = await api<{
+        await api<{
           user: { id: string; email: string; fullName: string };
         }>("/api/v1/auth/invite/accept", {
           method: "POST",
