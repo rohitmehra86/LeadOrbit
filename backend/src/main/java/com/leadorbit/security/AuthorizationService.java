@@ -110,6 +110,9 @@ public class AuthorizationService {
 
   private AccessContext context(String orgId, boolean enforceMfa) {
     UserPrincipal user = access.requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return legacyOwner(orgId, user.id());
     }
@@ -117,9 +120,6 @@ public class AuthorizationService {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     ensureUserActive(user.id());
-    if (!users.isOrgActive(orgId)) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
-    }
     if (enforceMfa) {
       mfaPolicy.enforce(user.id());
     }
