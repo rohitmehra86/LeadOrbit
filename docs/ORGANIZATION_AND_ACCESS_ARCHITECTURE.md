@@ -95,7 +95,7 @@ Organization settings include:
 - Logo URL
 - Business type
 
-Organization deletion is implemented as an Owner-only soft delete with an exact organization-name confirmation. The organization is hidden from member lists and server access is blocked, while campaigns, leads, integrations and billing history are retained. This is intentionally not a permanent purge.
+Organization deletion is implemented as an Owner-only soft delete with an exact organization-name confirmation. The organization is hidden from member lists and server access is blocked. Pending invitations are revoked and their invite tokens invalidated. Campaigns, leads, integrations and billing history are retained. This is intentionally not a permanent purge.
 
 ## 7. Data ownership and isolation
 
