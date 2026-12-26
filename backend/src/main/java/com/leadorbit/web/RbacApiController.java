@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -304,6 +305,7 @@ public class RbacApiController {
     return Map.of("items", rbac.listTeams(orgId));
   }
 
+  @Transactional
   @PostMapping("/api/v1/orgs/{orgId}/teams")
   public Map<String, Object> createTeam(
       @PathVariable String orgId, @RequestBody TeamWriteRequest body) {
@@ -332,6 +334,7 @@ public class RbacApiController {
     return Map.of("id", id);
   }
 
+  @Transactional
   @PutMapping("/api/v1/orgs/{orgId}/teams/{teamId}")
   public Map<String, Object> updateTeam(
       @PathVariable String orgId,
@@ -342,7 +345,6 @@ public class RbacApiController {
         .filter(team -> teamId.equals(team.get("id")))
         .findFirst()
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team not found"));
-    rbac.renameTeam(orgId, teamId, body.name());
 
     if (body.memberIds() != null || body.managerUserId() != null) {
       authz.requirePermission(orgId, "teams.assign_members");
@@ -359,19 +361,20 @@ public class RbacApiController {
       String managerId = body.managerUserId() == null
           ? currentManager
           : normalizeManager(body.managerUserId());
+      // A requested manager must be in the team; an existing manager is cleared if removed.
       if (managerId != null && !members.contains(managerId)) {
-        members.add(managerId);
-      }
-      // A removed team member cannot remain the team's manager.
-      if (managerId != null && body.managerUserId() == null
-          && body.memberIds() != null && !body.memberIds().contains(managerId)) {
-        managerId = null;
+        if (body.managerUserId() != null) {
+          members.add(managerId);
+        } else {
+          managerId = null;
+        }
       }
       validateTeamMembers(orgId, members);
       rbac.setTeamMembers(orgId, teamId, members);
       rbac.setTeamManager(orgId, teamId, managerId);
     }
 
+    rbac.renameTeam(orgId, teamId, body.name());
     rbac.audit(orgId, actor.userId(), "teams.edit", "team", teamId, body.name());
     authz.invalidateOrg(orgId);
     return Map.of("ok", true);
@@ -390,6 +393,7 @@ public class RbacApiController {
     }
   }
 
+  @Transactional
   @DeleteMapping("/api/v1/orgs/{orgId}/teams/{teamId}")
   public Map<String, Object> deleteTeam(@PathVariable String orgId, @PathVariable String teamId) {
     var actor = authz.requirePermission(orgId, "teams.delete");
