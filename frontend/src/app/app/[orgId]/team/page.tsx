@@ -51,7 +51,7 @@ export default function TeamPage() {
     const fd = new FormData(form);
     try {
       const emails = String(fd.get("emails") || "")
-        .split(/[\\s,;]+/)
+        .split(/[\s,;]+/)
         .map((value) => value.trim().toLowerCase())
         .filter(Boolean);
       if (emails.length === 0) throw new ApiError(400, "Bad Request", "Enter at least one email address.");
