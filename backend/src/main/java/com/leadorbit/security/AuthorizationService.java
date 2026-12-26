@@ -117,6 +117,9 @@ public class AuthorizationService {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     ensureUserActive(user.id());
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if (enforceMfa) {
       mfaPolicy.enforce(user.id());
     }
