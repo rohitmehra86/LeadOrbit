@@ -109,16 +109,28 @@ public class EmailService {
   }
 
   public SendResult sendInvite(String to, String orgName, String role, String acceptUrl) {
+    String safeOrg = escapeHtml(orgName);
+    String safeRole = escapeHtml(role);
     return send(
         to,
         "You're invited to " + orgName + " on LeadOrbit",
         "<p>You have been invited to join <strong>"
-            + orgName
+            + safeOrg
             + "</strong> as <strong>"
-            + role
+            + safeRole
             + "</strong>.</p><p><a href=\""
-            + acceptUrl
-            + "\">Accept invitation</a></p>",
-        "Accept invitation to " + orgName + ": " + acceptUrl);
+            + escapeHtml(acceptUrl)
+            + "\">Accept invitation</a></p><p>This invitation link expires in 7 days.</p>",
+        "Accept invitation to " + orgName + ": " + acceptUrl + " (expires in 7 days).");
+  }
+
+  private static String escapeHtml(String value) {
+    if (value == null) return "";
+    return value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;");
   }
 }

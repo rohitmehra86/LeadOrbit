@@ -57,6 +57,29 @@ public class AuthTokenStore {
     return raw;
   }
 
+  public Optional<AuthToken> peek(String raw, String purpose) {
+    String tokenHash = hash(raw);
+    return jdbc.query(
+        """
+        SELECT id, user_id, purpose, org_id, role, email, expires_at
+        FROM lo_auth_tokens
+        WHERE token_hash = ? AND purpose = ? AND consumed_at IS NULL
+          AND expires_at > CURRENT_TIMESTAMP
+        """,
+        (rs, i) -> new AuthToken(
+            rs.getString("id"), rs.getString("user_id"), rs.getString("purpose"),
+            rs.getString("org_id"), rs.getString("role"), rs.getString("email"),
+            rs.getTimestamp("expires_at").toInstant()),
+        tokenHash, purpose).stream().findFirst();
+  }
+
+  public void revokeHash(String tokenHash, String purpose) {
+    jdbc.update("""
+      UPDATE lo_auth_tokens SET consumed_at = CURRENT_TIMESTAMP
+      WHERE token_hash = ? AND purpose = ? AND consumed_at IS NULL
+      """, tokenHash, purpose);
+  }
+
   public Optional<AuthToken> consume(String raw, String purpose) {
     String tokenHash = hash(raw);
     var rows =
@@ -84,8 +107,13 @@ public class AuthTokenStore {
     if (t.expiresAt().isBefore(Instant.now())) {
       return Optional.empty();
     }
-    jdbc.update(
-        "UPDATE lo_auth_tokens SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?", t.id());
+    int updated =
+        jdbc.update(
+            "UPDATE lo_auth_tokens SET consumed_at = CURRENT_TIMESTAMP WHERE id = ? AND consumed_at IS NULL",
+            t.id());
+    if (updated != 1) {
+      return Optional.empty();
+    }
     return Optional.of(t);
   }
 }

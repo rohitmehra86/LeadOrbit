@@ -177,13 +177,21 @@ public class UserStore {
     }
   }
 
+  public boolean isOrgActive(String orgId) {
+    return jdbc.query(
+        "SELECT deleted_at FROM lo_orgs WHERE id = ?",
+        (rs, i) -> rs.getTimestamp("deleted_at") == null,
+        orgId).stream().findFirst().orElse(false);
+  }
+
   public List<Membership> listMemberships(String userId) {
     return jdbc.query(
         """
         SELECT m.org_id, o.name AS org_name, m.role
         FROM lo_org_members m
         JOIN lo_orgs o ON o.id = m.org_id
-        WHERE m.user_id = ?
+        WHERE m.user_id = ? AND o.deleted_at IS NULL
+          AND COALESCE(m.status, 'active') = 'active'
         ORDER BY o.name
         """,
         (rs, i) ->
@@ -314,6 +322,31 @@ public class UserStore {
           .findFirst();
     } catch (Exception e) {
       return Optional.empty();
+    }
+  }
+
+  public java.util.List<java.util.Map<String, Object>> listAuthActivity(String userId, int limit) {
+    try {
+      return jdbc.query(
+          """
+          SELECT id, action, detail, created_at
+          FROM lo_audit_log
+          WHERE user_id = ? AND action LIKE 'auth.%'
+          ORDER BY created_at DESC
+          LIMIT ?
+          """,
+          (rs, i) -> {
+            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("id", rs.getString("id"));
+            row.put("action", rs.getString("action"));
+            row.put("detail", rs.getString("detail"));
+            row.put("createdAt", String.valueOf(rs.getTimestamp("created_at")));
+            return row;
+          },
+          userId,
+          limit);
+    } catch (Exception e) {
+      return java.util.List.of();
     }
   }
 

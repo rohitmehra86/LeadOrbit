@@ -20,3 +20,6 @@
 3. Multiple simultaneous Meta connections per org (currently one primary + explicit replace/switch)
 4. Force `API_AUTH_REQUIRED=true` + retire Thymeleaf in production
 5. Live Meta App Review evidence pack
+6. Apply `20261226120000_lo_auth_gaps.sql` on staging before production
+7. Enable the Supabase Google provider only if Google sign-in should be offered
+8. Live verification of password change, recovery codes, and org MFA policy after the new migration is applied

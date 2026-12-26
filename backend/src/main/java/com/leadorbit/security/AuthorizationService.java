@@ -24,6 +24,7 @@ public class AuthorizationService {
   private final RbacStore rbac;
   private final LeadStore leads;
   private final com.leadorbit.store.LeadShareStore shares;
+  private final MfaPolicyService mfaPolicy;
   private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
   public AuthorizationService(
@@ -31,12 +32,14 @@ public class AuthorizationService {
       UserStore users,
       RbacStore rbac,
       LeadStore leads,
-      com.leadorbit.store.LeadShareStore shares) {
+      com.leadorbit.store.LeadShareStore shares,
+      MfaPolicyService mfaPolicy) {
     this.access = access;
     this.users = users;
     this.rbac = rbac;
     this.leads = leads;
     this.shares = shares;
+    this.mfaPolicy = mfaPolicy;
   }
 
   public void invalidate(String orgId, String userId) {
@@ -102,7 +105,14 @@ public class AuthorizationService {
   }
 
   public AccessContext context(String orgId) {
+    return context(orgId, true);
+  }
+
+  private AccessContext context(String orgId, boolean enforceMfa) {
     UserPrincipal user = access.requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return legacyOwner(orgId, user.id());
     }
@@ -110,6 +120,9 @@ public class AuthorizationService {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     ensureUserActive(user.id());
+    if (enforceMfa) {
+      mfaPolicy.enforce(user.id());
+    }
     String key = orgId + ":" + user.id();
     CacheEntry cached = cache.get(key);
     long now = Instant.now().toEpochMilli();
@@ -266,8 +279,9 @@ public class AuthorizationService {
   }
 
   public Map<String, Object> sessionPayload(String orgId) {
-    AccessContext ctx = context(orgId);
+    AccessContext ctx = context(orgId, false);
     Map<String, Object> out = new LinkedHashMap<>();
+    out.put("mfaEnrollmentRequired", mfaPolicy.enrollmentRequired(ctx.userId()));
     out.put("orgId", ctx.orgId());
     out.put("userId", ctx.userId());
     out.put("roleCode", ctx.roleCode());
@@ -286,21 +300,13 @@ public class AuthorizationService {
       return fallbackFromLegacy(orgId, userId);
     }
     rbac.ensureOrgRoles(orgId);
-    String status =
-        rbac.membershipStatus(orgId, userId)
-            .orElseThrow(
-                () ->
-                    new ResponseStatusException(
-                        HttpStatus.FORBIDDEN, "Not a member of this organization"));
-    if (!"active".equalsIgnoreCase(status)) {
-      var grant = rbac.activeSupportGrant(orgId, userId);
-      if (grant.isEmpty()) {
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Membership is not active");
-      }
-    }
-    if (!users.isMember(orgId, userId)) {
+    var statusOpt = rbac.membershipStatus(orgId, userId);
+    if (statusOpt.isEmpty() || !"active".equalsIgnoreCase(statusOpt.get()) || !users.isMember(orgId, userId)) {
       if (rbac.activeSupportGrant(orgId, userId).isPresent()) {
         return supportContext(orgId, userId);
+      }
+      if (statusOpt.isPresent() && !"active".equalsIgnoreCase(statusOpt.get())) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Membership is not active");
       }
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }

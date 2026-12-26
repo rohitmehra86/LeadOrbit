@@ -20,8 +20,9 @@ LeadOrbit/
 
 ## Auth & tenancy
 
-- Register/login issue JWT (`Authorization: Bearer`)
-- `lo_users`, `lo_orgs`, `lo_org_members` (roles: owner | admin | agent)
+- Production login uses Supabase Auth. The API maps the access token to `lo_users` through `auth_user_id`
+- Local development can still issue a LeadOrbit JWT (`Authorization: Bearer`)
+- `lo_users`, `lo_orgs`, `lo_org_members` plus permission roles
 - Every `/api/v1/orgs/{orgId}/**` mutating/read path checks membership (and role where required)
 - Public: `/api/v1/auth/**`, `/api/v1/public/**`, OAuth callback, health, creative templates catalog
 - Audit: `lo_audit_log` for register, Meta connect, launch, CRM, creatives

@@ -40,6 +40,13 @@ function ResetForm() {
         }
         const updated = await supabase.auth.updateUser({ password });
         if (updated.error) throw new ApiError(400, "Bad Request", "Reset failed");
+        const session = await supabase.auth.getSession();
+        const access = session.data.session?.access_token;
+        if (access) {
+          await api("/api/v1/auth/password/revoke-after-reset", { method: "POST", token: access }).catch(
+            () => undefined,
+          );
+        }
         await supabase.auth.signOut();
         router.push("/login?error=Password%20updated%20—%20sign%20in");
         return;

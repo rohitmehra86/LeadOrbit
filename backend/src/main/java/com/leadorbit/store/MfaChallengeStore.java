@@ -26,20 +26,32 @@ public class MfaChallengeStore {
     return id;
   }
 
-  public Optional<String> consume(String challengeId) {
-    var row =
-        jdbc.query(
+  public Optional<String> peek(String challengeId) {
+    return jdbc
+        .query(
             """
             SELECT user_id FROM lo_mfa_challenges
             WHERE id = ? AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
             """,
             (rs, i) -> rs.getString(1),
-            challengeId);
-    if (row.isEmpty()) {
+            challengeId)
+        .stream()
+        .findFirst();
+  }
+
+  public Optional<String> consume(String challengeId) {
+    Optional<String> userId = peek(challengeId);
+    if (userId.isEmpty()) {
       return Optional.empty();
     }
-    jdbc.update(
-        "UPDATE lo_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?", challengeId);
-    return Optional.of(row.get(0));
+    int updated =
+        jdbc.update(
+            """
+            UPDATE lo_mfa_challenges
+            SET consumed_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+            """,
+            challengeId);
+    return updated == 1 ? userId : Optional.empty();
   }
 }

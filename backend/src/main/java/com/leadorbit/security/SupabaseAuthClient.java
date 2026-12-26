@@ -28,7 +28,19 @@ public class SupabaseAuthClient {
       String organizationName,
       boolean emailConfirmed,
       boolean mfaRequired,
-      String aal) {}
+      String aal,
+      boolean hasVerifiedFactor) {
+    public AuthUser(
+        String id,
+        String email,
+        String fullName,
+        String organizationName,
+        boolean emailConfirmed,
+        boolean mfaRequired,
+        String aal) {
+      this(id, email, fullName, organizationName, emailConfirmed, mfaRequired, aal, mfaRequired);
+    }
+  }
 
   private final String url;
   private final String anonKey;
@@ -36,6 +48,8 @@ public class SupabaseAuthClient {
   private final ObjectMapper mapper;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+  private volatile boolean googleEnabled;
+  private volatile long googleCheckedAt;
 
   public SupabaseAuthClient(
       @Value("${leadorbit.supabase.url:}") String url,
@@ -54,6 +68,35 @@ public class SupabaseAuthClient {
 
   public boolean adminConfigured() {
     return configured() && !serviceRoleKey.isBlank();
+  }
+
+  public boolean googleEnabled() {
+    if (!configured()) {
+      return false;
+    }
+    long now = System.currentTimeMillis();
+    if (googleCheckedAt > 0 && now - googleCheckedAt < 60_000L) {
+      return googleEnabled;
+    }
+    boolean enabled = false;
+    try {
+      HttpResponse<String> response =
+          http.send(
+              HttpRequest.newBuilder(URI.create(url + "/auth/v1/settings"))
+                  .timeout(Duration.ofSeconds(8))
+                  .header("apikey", anonKey)
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() == 200) {
+        enabled = mapper.readTree(response.body()).path("external").path("google").asBoolean(false);
+      }
+    } catch (Exception ignored) {
+      enabled = false;
+    }
+    googleEnabled = enabled;
+    googleCheckedAt = now;
+    return enabled;
   }
 
   public String url() {
@@ -103,7 +146,8 @@ public class SupabaseAuthClient {
       }
       boolean mfaRequired = verifiedFactor && !"aal2".equals(aal);
       return Optional.of(
-          new AuthUser(id, email, name, organizationName, confirmed, mfaRequired, aal));
+          new AuthUser(
+              id, email, name, organizationName, confirmed, mfaRequired, aal, verifiedFactor));
     } catch (Exception e) {
       return Optional.empty();
     }
@@ -168,6 +212,100 @@ public class SupabaseAuthClient {
     }
   }
 
+  public boolean verifyPassword(String email, String password) {
+    if (!configured() || email == null || password == null) {
+      return false;
+    }
+    try {
+      HttpResponse<String> response =
+          http.send(
+              HttpRequest.newBuilder(URI.create(url + "/auth/v1/token?grant_type=password"))
+                  .timeout(Duration.ofSeconds(12))
+                  .header("apikey", anonKey)
+                  .header("Content-Type", "application/json")
+                  .POST(
+                      HttpRequest.BodyPublishers.ofString(
+                          mapper.writeValueAsString(
+                              Map.of("email", email.toLowerCase(), "password", password))))
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      return response.statusCode() == 200;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  public boolean updatePasswordWithAccessToken(String accessToken, String password) {
+    if (!configured() || accessToken == null || accessToken.isBlank() || password == null) {
+      return false;
+    }
+    try {
+      HttpResponse<String> response =
+          http.send(
+              HttpRequest.newBuilder(URI.create(url + "/auth/v1/user"))
+                  .timeout(Duration.ofSeconds(12))
+                  .header("apikey", anonKey)
+                  .header("Authorization", "Bearer " + accessToken)
+                  .header("Content-Type", "application/json")
+                  .PUT(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(Map.of("password", password))))
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      return response.statusCode() < 300;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  public void logoutOtherSessions(String accessToken) {
+    logoutAccessToken(accessToken, "others");
+  }
+
+  public boolean unenrollAllFactors(String authUserId) {
+    if (!adminConfigured() || authUserId == null || authUserId.isBlank()) {
+      return false;
+    }
+    try {
+      HttpResponse<String> listed =
+          http.send(
+              HttpRequest.newBuilder(URI.create(url + "/auth/v1/admin/users/" + authUserId + "/factors"))
+                  .timeout(Duration.ofSeconds(12))
+                  .header("apikey", serviceRoleKey)
+                  .header("Authorization", "Bearer " + serviceRoleKey)
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      if (listed.statusCode() >= 300) {
+        return false;
+      }
+      JsonNode body = mapper.readTree(listed.body());
+      JsonNode factors = body.isArray() ? body : body.path("factors");
+      if (!factors.isArray()) {
+        return true;
+      }
+      boolean ok = true;
+      for (JsonNode factor : factors) {
+        String factorId = factor.path("id").asText("");
+        if (factorId.isBlank()) {
+          continue;
+        }
+        HttpResponse<String> deleted =
+            http.send(
+                HttpRequest.newBuilder(
+                        URI.create(url + "/auth/v1/admin/users/" + authUserId + "/factors/" + factorId))
+                    .timeout(Duration.ofSeconds(12))
+                    .header("apikey", serviceRoleKey)
+                    .header("Authorization", "Bearer " + serviceRoleKey)
+                    .DELETE()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString());
+        ok = ok && deleted.statusCode() < 300;
+      }
+      return ok;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   public boolean updateUserPassword(String authUserId, String password) {
     if (!adminConfigured() || authUserId == null || authUserId.isBlank() || password == null) {
       return false;
@@ -192,11 +330,17 @@ public class SupabaseAuthClient {
   }
 
   public void logoutAccessToken(String accessToken, boolean global) {
+    logoutAccessToken(accessToken, global ? "global" : "local");
+  }
+
+  public void logoutAccessToken(String accessToken, String scope) {
     if (!configured() || accessToken == null || accessToken.isBlank()) {
       return;
     }
     try {
-      String scope = global ? "global" : "local";
+      if (scope == null || scope.isBlank()) {
+        scope = "local";
+      }
       http.send(
           HttpRequest.newBuilder(URI.create(url + "/auth/v1/logout?scope=" + scope))
               .timeout(Duration.ofSeconds(10))

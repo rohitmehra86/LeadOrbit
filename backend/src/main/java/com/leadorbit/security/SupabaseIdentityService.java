@@ -101,6 +101,9 @@ public class SupabaseIdentityService {
     if (existing.isEmpty() || users.authUserId(existing.get().id()).isPresent()) {
       return;
     }
+    if (users.isDeactivated(existing.get().id())) {
+      return;
+    }
     if (!encoder.matches(password, existing.get().passwordHash())) {
       return;
     }

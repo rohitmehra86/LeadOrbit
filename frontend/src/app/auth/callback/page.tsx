@@ -53,6 +53,10 @@ function CallbackInner() {
         }
         setSession(linked.token, linked.user, linked.organizations);
         const org = linked.organizations[0]?.orgId;
+        if (linked.mfaEnrollmentRequired && org) {
+          router.replace(`/app/${org}/settings/security`);
+          return;
+        }
         router.replace(org ? `/app/${org}/dashboard` : "/onboarding");
         return;
       }

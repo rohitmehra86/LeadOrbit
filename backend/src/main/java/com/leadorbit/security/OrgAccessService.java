@@ -14,12 +14,15 @@ public class OrgAccessService {
   public record OrgAccess(String orgId, String userId, OrgRole role) {}
 
   private final UserStore users;
+  private final MfaPolicyService mfaPolicy;
   private final boolean apiAuthRequired;
 
   public OrgAccessService(
       UserStore users,
+      MfaPolicyService mfaPolicy,
       @Value("${leadorbit.api-auth-required:false}") boolean apiAuthRequired) {
     this.users = users;
+    this.mfaPolicy = mfaPolicy;
     this.apiAuthRequired = apiAuthRequired;
   }
 
@@ -41,12 +44,16 @@ public class OrgAccessService {
   /** Membership + role for APIs that need both (e.g. AI BYOK, drafts). */
   public OrgAccess requireOrgAccess(String orgId) {
     UserPrincipal user = requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
     }
     if (users.isDeactivated(user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
     }
+    mfaPolicy.enforce(user.id());
     if (!users.isActiveMember(orgId, user.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
@@ -57,12 +64,19 @@ public class OrgAccessService {
   /** Explicit user+org check used by controllers that already resolved the user id. */
   public OrgAccess requireMembership(String orgId, String userId) {
     UserPrincipal user = requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if (!"legacy-local".equals(user.id()) && !user.id().equals(userId)) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "User mismatch");
     }
     if ("legacy-local".equals(user.id())) {
       return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
     }
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
+    mfaPolicy.enforce(user.id());
     if (!users.isActiveMember(orgId, userId)) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
@@ -71,8 +85,18 @@ public class OrgAccessService {
 
   public OrgRole requireOrgRole(String orgId) {
     UserPrincipal user = requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return OrgRole.OWNER;
+    }
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
+    mfaPolicy.enforce(user.id());
+    if (!users.isActiveMember(orgId, user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
     String role =
         users
@@ -86,6 +110,9 @@ public class OrgAccessService {
 
   public String requireRole(String orgId, String... roles) {
     UserPrincipal user = requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return user.id();
     }
@@ -118,6 +145,9 @@ public class OrgAccessService {
 
   public String requireMinRole(String orgId, OrgRole min) {
     UserPrincipal user = requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return user.id();
     }

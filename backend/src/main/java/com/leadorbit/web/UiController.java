@@ -16,9 +16,9 @@ public class UiController {
   public static final String DEMO_ORG = "33333333-3333-4333-8333-333333333333";
 
   private static final String DB_HINT =
-      "Database unreachable. On Render set DATABASE_URL to the Supabase pooler "
-          + "(aws-0-ap-northeast-1.pooler.supabase.com:6543), "
-          + "DATABASE_USERNAME=postgres.kqmuxocbmtydkxdvmypy, and DATABASE_PASSWORD "
+      "Database unreachable. On Render set DATABASE_URL to the target Supabase pooler "
+          + "(aws-0-<region>.pooler.supabase.com:6543), "
+          + "DATABASE_USERNAME=postgres.<project-ref>, and DATABASE_PASSWORD "
           + "from Supabase → Database. Do not use db.*.supabase.co (IPv6-only on Render free).";
 
   private final MetaConnectionStore connections;

@@ -205,6 +205,20 @@ public class RbacStore {
         roleId);
   }
 
+  public int countMembersWithRole(String orgId, String roleId) {
+    Integer n =
+        jdbc.queryForObject(
+            """
+            SELECT COUNT(*) FROM lo_member_roles mr
+            JOIN lo_org_members m ON m.org_id = mr.org_id AND m.user_id = mr.user_id
+            WHERE mr.org_id = ? AND mr.role_id = ?
+            """,
+            Integer.class,
+            orgId,
+            roleId);
+    return n == null ? 0 : n;
+  }
+
   public void softDeleteRole(String orgId, String roleId) {
     jdbc.update(
         "UPDATE lo_roles SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ? AND system_role = FALSE",
@@ -269,9 +283,20 @@ public class RbacStore {
   }
 
   public void removeMember(String orgId, String userId) {
+    clearTeamManagerForUser(orgId, userId);
     jdbc.update("DELETE FROM lo_member_roles WHERE org_id = ? AND user_id = ?", orgId, userId);
     jdbc.update("DELETE FROM lo_team_members WHERE org_id = ? AND user_id = ?", orgId, userId);
     jdbc.update("DELETE FROM lo_org_members WHERE org_id = ? AND user_id = ?", orgId, userId);
+  }
+
+  public void clearTeamManagerForUser(String orgId, String userId) {
+    jdbc.update(
+        """
+        UPDATE lo_teams SET manager_user_id = NULL, updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ? AND manager_user_id = ?
+        """,
+        orgId,
+        userId);
   }
 
   public int ownerCount(String orgId) {
@@ -291,7 +316,10 @@ public class RbacStore {
     }
     Integer legacy =
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM lo_org_members WHERE org_id = ? AND lower(role) = 'owner'",
+            """
+            SELECT COUNT(*) FROM lo_org_members
+            WHERE org_id = ? AND lower(role) = 'owner' AND COALESCE(status, 'active') = 'active'
+            """,
             Integer.class,
             orgId);
     return legacy == null ? 0 : legacy;
@@ -390,18 +418,20 @@ public class RbacStore {
   public List<Map<String, Object>> listTeams(String orgId) {
     return jdbc.query(
         """
-        SELECT id, name, created_at FROM lo_teams
+        SELECT id, name, manager_user_id, created_at FROM lo_teams
         WHERE org_id = ? AND deleted_at IS NULL ORDER BY name
         """,
         (rs, i) -> {
           Map<String, Object> row = new LinkedHashMap<>();
           row.put("id", rs.getString("id"));
           row.put("name", rs.getString("name"));
+          row.put("managerUserId", rs.getString("manager_user_id"));
           row.put(
               "memberIds",
               jdbc.query(
-                  "SELECT user_id FROM lo_team_members WHERE team_id = ?",
+                  "SELECT user_id FROM lo_team_members WHERE org_id = ? AND team_id = ?",
                   (r, n) -> r.getString(1),
+                  orgId,
                   rs.getString("id")));
           return row;
         },
@@ -414,6 +444,13 @@ public class RbacStore {
     return id;
   }
 
+  public void setTeamManager(String orgId, String teamId, String managerUserId) {
+    jdbc.update("""
+      UPDATE lo_teams SET manager_user_id = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE org_id = ? AND id = ? AND deleted_at IS NULL
+      """, managerUserId, orgId, teamId);
+  }
+
   public void renameTeam(String orgId, String teamId, String name) {
     jdbc.update(
         "UPDATE lo_teams SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
@@ -422,16 +459,20 @@ public class RbacStore {
         teamId);
   }
 
-  public void deleteTeam(String orgId, String teamId) {
-    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ?", teamId);
-    jdbc.update(
-        "UPDATE lo_teams SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
-        orgId,
-        teamId);
+  public boolean deleteTeam(String orgId, String teamId) {
+    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ? AND org_id = ?", teamId, orgId);
+    return jdbc.update(
+            """
+            UPDATE lo_teams SET manager_user_id = NULL, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ? AND deleted_at IS NULL
+            """,
+            orgId,
+            teamId)
+        > 0;
   }
 
   public void setTeamMembers(String orgId, String teamId, List<String> userIds) {
-    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ?", teamId);
+    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ? AND org_id = ?", teamId, orgId);
     for (String userId : userIds) {
       jdbc.update(
           "INSERT INTO lo_team_members (team_id, org_id, user_id) VALUES (?, ?, ?)",

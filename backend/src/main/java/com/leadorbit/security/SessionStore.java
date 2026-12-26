@@ -61,6 +61,19 @@ public class SessionStore {
     }
   }
 
+  public void revokeOthersForUser(String userId, String keepJti) {
+    try {
+      jdbc.update(
+          """
+          UPDATE lo_sessions SET revoked_at = CURRENT_TIMESTAMP
+          WHERE user_id = ? AND revoked_at IS NULL AND id <> ?
+          """,
+          userId,
+          keepJti == null ? "" : keepJti);
+    } catch (Exception ignored) {
+    }
+  }
+
   public void revokeAllForUser(String userId) {
     try {
       jdbc.update(

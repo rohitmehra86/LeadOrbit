@@ -7,6 +7,7 @@ export type AccessPayload = {
   leadScope: string;
   permissions: string[];
   owner: boolean;
+  mfaEnrollmentRequired?: boolean;
 };
 
 export function can(access: AccessPayload | null, permission: string) {

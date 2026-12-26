@@ -69,4 +69,8 @@ public class JwtService {
   public void revokeAll(String userId) {
     sessions.revokeAllForUser(userId);
   }
+
+  public void revokeOthers(String userId, String keepJti) {
+    sessions.revokeOthersForUser(userId, keepJti);
+  }
 }
