@@ -43,6 +43,15 @@ public class OrgInvitationStore {
       """, (rs, i) -> map(rs), orgId, invitationId).stream().findFirst();
   }
 
+  public Optional<Invitation> findResendable(String orgId, String invitationId) {
+    expirePending(orgId);
+    return jdbc.query("""
+      SELECT id, org_id, invited_by, email, role, status, expires_at, created_at
+      FROM lo_org_invitations
+      WHERE org_id = ? AND id = ? AND status IN ('pending', 'expired')
+      """, (rs, i) -> map(rs), orgId, invitationId).stream().findFirst();
+  }
+
   public Optional<Invitation> findByTokenHash(String tokenHash) {
     return jdbc.query("""
       SELECT id, org_id, invited_by, email, role, status, expires_at, created_at
@@ -62,7 +71,7 @@ public class OrgInvitationStore {
   public void replaceToken(String orgId, String id, String tokenHash, Instant expiresAt) {
     jdbc.update("""
       UPDATE lo_org_invitations SET token_hash = ?, expires_at = ?, updated_at = now()
-      WHERE org_id = ? AND id = ? AND status = 'pending'
+      WHERE org_id = ? AND id = ? AND status IN ('pending', 'expired')
       """, tokenHash, Timestamp.from(expiresAt), orgId, id);
   }
 
