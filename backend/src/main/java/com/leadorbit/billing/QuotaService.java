@@ -52,10 +52,16 @@ public class QuotaService {
   }
 
   public void assertCanAddUser(String orgId) {
+    assertCanAddUser(orgId, 0);
+  }
+
+  /** Includes pending organization invitations so a bulk invite cannot reserve more seats than the plan allows. */
+  public void assertCanAddUser(String orgId, int pendingInvitations) {
     var sub = billing.ensureTrial(orgId);
     assertNotPastDue(sub);
     int max = intOf(sub.get("maxUsers"), 3);
-    if (users.listOrgMembers(orgId).size() >= max) {
+    int occupied = users.listOrgMembers(orgId).size() + Math.max(0, pendingInvitations);
+    if (occupied >= max) {
       throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, "User quota exceeded for plan");
     }
   }
