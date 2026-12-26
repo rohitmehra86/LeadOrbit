@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -85,6 +86,7 @@ public class OrganizationManagementController {
     this.quotas = quotas;
   }
 
+  @Transactional
   @DeleteMapping("/api/v1/orgs/{orgId}")
   public Map<String, Object> deleteOrganization(
       @PathVariable String orgId, @Valid @RequestBody DeleteOrganizationRequest body) {
