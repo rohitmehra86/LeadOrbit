@@ -202,7 +202,11 @@ public class OrganizationManagementController {
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pending invitation not found"));
     Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
     String rawToken = tokens.issue(actor.userId(), "invite", expiresAt, orgId, invitation.role(), invitation.email());
-    invitations.replaceToken(orgId, invitationId, AuthTokenStore.hash(rawToken), expiresAt);
+    String nextHash = AuthTokenStore.hash(rawToken);
+    if (!invitations.replaceToken(orgId, invitationId, nextHash, expiresAt)) {
+      tokens.revokeHash(nextHash, "invite");
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Invitation changed; reload and retry");
+    }
     String acceptUrl = email.frontendUrl() + "/accept-invite?token=" + rawToken;
     var delivery = email.sendInvite(invitation.email(), organizationName(orgId), invitation.role(), acceptUrl);
     users.audit(orgId, actor.userId(), "org.invite_resent", invitation.email());
