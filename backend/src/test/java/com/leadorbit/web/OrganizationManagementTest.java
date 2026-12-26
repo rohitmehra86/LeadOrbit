@@ -149,9 +149,11 @@ class OrganizationManagementTest {
   @Test
   void teamManagerMustBeAnOrganizationMemberAndIsReturnedWithTeam() throws Exception {
     JsonNode owner = register("team-manager");
+    JsonNode otherOrgUser = register("team-manager-other");
     String token = owner.path("token").asText();
     String orgId = owner.path("organizations").get(0).path("orgId").asText();
     String userId = owner.path("user").path("id").asText();
+    String foreignUserId = otherOrgUser.path("user").path("id").asText();
 
     MvcResult created = mvc.perform(post("/api/v1/orgs/" + orgId + "/teams")
             .header("Authorization", "Bearer " + token)
@@ -175,7 +177,7 @@ class OrganizationManagementTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(java.util.Map.of(
                 "name", "Sales",
-                "managerUserId", "not-an-org-member"))))
+                "managerUserId", foreignUserId))))
         .andExpect(status().isBadRequest());
   }
 
