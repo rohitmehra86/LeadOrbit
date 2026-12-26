@@ -7,6 +7,7 @@ import com.leadorbit.security.RbacBootstrap;
 import com.leadorbit.security.RoleTemplates;
 import com.leadorbit.store.RbacStore;
 import com.leadorbit.store.UserStore;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -25,9 +26,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
+@Validated
 public class RbacApiController {
 
   public record RoleWriteRequest(
@@ -308,7 +311,7 @@ public class RbacApiController {
   @Transactional
   @PostMapping("/api/v1/orgs/{orgId}/teams")
   public Map<String, Object> createTeam(
-      @PathVariable String orgId, @RequestBody TeamWriteRequest body) {
+      @PathVariable String orgId, @Valid @Valid @RequestBody TeamWriteRequest body) {
     var actor = authz.requirePermission(orgId, "teams.create");
     List<String> members = body.memberIds() == null
         ? new ArrayList<>()
