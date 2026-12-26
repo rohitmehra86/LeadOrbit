@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -49,22 +50,28 @@ export default function TeamPage() {
     const form = e.currentTarget;
     const fd = new FormData(form);
     try {
-      const result = await api<{ delivered?: boolean; acceptUrl?: string }>(
-        `/api/v1/orgs/${orgId}/invitations`,
-        {
-          method: "POST",
-          token,
-          body: { email: String(fd.get("email")), role: String(fd.get("role")) },
-        },
-      );
+      const emails = String(fd.get("emails") || "")
+        .split(/[\\s,;]+/)
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean);
+      if (emails.length === 0) throw new ApiError(400, "Bad Request", "Enter at least one email address.");
+      const result = await api<{
+        invitedCount: number;
+        items: { email: string; status: string; delivered?: boolean; acceptUrl?: string; reason?: string }[];
+      }>(`/api/v1/orgs/${orgId}/invitations/bulk`, {
+        method: "POST",
+        token,
+        body: { emails, role: String(fd.get("role")) },
+      });
       form.reset();
-      setNotice(
-        result.delivered
-          ? "Invitation email sent."
-          : result.acceptUrl
-            ? `Invitation created. Email is not configured; share this link securely: ${result.acceptUrl}`
-            : "Invitation created.",
-      );
+      const undelivered = result.items.filter((item) => item.status === "pending" && !item.delivered);
+      const skipped = result.items.filter((item) => item.status !== "pending");
+      const details = [
+        `Invitations created: ${result.invitedCount} of ${emails.length}.`,
+        ...skipped.map((item) => `${item.email}: ${item.reason || item.status}`),
+        ...undelivered.map((item) => `${item.email} — share link: ${item.acceptUrl}`),
+      ];
+      setNotice(details.join(" "));
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Invitation failed");
@@ -126,8 +133,8 @@ export default function TeamPage() {
 
       <form onSubmit={invite} className="panel mb-6 grid gap-3 p-5 md:grid-cols-[1fr_220px_auto]">
         <div>
-          <label className="label">Email address</label>
-          <input className="field" name="email" type="email" required maxLength={254} />
+          <label className="label">Email addresses</label>
+          <textarea className="field min-h-24" name="emails" required placeholder="person1@company.com, person2@company.com" />
         </div>
         <div>
           <label className="label">Organization role</label>
@@ -144,8 +151,11 @@ export default function TeamPage() {
           <button className="btn-primary" disabled={busy}>{busy ? "Sending…" : "Send invitation"}</button>
         </div>
         <p className="text-xs text-ink-mute md:col-span-3">
-          Existing LeadOrbit users accept with their current account. New users create an account with the invited email.
+          Enter one or more emails separated by commas, spaces or new lines. Existing LeadOrbit users accept with their current account; new users create an account with the invited email.
         </p>
+        <div className="md:col-span-3">
+          <Link className="btn-ghost" href={`/app/${orgId}/settings/teams`}>Manage teams and team members</Link>
+        </div>
       </form>
 
       <section className="mb-6">
