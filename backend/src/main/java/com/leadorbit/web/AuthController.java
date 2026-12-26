@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -736,6 +737,7 @@ public class AuthController {
     return Map.of("ok", true);
   }
 
+  @Transactional
   @PostMapping("/api/v1/auth/invite/accept")
   public Map<String, Object> acceptInvite(
       HttpServletRequest request, @RequestBody AcceptInviteRequest body) {
@@ -829,6 +831,16 @@ public class AuthController {
       users.markEmailVerified(user.id());
     }
     users.audit(orgId, user.id(), "auth.invite_accepted", invitedEmail);
+    if (invitation.isPresent()) {
+      var acceptedInvitation = invitation.get();
+      users.findById(acceptedInvitation.inviterId()).ifPresent(inviter ->
+          email.send(
+              inviter.email(),
+              "Your LeadOrbit invitation was accepted",
+              "<p>" + invitedEmail + " accepted your invitation to organization <strong>"
+                  + orgId + "</strong>.</p>",
+              invitedEmail + " accepted your LeadOrbit organization invitation."));
+    }
     String jwtToken = jwt.issue(user.id(), user.email(), user.fullName());
     return Map.of(
         "token", jwtToken,
