@@ -10,6 +10,7 @@ import com.leadorbit.store.OrgInvitationStore;
 import com.leadorbit.store.OrganizationStore;
 import com.leadorbit.store.RbacStore;
 import com.leadorbit.store.UserStore;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -172,8 +173,11 @@ public class OrganizationManagementController {
 
   @PostMapping("/api/v1/orgs/{orgId}/invitations/bulk")
   public Map<String, Object> createBulkInvitations(
-      @PathVariable String orgId, @RequestBody BulkInvitationRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody BulkInvitationRequest body) {
     var actor = authz.requirePermission(orgId, "users.invite");
+    if (body.emails() == null || body.emails().isEmpty() || body.emails().size() > 50) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provide between 1 and 50 email addresses");
+    }
     bootstrap.ensureOrg(orgId);
     var role = invitableRole(orgId, actor, body.role());
     List<Map<String, Object>> items = new ArrayList<>();
@@ -253,7 +257,7 @@ public class OrganizationManagementController {
     if (!emailAddress.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid email address");
     }
-    quotas.assertCanAddUser(orgId);
+    quotas.assertCanAddUser(orgId, invitations.pendingCount(orgId));
     var existing = users.findByEmail(emailAddress);
     if (existing.isPresent() && users.isMember(orgId, existing.get().id())) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "This user is already a member");
