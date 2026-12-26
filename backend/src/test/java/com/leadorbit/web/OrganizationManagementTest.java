@@ -182,6 +182,36 @@ class OrganizationManagementTest {
   }
 
   @Test
+  void invitationCannotBeAcceptedAfterOrganizationIsSoftDeleted() throws Exception {
+    JsonNode owner = register("deleted-invite-owner");
+    String token = owner.path("token").asText();
+    String orgId = owner.path("organizations").get(0).path("orgId").asText();
+
+    MvcResult created = mvc.perform(post("/api/v1/orgs/" + orgId + "/invitations")
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"email":"pending-member@example.com","role":"sales_executive"}
+                """))
+        .andExpect(status().isOk())
+        .andReturn();
+    String acceptUrl = mapper.readTree(created.getResponse().getContentAsString()).path("acceptUrl").asText();
+    String inviteToken = acceptUrl.substring(acceptUrl.indexOf("token=") + 6);
+
+    mvc.perform(delete("/api/v1/orgs/" + orgId)
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(java.util.Map.of("confirmation", "Test Org"))))
+        .andExpect(status().isOk());
+
+    mvc.perform(post("/api/v1/auth/invite/accept")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(java.util.Map.of(
+                "token", inviteToken, "password", "password123", "fullName", "Pending Member"))))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
   void deletingOrganizationHidesItFromAllMembersAndPreservesSoftDeleteState() throws Exception {
     JsonNode owner = register("delete-org");
     String token = owner.path("token").asText();
