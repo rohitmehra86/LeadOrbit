@@ -14,7 +14,7 @@ public class OrganizationStore {
   public Optional<Map<String, Object>> find(String orgId) {
     return jdbc.query("""
       SELECT id, name, slug, logo_url, business_type
-      FROM lo_orgs WHERE id = ?
+      FROM lo_orgs WHERE id = ? AND deleted_at IS NULL
       """, (rs, i) -> {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", rs.getString("id"));
@@ -28,7 +28,7 @@ public class OrganizationStore {
 
   public boolean slugInUse(String slug, String exceptOrgId) {
     Integer count = jdbc.queryForObject("""
-      SELECT COUNT(*) FROM lo_orgs WHERE lower(slug) = lower(?) AND id <> ?
+      SELECT COUNT(*) FROM lo_orgs WHERE lower(slug) = lower(?) AND id <> ? AND deleted_at IS NULL
       """, Integer.class, slug, exceptOrgId);
     return count != null && count > 0;
   }
@@ -36,8 +36,15 @@ public class OrganizationStore {
   public void update(String orgId, String name, String slug, String logoUrl, String businessType) {
     jdbc.update("""
       UPDATE lo_orgs SET name = ?, slug = ?, logo_url = ?, business_type = ?
-      WHERE id = ?
+      WHERE id = ? AND deleted_at IS NULL
       """, name, slug, logoUrl, businessType, orgId);
+  }
+
+  public boolean softDelete(String orgId, String actorId) {
+    return jdbc.update("""
+      UPDATE lo_orgs SET deleted_at = CURRENT_TIMESTAMP, deleted_by = ?
+      WHERE id = ? AND deleted_at IS NULL
+      """, actorId, orgId) == 1;
   }
 
   public String slugify(String value) {
