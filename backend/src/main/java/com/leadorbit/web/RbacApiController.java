@@ -311,7 +311,7 @@ public class RbacApiController {
   @Transactional
   @PostMapping("/api/v1/orgs/{orgId}/teams")
   public Map<String, Object> createTeam(
-      @PathVariable String orgId, @Valid @Valid @RequestBody TeamWriteRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody TeamWriteRequest body) {
     var actor = authz.requirePermission(orgId, "teams.create");
     List<String> members = body.memberIds() == null
         ? new ArrayList<>()
@@ -342,7 +342,7 @@ public class RbacApiController {
   public Map<String, Object> updateTeam(
       @PathVariable String orgId,
       @PathVariable String teamId,
-      @RequestBody TeamWriteRequest body) {
+      @Valid @RequestBody TeamWriteRequest body) {
     var actor = authz.requirePermission(orgId, "teams.edit");
     Map<String, Object> current = rbac.listTeams(orgId).stream()
         .filter(team -> teamId.equals(team.get("id")))
