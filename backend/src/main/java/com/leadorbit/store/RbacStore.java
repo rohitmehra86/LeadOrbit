@@ -431,7 +431,7 @@ public class RbacStore {
   }
 
   public void deleteTeam(String orgId, String teamId) {
-    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ?", teamId);
+    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ? AND org_id = ?", teamId, orgId);
     jdbc.update(
         "UPDATE lo_teams SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
         orgId,
@@ -439,7 +439,7 @@ public class RbacStore {
   }
 
   public void setTeamMembers(String orgId, String teamId, List<String> userIds) {
-    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ?", teamId);
+    jdbc.update("DELETE FROM lo_team_members WHERE team_id = ? AND org_id = ?", teamId, orgId);
     for (String userId : userIds) {
       jdbc.update(
           "INSERT INTO lo_team_members (team_id, org_id, user_id) VALUES (?, ?, ?)",
