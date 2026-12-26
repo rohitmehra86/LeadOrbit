@@ -1,5 +1,6 @@
 package com.leadorbit.web;
 
+import com.leadorbit.billing.QuotaService;
 import com.leadorbit.email.EmailService;
 import com.leadorbit.security.AuthorizationService;
 import com.leadorbit.security.RbacBootstrap;
@@ -11,13 +12,17 @@ import com.leadorbit.store.RbacStore;
 import com.leadorbit.store.UserStore;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -42,6 +47,10 @@ public class OrganizationManagementController {
       @Email @NotBlank @Size(max = 254) String email,
       @NotBlank @Size(max = 64) String role) {}
 
+  public record BulkInvitationRequest(
+      @NotEmpty @Size(max = 50) List<@Email String> emails,
+      @NotBlank @Size(max = 64) String role) {}
+
   public record DeleteOrganizationRequest(@NotBlank @Size(max = 120) String confirmation) {}
 
   private final AuthorizationService authz;
@@ -52,6 +61,7 @@ public class OrganizationManagementController {
   private final UserStore users;
   private final RbacStore rbac;
   private final RbacBootstrap bootstrap;
+  private final QuotaService quotas;
 
   public OrganizationManagementController(
       AuthorizationService authz,
@@ -61,7 +71,8 @@ public class OrganizationManagementController {
       EmailService email,
       UserStore users,
       RbacStore rbac,
-      RbacBootstrap bootstrap) {
+      RbacBootstrap bootstrap,
+      QuotaService quotas) {
     this.authz = authz;
     this.organizations = organizations;
     this.invitations = invitations;
@@ -70,6 +81,7 @@ public class OrganizationManagementController {
     this.users = users;
     this.rbac = rbac;
     this.bootstrap = bootstrap;
+    this.quotas = quotas;
   }
 
   @DeleteMapping("/api/v1/orgs/{orgId}")
@@ -154,44 +166,36 @@ public class OrganizationManagementController {
       @PathVariable String orgId, @RequestBody InvitationRequest body) {
     var actor = authz.requirePermission(orgId, "users.invite");
     bootstrap.ensureOrg(orgId);
+    var role = invitableRole(orgId, actor, body.role());
+    return createPendingInvitation(orgId, actor.userId(), body.email(), role);
+  }
 
-    String emailAddress = body.email().trim().toLowerCase();
-    String roleCode = RoleTemplates.fromLegacyRole(body.role());
-    if (!RoleTemplates.SYSTEM_CODES.contains(roleCode) || RoleTemplates.OWNER.equals(roleCode)) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a supported non-owner organization role");
+  @PostMapping("/api/v1/orgs/{orgId}/invitations/bulk")
+  public Map<String, Object> createBulkInvitations(
+      @PathVariable String orgId, @RequestBody BulkInvitationRequest body) {
+    var actor = authz.requirePermission(orgId, "users.invite");
+    bootstrap.ensureOrg(orgId);
+    var role = invitableRole(orgId, actor, body.role());
+    List<Map<String, Object>> items = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (String rawEmail : body.emails()) {
+      String normalized = rawEmail == null ? "" : rawEmail.trim().toLowerCase();
+      if (!seen.add(normalized)) {
+        items.add(Map.of("email", normalized, "status", "duplicate_in_request"));
+        continue;
+      }
+      try {
+        items.add(createPendingInvitation(orgId, actor.userId(), normalized, role));
+      } catch (ResponseStatusException ex) {
+        Map<String, Object> failure = new LinkedHashMap<>();
+        failure.put("email", normalized);
+        failure.put("status", "not_invited");
+        failure.put("reason", ex.getReason());
+        items.add(failure);
+      }
     }
-    var role = rbac.findRoleByCode(orgId, roleCode)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Role is not available"));
-    authz.assertCanGrant(actor, rbac.permissionsForRole(role.id()));
-
-    var existing = users.findByEmail(emailAddress);
-    if (existing.isPresent() && users.isMember(orgId, existing.get().id())) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "This user is already a member");
-    }
-    if (invitations.hasPending(orgId, emailAddress)) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "An active invitation already exists for this email");
-    }
-
-    Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
-    String rawToken = tokens.issue(actor.userId(), "invite", expiresAt, orgId, roleCode, emailAddress);
-    invitations.create(orgId, actor.userId(), emailAddress, roleCode, AuthTokenStore.hash(rawToken), expiresAt);
-    String acceptUrl = email.frontendUrl() + "/accept-invite?token=" + rawToken;
-    var delivery = email.sendInvite(emailAddress, organizationName(orgId), role.name(), acceptUrl);
-
-    users.audit(orgId, actor.userId(), "org.invite_pending", emailAddress + " as " + roleCode);
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("ok", true);
-    result.put("status", "pending");
-    result.put("email", emailAddress);
-    result.put("role", roleCode);
-    result.put("expiresAt", expiresAt.toString());
-    result.put("delivered", delivery.sent());
-    result.put("provider", delivery.provider());
-    if (!delivery.sent()) {
-      result.put("deliveryError", delivery.error());
-      result.put("acceptUrl", acceptUrl);
-    }
-    return result;
+    long invited = items.stream().filter(item -> "pending".equals(item.get("status"))).count();
+    return Map.of("items", items, "invitedCount", invited, "requestedCount", body.emails().size());
   }
 
   @PostMapping("/api/v1/orgs/{orgId}/invitations/{invitationId}/resend")
@@ -230,6 +234,54 @@ public class OrganizationManagementController {
     invitations.revoke(orgId, invitationId);
     users.audit(orgId, actor.userId(), "org.invite_revoked", invitation.email());
     return Map.of("ok", true);
+  }
+
+  private RbacStore.RoleRow invitableRole(String orgId, com.leadorbit.security.AccessContext actor, String requestedRole) {
+    String roleCode = RoleTemplates.fromLegacyRole(requestedRole);
+    if (!RoleTemplates.SYSTEM_CODES.contains(roleCode) || RoleTemplates.OWNER.equals(roleCode)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a supported non-owner organization role");
+    }
+    var role = rbac.findRoleByCode(orgId, roleCode)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Role is not available"));
+    authz.assertCanGrant(actor, rbac.permissionsForRole(role.id()));
+    return role;
+  }
+
+  private Map<String, Object> createPendingInvitation(
+      String orgId, String actorId, String rawEmail, RbacStore.RoleRow role) {
+    String emailAddress = rawEmail.trim().toLowerCase();
+    if (!emailAddress.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid email address");
+    }
+    quotas.assertCanAddUser(orgId);
+    var existing = users.findByEmail(emailAddress);
+    if (existing.isPresent() && users.isMember(orgId, existing.get().id())) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "This user is already a member");
+    }
+    if (invitations.hasPending(orgId, emailAddress)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "An active invitation already exists for this email");
+    }
+
+    Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
+    String rawToken = tokens.issue(actorId, "invite", expiresAt, orgId, role.code(), emailAddress);
+    invitations.create(orgId, actorId, emailAddress, role.code(), AuthTokenStore.hash(rawToken), expiresAt);
+    String acceptUrl = email.frontendUrl() + "/accept-invite?token=" + rawToken;
+    var delivery = email.sendInvite(emailAddress, organizationName(orgId), role.name(), acceptUrl);
+    users.audit(orgId, actorId, "org.invite_pending", emailAddress + " as " + role.code());
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("ok", true);
+    result.put("status", "pending");
+    result.put("email", emailAddress);
+    result.put("role", role.code());
+    result.put("expiresAt", expiresAt.toString());
+    result.put("delivered", delivery.sent());
+    result.put("provider", delivery.provider());
+    if (!delivery.sent()) {
+      result.put("deliveryError", delivery.error());
+      result.put("acceptUrl", acceptUrl);
+    }
+    return result;
   }
 
   private String organizationName(String orgId) {
