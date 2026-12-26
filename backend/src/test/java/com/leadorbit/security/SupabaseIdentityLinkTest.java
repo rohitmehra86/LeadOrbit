@@ -1,6 +1,7 @@
 package com.leadorbit.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.leadorbit.store.UserStore;
@@ -8,9 +9,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest
 @ActiveProfiles("local")
@@ -60,5 +63,49 @@ class SupabaseIdentityLinkTest {
             "New User");
     assertEquals(created.id(), again.id());
     assertEquals(authUserId, users.authUserId(created.id()).orElseThrow());
+  }
+
+  @Test
+  void refusesAutoLinkingUnverifiedOAuthEmailToExistingPasswordAccount() {
+    String email = "unverified-" + System.nanoTime() + "@example.com";
+    var existing = users.create(email, encoder.encode("password123"), "Password Owner");
+
+    ResponseStatusException ex =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                identity.linkOrCreate(
+                    new SupabaseAuthClient.AuthUser(
+                        UUID.randomUUID().toString(),
+                        email,
+                        "Attacker",
+                        "",
+                        false,
+                        false,
+                        "aal1"),
+                    null));
+    assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+    assertTrue(users.authUserId(existing.id()).isEmpty());
+  }
+
+  @Test
+  void refusesHijackingEmailAlreadyLinkedToDifferentAuthIdentity() {
+    String email = "conflict-" + System.nanoTime() + "@example.com";
+    var existing = users.create(email, encoder.encode("password123"), "Owner");
+    String firstAuthId = UUID.randomUUID().toString();
+    identity.linkOrCreate(
+        new SupabaseAuthClient.AuthUser(firstAuthId, email, "Owner", "", true, false, "aal1"),
+        null);
+
+    ResponseStatusException ex =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                identity.linkOrCreate(
+                    new SupabaseAuthClient.AuthUser(
+                        UUID.randomUUID().toString(), email, "Other", "", true, false, "aal1"),
+                    null));
+    assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    assertEquals(firstAuthId, users.authUserId(existing.id()).orElseThrow());
   }
 }

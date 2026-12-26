@@ -83,13 +83,14 @@ function ResetForm() {
       {error ? <ErrorBanner message={error} /> : null}
       <form onSubmit={onSubmit} className="space-y-4" noValidate>
         <div>
-          <label className="label" htmlFor="reset-password">
+          <label className="sr-only" htmlFor="reset-password">
             New password
           </label>
           <PasswordInput
             id="reset-password"
             name="password"
-            placeholder="Minimum 8 characters"
+            leadingIcon
+            placeholder="New password (min. 8 characters)"
             minLength={8}
             required
             autoComplete="new-password"
@@ -98,7 +99,7 @@ function ResetForm() {
           />
           <PasswordStrengthMeter password={password} />
         </div>
-        <button className="btn-signal h-11 w-full" disabled={busy}>
+        <button className="btn-signal h-11 w-full text-sm font-semibold" disabled={busy}>
           {busy ? "Updating password…" : "Update password"}
         </button>
       </form>

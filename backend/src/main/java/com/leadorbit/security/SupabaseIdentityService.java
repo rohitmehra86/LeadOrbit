@@ -65,12 +65,22 @@ public class SupabaseIdentityService {
   }
 
   public UserStore.User linkOrCreate(SupabaseAuthClient.AuthUser authUser, String fullName) {
+    if (!authUser.emailConfirmed()) {
+      throw new ResponseStatusException(
+          HttpStatus.FORBIDDEN, "Verify your email address before signing in");
+    }
     Optional<UserStore.User> byAuth = users.findByAuthUserId(authUser.id());
     if (byAuth.isPresent()) {
       return byAuth.get();
     }
     Optional<UserStore.User> byEmail = users.findByEmail(authUser.email());
     if (byEmail.isPresent()) {
+      Optional<String> existingAuthId = users.authUserId(byEmail.get().id());
+      if (existingAuthId.isPresent() && !existingAuthId.get().equals(authUser.id())) {
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT,
+            "This email is already linked to another sign-in identity");
+      }
       users.linkAuthUser(byEmail.get().id(), authUser.id());
       return byEmail.get();
     }

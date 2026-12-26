@@ -282,10 +282,13 @@ public class AuthController {
         "google",
         supabase
             ? supabaseAuth.googleEnabled()
-            : (googleClientId != null
-                && !googleClientId.isBlank()
-                && googleClientSecret != null
-                && !googleClientSecret.isBlank()));
+            : (supabaseAuth.googleEnabled()
+                || (googleClientId != null
+                    && !googleClientId.isBlank()
+                    && googleClientSecret != null
+                    && !googleClientSecret.isBlank())));
+    out.put("facebook", supabaseAuth.facebookEnabled());
+    out.put("sso", supabaseAuth.ssoEnabled());
     out.put("mfa", true);
     out.put("supabaseAdmin", supabaseAuth.adminConfigured());
     if (supabase) {
@@ -304,7 +307,7 @@ public class AuthController {
     return Map.of("ok", true);
   }
 
-  @PostMapping("/api/v1/auth/session")
+  @PostMapping({"/api/v1/auth/session", "/api/v1/auth/supabase/link-session"})
   public Map<String, Object> linkSession(
       HttpServletRequest request,
       HttpServletResponse response,

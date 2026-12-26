@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Mail, User } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ErrorBanner } from "@/components/ui";
@@ -87,7 +87,7 @@ function AcceptForm() {
           token: string;
           user: { id: string; email: string; fullName: string };
           organizations: { orgId: string; orgName: string; role: string }[];
-        }>("/api/v1/auth/session", {
+        }>("/api/v1/auth/supabase/link-session", {
           method: "POST",
           token: accessToken,
           body: {},
@@ -128,11 +128,11 @@ function AcceptForm() {
 
   return (
     <AuthLayout
-      title="Accept organization invite"
-      subtitle="Join your team workspace using the email address that received this invitation."
+      title="Accept invitation"
+      subtitle="Join your team workspace with the email address that received this invite."
       footer={
         <>
-          Already have a LeadOrbit account?{" "}
+          Already have an account?{" "}
           <Link href={signInUrl} className="font-semibold text-electric hover:text-electric-dim">
             Sign in to accept
           </Link>
@@ -140,7 +140,7 @@ function AcceptForm() {
       }
     >
       {user ? (
-        <div className="mb-4 rounded-lg border border-electric/20 bg-electric-soft px-3.5 py-2.5 text-xs text-ink">
+        <div className="mb-4 rounded-lg border border-electric/20 bg-electric-soft px-3.5 py-2.5 text-center text-xs text-ink">
           Signed in as <span className="font-semibold">{user.email}</span>
         </div>
       ) : null}
@@ -155,55 +155,61 @@ function AcceptForm() {
         </div>
       ) : null}
 
-      <form onSubmit={onSubmit} className="space-y-4">
+      <form onSubmit={onSubmit} className="space-y-3.5">
         <div>
-          <label className="label" htmlFor="inviteEmail">
+          <label className="sr-only" htmlFor="inviteEmail">
             Invited email
           </label>
-          <input
-            id="inviteEmail"
-            className="field"
-            name="email"
-            type="email"
-            placeholder="name@company.com"
-            required
-            defaultValue={user?.email || ""}
-          />
+          <div className="relative">
+            <Mail
+              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-mute"
+              aria-hidden
+            />
+            <input
+              id="inviteEmail"
+              className="field h-11 pl-10"
+              name="email"
+              type="email"
+              placeholder="Invited email"
+              required
+              defaultValue={user?.email || ""}
+            />
+          </div>
         </div>
         <div>
-          <label className="label" htmlFor="inviteName">
+          <label className="sr-only" htmlFor="inviteName">
             Full name (new accounts)
           </label>
-          <input
-            id="inviteName"
-            className="field"
-            name="fullName"
-            placeholder="Your full name"
-            minLength={2}
-            defaultValue={user?.fullName || ""}
-          />
+          <div className="relative">
+            <User
+              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-mute"
+              aria-hidden
+            />
+            <input
+              id="inviteName"
+              className="field h-11 pl-10"
+              name="fullName"
+              placeholder="Full name (new accounts)"
+              minLength={2}
+              defaultValue={user?.fullName || ""}
+            />
+          </div>
         </div>
         <div>
-          <label className="label" htmlFor="invitePassword">
+          <label className="sr-only" htmlFor="invitePassword">
             Password (new accounts only)
           </label>
           <PasswordInput
             id="invitePassword"
             name="password"
-            placeholder="Minimum 8 characters"
+            leadingIcon
+            placeholder="Password (new accounts only)"
             minLength={8}
             autoComplete="new-password"
           />
         </div>
-        <button className="btn-signal h-11 w-full" disabled={busy || !inviteToken}>
-          {busy ? (
-            "Joining workspace…"
-          ) : (
-            <>
-              Join organization
-              <ArrowRight className="size-4" aria-hidden />
-            </>
-          )}
+        <button className="btn-signal h-11 w-full text-sm font-semibold" disabled={busy || !inviteToken}>
+          {busy ? "Joining workspace…" : "Join organization"}
         </button>
       </form>
     </AuthLayout>

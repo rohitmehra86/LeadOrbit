@@ -10,10 +10,12 @@ const authState = {
   workspacePath: "/app/org-1/dashboard",
   mfaEnrollmentRequired: false,
   orgId: "org-1" as string | null,
+  login: vi.fn(),
 };
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: replaceMock, push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -25,6 +27,8 @@ import {
   resolveAuthenticatedDestination,
 } from "./RedirectIfAuthenticated";
 import { RequireAuth } from "../RequireAuth";
+import { OAuthButtons } from "./OAuthButtons";
+import { LoginForm } from "./LoginForm";
 
 describe("resolveAuthenticatedDestination", () => {
   it("routes authenticated users to their active org dashboard by default", () => {
@@ -159,7 +163,7 @@ describe("RequireAuth — protects /app/** routes", () => {
 
   it("renders protected workspace content when authenticated via HttpOnly cookie or token", () => {
     authState.authenticated = true;
-    authState.token = null; // HttpOnly cookie-only session
+    authState.token = null;
     const html = renderToStaticMarkup(
       React.createElement(
         RequireAuth,
@@ -168,5 +172,69 @@ describe("RequireAuth — protects /app/** routes", () => {
       ),
     );
     expect(html).toContain("Private Org Team");
+  });
+});
+
+describe("OAuthButtons & minimal centered LoginForm", () => {
+  beforeEach(() => {
+    authState.token = null;
+    authState.authenticated = false;
+    authState.loading = false;
+  });
+
+  it("renders nothing when all OAuth/SSO providers are disabled", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(OAuthButtons, {
+        providers: { facebook: false, google: false, sso: false },
+        busyProvider: null,
+        onFacebook: vi.fn(),
+        onGoogle: vi.fn(),
+        onSso: vi.fn(),
+      }),
+    );
+    expect(html).toBe("");
+  });
+
+  it("renders Facebook, Google, and SSO buttons in a 3-column horizontal row when all are enabled", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(OAuthButtons, {
+        providers: { facebook: true, google: true, sso: true },
+        busyProvider: null,
+        onFacebook: vi.fn(),
+        onGoogle: vi.fn(),
+        onSso: vi.fn(),
+      }),
+    );
+    expect(html).toContain("grid-cols-3");
+    expect(html).toContain("Facebook");
+    expect(html).toContain("Google");
+    expect(html).toContain("SSO");
+  });
+
+  it("renders centered minimal LoginForm with all three provider buttons, inputs, forgot-password, and signup link", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LoginForm, {
+        initialProviders: { facebook: true, google: true, sso: true },
+      }),
+    );
+    expect(html).toContain("Sign in to your account");
+    expect(html).toContain("Facebook");
+    expect(html).toContain("Google");
+    expect(html).toContain("SSO");
+    expect(html).toContain("Enter your email");
+    expect(html).toContain("Forgot your password?");
+    expect(html).toContain("Create an account");
+  });
+
+  it("omits provider row and divider on LoginForm when providers are disabled", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LoginForm, {
+        initialProviders: { facebook: false, google: false, sso: false },
+      }),
+    );
+    expect(html).toContain("Sign in to your account");
+    expect(html).not.toContain("Facebook");
+    expect(html).not.toContain("Google");
+    expect(html).not.toContain("SSO");
   });
 });

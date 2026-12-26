@@ -119,9 +119,12 @@ class SessionAndSecurityHardeningTest {
     // Missing Sec-Fetch-Site (API clients / curl) passes
     mvc.perform(post("/api/v1/auth/logout")).andExpect(status().isOk());
 
-    // GET requests with cross-site are not blocked by write-protection filter
+    // GET requests with cross-site are not blocked by write-protection filter and default OAuth/SSO flags to false
     mvc.perform(get("/api/v1/auth/providers").header("Sec-Fetch-Site", "cross-site"))
-        .andExpect(status().isOk());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.google").value(false))
+        .andExpect(jsonPath("$.facebook").value(false))
+        .andExpect(jsonPath("$.sso").value(false));
 
     // External webhook endpoints are exempt from Sec-Fetch-Site write blocking
     mvc.perform(

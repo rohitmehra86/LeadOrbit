@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Mail } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { ErrorBanner } from "@/components/ui";
 import { AuthLayout } from "@/components/auth/AuthLayout";
@@ -21,7 +21,7 @@ export default function ForgotPasswordPage() {
     const fd = new FormData(e.currentTarget);
     const email = String(fd.get("email") || "").trim();
     if (!email || !email.includes("@")) {
-      setError("Enter a valid work email address.");
+      setError("Enter a valid email address.");
       return;
     }
     setBusy(true);
@@ -45,7 +45,7 @@ export default function ForgotPasswordPage() {
       );
       setResult(res);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Request failed");
+      setError(err instanceof ApiError ? err.message : "Request failed.");
     } finally {
       setBusy(false);
     }
@@ -55,7 +55,7 @@ export default function ForgotPasswordPage() {
     <RedirectIfAuthenticated>
       <AuthLayout
         title="Reset your password"
-        subtitle="Enter your work email and we'll send a reset link if an account exists."
+        subtitle="Enter your email and we'll send a reset link if an account exists."
         footer={
           <Link href="/login" className="font-semibold text-electric hover:text-electric-dim">
             Back to sign in
@@ -87,20 +87,27 @@ export default function ForgotPasswordPage() {
         ) : null}
         <form onSubmit={onSubmit} className="space-y-4" noValidate>
           <div>
-            <label className="label" htmlFor="forgot-email">
-              Work email
+            <label className="sr-only" htmlFor="forgot-email">
+              Email address
             </label>
-            <input
-              id="forgot-email"
-              className="field"
-              name="email"
-              type="email"
-              placeholder="name@company.com"
-              required
-              autoComplete="email"
-            />
+            <div className="relative">
+              <Mail
+                className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-mute"
+                aria-hidden
+              />
+              <input
+                id="forgot-email"
+                className="field h-11 pl-10"
+                name="email"
+                type="email"
+                placeholder="Enter your email"
+                required
+                autoComplete="email"
+                autoFocus
+              />
+            </div>
           </div>
-          <button className="btn-signal h-11 w-full" disabled={busy}>
+          <button className="btn-signal h-11 w-full text-sm font-semibold" disabled={busy}>
             {busy ? "Sending link…" : "Send reset link"}
           </button>
         </form>

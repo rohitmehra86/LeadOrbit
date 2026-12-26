@@ -45,20 +45,27 @@ public class SupabaseAuthClient {
   private final String url;
   private final String anonKey;
   private final String serviceRoleKey;
+  private final boolean googleFlag;
+  private final boolean facebookFlag;
+  private final boolean ssoFlag;
   private final ObjectMapper mapper;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
-  private volatile boolean googleEnabled;
-  private volatile long googleCheckedAt;
 
   public SupabaseAuthClient(
       @Value("${leadorbit.supabase.url:}") String url,
       @Value("${leadorbit.supabase.anon-key:}") String anonKey,
       @Value("${leadorbit.supabase.service-role-key:}") String serviceRoleKey,
+      @Value("${leadorbit.supabase.google-enabled:false}") boolean googleFlag,
+      @Value("${leadorbit.supabase.facebook-enabled:false}") boolean facebookFlag,
+      @Value("${leadorbit.supabase.sso-enabled:false}") boolean ssoFlag,
       ObjectMapper mapper) {
     this.url = url == null ? "" : url.replaceAll("/$", "");
     this.anonKey = anonKey == null ? "" : anonKey.trim();
     this.serviceRoleKey = serviceRoleKey == null ? "" : serviceRoleKey.trim();
+    this.googleFlag = googleFlag;
+    this.facebookFlag = facebookFlag;
+    this.ssoFlag = ssoFlag;
     this.mapper = mapper;
   }
 
@@ -71,32 +78,15 @@ public class SupabaseAuthClient {
   }
 
   public boolean googleEnabled() {
-    if (!configured()) {
-      return false;
-    }
-    long now = System.currentTimeMillis();
-    if (googleCheckedAt > 0 && now - googleCheckedAt < 60_000L) {
-      return googleEnabled;
-    }
-    boolean enabled = false;
-    try {
-      HttpResponse<String> response =
-          http.send(
-              HttpRequest.newBuilder(URI.create(url + "/auth/v1/settings"))
-                  .timeout(Duration.ofSeconds(8))
-                  .header("apikey", anonKey)
-                  .GET()
-                  .build(),
-              HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() == 200) {
-        enabled = mapper.readTree(response.body()).path("external").path("google").asBoolean(false);
-      }
-    } catch (Exception ignored) {
-      enabled = false;
-    }
-    googleEnabled = enabled;
-    googleCheckedAt = now;
-    return enabled;
+    return googleFlag;
+  }
+
+  public boolean facebookEnabled() {
+    return facebookFlag;
+  }
+
+  public boolean ssoEnabled() {
+    return ssoFlag;
   }
 
   public String url() {
@@ -130,12 +120,16 @@ public class SupabaseAuthClient {
       if (id.isBlank() || email.isBlank()) {
         return Optional.empty();
       }
-      String name = body.path("user_metadata").path("full_name").asText("");
+      JsonNode meta = body.path("user_metadata");
+      String name = meta.path("full_name").asText("");
       if (name.isBlank()) {
-        name = body.path("user_metadata").path("name").asText(email);
+        name = meta.path("name").asText(email);
       }
-      String organizationName = body.path("user_metadata").path("organization_name").asText("");
-      boolean confirmed = !body.path("email_confirmed_at").asText("").isBlank();
+      String organizationName = meta.path("organization_name").asText("");
+      boolean emailConfirmedAtPresent = !body.path("email_confirmed_at").asText("").isBlank();
+      boolean explicitUnverifiedMeta =
+          meta.has("email_verified") && !meta.path("email_verified").asBoolean(true);
+      boolean confirmed = emailConfirmedAtPresent && !explicitUnverifiedMeta;
       String aal = jwtClaim(accessToken, "aal");
       boolean verifiedFactor = false;
       for (JsonNode factor : body.path("factors")) {
