@@ -84,6 +84,9 @@ public class OrgAccessService {
     if ("legacy-local".equals(user.id())) {
       return OrgRole.OWNER;
     }
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     String role =
         users
             .roleInOrg(orgId, user.id())
