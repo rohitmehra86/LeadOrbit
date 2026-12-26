@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { api, ApiError, apiBase } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { ErrorBanner, LoadingBlock, PageHeader } from "@/components/ui";
@@ -18,12 +18,14 @@ type OrganizationProfile = {
 
 export default function SettingsPage() {
   const { orgId } = useParams<{ orgId: string }>();
-  const { token, user } = useAuth();
+  const { token, user, organizations, setOrgId, logout } = useAuth();
+  const router = useRouter();
   const [settings, setSettings] = useState<Record<string, unknown> | null>(null);
   const [profile, setProfile] = useState<OrganizationProfile | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -62,6 +64,33 @@ export default function SettingsPage() {
       setError(e instanceof ApiError ? e.message : "Could not update organization profile");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function deleteOrganization(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!token) return;
+    setDeleting(true);
+    setError("");
+    const fd = new FormData(e.currentTarget);
+    try {
+      await api(`/api/v1/orgs/${orgId}`, {
+        method: "DELETE",
+        token,
+        body: { confirmation: String(fd.get("confirmation")) },
+      });
+      const next = organizations.find((org) => org.orgId !== orgId);
+      if (next) {
+        setOrgId(next.orgId);
+        router.push(`/app/${next.orgId}/dashboard`);
+      } else {
+        logout();
+        router.push("/login");
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not delete organization");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -122,6 +151,21 @@ export default function SettingsPage() {
             <p><span className="label">Your role</span>{String(settings.role)}</p>
             <p><span className="label">API base</span><code className="text-xs">{apiBase()}</code></p>
           </div>
+          {String(settings.role).toLowerCase() === "owner" ? (
+            <div className="panel space-y-3 p-5 lg:col-span-2">
+              <h2 className="font-display text-xl font-semibold">Danger zone</h2>
+              <p className="text-sm text-ink-mute">
+                Deleting this organization hides it from members and prevents further access. Its campaigns, leads and billing history are retained; this action does not permanently erase business data.
+              </p>
+              <form onSubmit={deleteOrganization} className="flex flex-col gap-3 md:flex-row md:items-end">
+                <div className="flex-1">
+                  <label className="label" htmlFor="deleteOrgConfirmation">Type {profile.name} to confirm</label>
+                  <input id="deleteOrgConfirmation" className="field" name="confirmation" required />
+                </div>
+                <button className="btn-ghost" disabled={deleting}>{deleting ? "Deleting…" : "Delete organization"}</button>
+              </form>
+            </div>
+          ) : null}
           <div className="panel space-y-3 p-5">
             <h2 className="font-display text-xl font-semibold">Shortcuts</h2>
             <Link className="btn-ghost w-full" href={`/app/${orgId}/settings/ai`}>AI Providers (BYOK)</Link>
