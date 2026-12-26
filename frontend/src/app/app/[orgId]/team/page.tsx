@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { Check, Copy } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { EmptyState, ErrorBanner, LoadingBlock, PageHeader } from "@/components/ui";
@@ -23,6 +24,7 @@ type Invitation = {
   expiresAt: string;
   createdAt: string;
 };
+type ShareLink = { email: string; acceptUrl: string };
 
 export default function TeamPage() {
   const { orgId } = useParams<{ orgId: string }>();
@@ -31,6 +33,8 @@ export default function TeamPage() {
   const [invitations, setInvitations] = useState<Invitation[] | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
+  const [copiedUrl, setCopiedUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionId, setActionId] = useState("");
 
@@ -51,11 +55,22 @@ export default function TeamPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orgId, token]);
 
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(url);
+      window.setTimeout(() => setCopiedUrl((cur) => (cur === url ? "" : cur)), 2000);
+    } catch {
+      setError("Could not copy link automatically. Please copy it manually.");
+    }
+  }
+
   async function invite(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     setError("");
     setNotice("");
+    setShareLinks([]);
     const form = e.currentTarget;
     const fd = new FormData(form);
     try {
@@ -73,14 +88,17 @@ export default function TeamPage() {
         body: { emails, role: String(fd.get("role")) },
       });
       form.reset();
-      const undelivered = result.items.filter((item) => item.status === "pending" && !item.delivered);
+      const undelivered = result.items.filter(
+        (item): item is { email: string; status: string; acceptUrl: string } =>
+          item.status === "pending" && !item.delivered && Boolean(item.acceptUrl),
+      );
       const skipped = result.items.filter((item) => item.status !== "pending");
       const details = [
         `Invitations created: ${result.invitedCount} of ${emails.length}.`,
         ...skipped.map((item) => `${item.email}: ${item.reason || item.status}`),
-        ...undelivered.map((item) => `${item.email} — share link: ${item.acceptUrl}`),
       ];
       setNotice(details.join(" "));
+      setShareLinks(undelivered.map((u) => ({ email: u.email, acceptUrl: u.acceptUrl })));
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Invitation failed");
@@ -89,22 +107,24 @@ export default function TeamPage() {
     }
   }
 
-  async function resend(invitationId: string) {
+  async function resend(invitationId: string, email: string) {
     setActionId(invitationId);
     setError("");
     setNotice("");
+    setShareLinks([]);
     try {
       const result = await api<{ delivered?: boolean; acceptUrl?: string }>(
         `/api/v1/orgs/${orgId}/invitations/${invitationId}/resend`,
         { method: "POST", token, body: {} },
       );
-      setNotice(
-        result.delivered
-          ? "Invitation resent."
-          : result.acceptUrl
-            ? `Invitation renewed. Email is not configured; share this link securely: ${result.acceptUrl}`
-            : "Invitation renewed.",
-      );
+      if (result.delivered) {
+        setNotice("Invitation resent.");
+      } else if (result.acceptUrl) {
+        setNotice("Invitation renewed. Email delivery is not configured — share the secure link below.");
+        setShareLinks([{ email, acceptUrl: result.acceptUrl }]);
+      } else {
+        setNotice("Invitation renewed.");
+      }
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not resend invitation");
@@ -132,22 +152,74 @@ export default function TeamPage() {
   }
 
   return (
-    <div>
+    <div className="min-w-0 max-w-full">
       <PageHeader
         title="Members and teams"
         subtitle="Invite people to your organization, assign their role, and organize members into teams."
       />
       {error ? <ErrorBanner message={error} /> : null}
-      {notice ? <p className="mb-4 rounded-lg border border-electric/20 bg-electric-soft px-4 py-3 text-sm">{notice}</p> : null}
-
-      <form onSubmit={invite} className="panel mb-6 grid gap-3 p-5 md:grid-cols-[1fr_220px_auto]">
-        <div>
-          <label className="label">Email addresses</label>
-          <textarea className="field min-h-24" name="emails" required placeholder="person1@company.com, person2@company.com" />
+      {notice ? (
+        <div
+          role="status"
+          className="mb-4 rounded-lg border border-electric/20 bg-electric-soft px-4 py-3 text-sm text-ink"
+        >
+          <p>{notice}</p>
+          {shareLinks.length > 0 ? (
+            <ul className="mt-2.5 space-y-2">
+              {shareLinks.map((link) => (
+                <li
+                  key={link.email}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-line bg-white px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-graphite">{link.email}</p>
+                    <p className="break-all font-mono text-[11px] text-slate-mute">{link.acceptUrl}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost h-8 shrink-0 px-2.5 text-xs"
+                    onClick={() => void copyLink(link.acceptUrl)}
+                  >
+                    {copiedUrl === link.acceptUrl ? (
+                      <>
+                        <Check className="size-3.5 text-success" aria-hidden />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="size-3.5" aria-hidden />
+                        Copy link
+                      </>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
-        <div>
-          <label className="label">Organization role</label>
-          <select className="field" name="role" defaultValue="sales_executive">
+      ) : null}
+
+      <form
+        onSubmit={invite}
+        className="panel mb-6 grid min-w-0 grid-cols-1 gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_210px_auto]"
+      >
+        <div className="min-w-0">
+          <label className="label" htmlFor="invite-emails">
+            Email addresses
+          </label>
+          <textarea
+            id="invite-emails"
+            className="field min-h-24"
+            name="emails"
+            required
+            placeholder="person1@company.com, person2@company.com"
+          />
+        </div>
+        <div className="min-w-0">
+          <label className="label" htmlFor="invite-role">
+            Organization role
+          </label>
+          <select id="invite-role" className="field" name="role" defaultValue="sales_executive">
             <option value="sales_executive">Sales Executive / Member</option>
             <option value="marketing_manager">Marketing Manager</option>
             <option value="sales_manager">Sales Manager</option>
@@ -156,18 +228,22 @@ export default function TeamPage() {
             <option value="organization_admin">Admin</option>
           </select>
         </div>
-        <div className="flex items-end">
-          <button className="btn-primary" disabled={busy}>{busy ? "Sending…" : "Send invitation"}</button>
+        <div className="flex min-w-0 items-end">
+          <button className="btn-primary w-full whitespace-nowrap lg:w-auto" disabled={busy}>
+            {busy ? "Sending…" : "Send invitation"}
+          </button>
         </div>
-        <p className="text-xs text-ink-mute md:col-span-3">
+        <p className="text-xs text-ink-mute lg:col-span-3">
           Enter one or more emails separated by commas, spaces or new lines. Existing LeadOrbit users accept with their current account; new users create an account with the invited email.
         </p>
-        <div className="md:col-span-3">
-          <Link className="btn-ghost" href={`/app/${orgId}/settings/teams`}>Manage teams and team members</Link>
+        <div className="lg:col-span-3">
+          <Link className="btn-ghost" href={`/app/${orgId}/settings/teams`}>
+            Manage teams and team members
+          </Link>
         </div>
       </form>
 
-      <section className="mb-6">
+      <section className="mb-6 min-w-0">
         <h2 className="mb-3 text-lg font-semibold">Organization members</h2>
         {items === null ? (
           <LoadingBlock />
@@ -177,12 +253,15 @@ export default function TeamPage() {
           <div className="panel overflow-hidden">
             <ul className="divide-y divide-ink/10">
               {items.map((m) => (
-                <li key={m.id} className="flex items-center justify-between px-5 py-4">
-                  <div>
-                    <p className="font-medium">{m.fullName}</p>
-                    <p className="text-sm text-ink-mute">{m.email}</p>
+                <li
+                  key={m.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-ink">{m.fullName}</p>
+                    <p className="truncate text-sm text-ink-mute">{m.email}</p>
                   </div>
-                  <span className="rounded-full bg-mist px-3 py-1 text-xs font-semibold uppercase tracking-wide">
+                  <span className="shrink-0 whitespace-nowrap rounded-full border border-slate-line bg-mist px-3 py-1 text-xs font-semibold uppercase tracking-wide text-ink">
                     {m.roleName || m.role || "Member"}
                   </span>
                 </li>
@@ -192,7 +271,7 @@ export default function TeamPage() {
         )}
       </section>
 
-      <section>
+      <section className="min-w-0">
         <h2 className="mb-3 text-lg font-semibold">Invitations</h2>
         {invitations === null ? (
           <LoadingBlock />
@@ -202,20 +281,34 @@ export default function TeamPage() {
           <div className="panel overflow-hidden">
             <ul className="divide-y divide-ink/10">
               {invitations.map((item) => (
-                <li key={item.id} className="flex flex-col gap-3 px-5 py-4 md:flex-row md:items-center md:justify-between">
-                  <div className="min-w-0">
+                <li
+                  key={item.id}
+                  className="flex flex-col gap-3 px-5 py-4 md:flex-row md:items-center md:justify-between"
+                >
+                  <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{item.email}</p>
                     <p className="text-xs text-ink-mute">
-                      {item.role.replaceAll("_", " ")} · {item.status} · expires {new Date(item.expiresAt).toLocaleDateString()}
+                      {item.role.replaceAll("_", " ")} · {item.status} · expires{" "}
+                      {new Date(item.expiresAt).toLocaleDateString()}
                     </p>
                   </div>
                   {item.status === "pending" || item.status === "expired" ? (
-                    <div className="flex shrink-0 gap-2">
-                      <button type="button" className="btn-ghost" disabled={Boolean(actionId)} onClick={() => void resend(item.id)}>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={Boolean(actionId)}
+                        onClick={() => void resend(item.id, item.email)}
+                      >
                         {actionId === item.id ? "Working…" : "Resend"}
                       </button>
                       {item.status === "pending" ? (
-                        <button type="button" className="btn-ghost" disabled={Boolean(actionId)} onClick={() => void revoke(item.id)}>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          disabled={Boolean(actionId)}
+                          onClick={() => void revoke(item.id)}
+                        >
                           Revoke
                         </button>
                       ) : null}

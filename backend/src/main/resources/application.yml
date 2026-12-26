@@ -95,6 +95,9 @@ leadorbit:
     storage-bucket: ${SUPABASE_STORAGE_BUCKET:leadorbit-media}
     project-ref: ${SUPABASE_PROJECT_REF:}
     prefer-signed-urls: ${LEADORBIT_SUPABASE_PREFER_SIGNED_URLS:true}
+    google-enabled: ${SUPABASE_GOOGLE_ENABLED:false}
+    facebook-enabled: ${SUPABASE_FACEBOOK_ENABLED:false}
+    sso-enabled: ${SUPABASE_SSO_ENABLED:false}
   media:
     # Max ad video size. Keep ≤ the leadorbit-media bucket file_size_limit and the Supabase
     # plan cap (Free: 50 MB; Pro allows more — raise the bucket limit too).

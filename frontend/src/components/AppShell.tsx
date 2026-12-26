@@ -283,9 +283,9 @@ export function AppShell({
                 </p>
                 <button
                   className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 px-2 py-1.5 text-xs font-medium text-white/80 hover:bg-white/5"
-                  onClick={() => {
-                    logout();
-                    router.push("/login");
+                  onClick={async () => {
+                    await logout();
+                    router.replace("/login");
                   }}
                 >
                   <LogOut size={13} /> Sign out
@@ -294,9 +294,9 @@ export function AppShell({
             ) : (
               <button
                 className="mx-auto flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 text-white/70 hover:bg-white/5"
-                onClick={() => {
-                  logout();
-                  router.push("/login");
+                onClick={async () => {
+                  await logout();
+                  router.replace("/login");
                 }}
                 aria-label="Sign out"
               >

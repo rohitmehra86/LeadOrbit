@@ -89,6 +89,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       method: options.method || "GET",
       headers,
       body,
+      credentials: "same-origin",
       cache: "no-store",
       signal: controller.signal,
     });

@@ -6,7 +6,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -17,19 +16,21 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
   private final JwtService jwt;
   private final SupabaseIdentityService supabaseIdentity;
+  private final AuthCookieService authCookies;
 
-  public JwtAuthFilter(JwtService jwt, SupabaseIdentityService supabaseIdentity) {
+  public JwtAuthFilter(
+      JwtService jwt, SupabaseIdentityService supabaseIdentity, AuthCookieService authCookies) {
     this.jwt = jwt;
     this.supabaseIdentity = supabaseIdentity;
+    this.authCookies = authCookies;
   }
 
   @Override
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
-    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-    if (header != null && header.startsWith("Bearer ")) {
-      String token = header.substring(7).trim();
+    String token = authCookies.extractToken(request);
+    if (token != null && !token.isBlank()) {
       try {
         Claims claims = jwt.parse(token);
         if (!jwt.isSessionActive(claims)) {

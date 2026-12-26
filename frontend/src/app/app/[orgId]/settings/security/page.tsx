@@ -249,7 +249,7 @@ export default function SecuritySettingsPage() {
     setOk("");
     try {
       await api("/api/v1/auth/sessions/revoke-all", { method: "POST", token });
-      logout();
+      await logout();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not revoke sessions");
     }
