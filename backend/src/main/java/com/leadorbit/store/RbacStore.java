@@ -390,13 +390,14 @@ public class RbacStore {
   public List<Map<String, Object>> listTeams(String orgId) {
     return jdbc.query(
         """
-        SELECT id, name, created_at FROM lo_teams
+        SELECT id, name, manager_user_id, created_at FROM lo_teams
         WHERE org_id = ? AND deleted_at IS NULL ORDER BY name
         """,
         (rs, i) -> {
           Map<String, Object> row = new LinkedHashMap<>();
           row.put("id", rs.getString("id"));
           row.put("name", rs.getString("name"));
+          row.put("managerUserId", rs.getString("manager_user_id"));
           row.put(
               "memberIds",
               jdbc.query(
@@ -412,6 +413,13 @@ public class RbacStore {
     String id = UUID.randomUUID().toString();
     jdbc.update("INSERT INTO lo_teams (id, org_id, name) VALUES (?, ?, ?)", id, orgId, name);
     return id;
+  }
+
+  public void setTeamManager(String orgId, String teamId, String managerUserId) {
+    jdbc.update("""
+      UPDATE lo_teams SET manager_user_id = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE org_id = ? AND id = ? AND deleted_at IS NULL
+      """, managerUserId, orgId, teamId);
   }
 
   public void renameTeam(String orgId, String teamId, String name) {
