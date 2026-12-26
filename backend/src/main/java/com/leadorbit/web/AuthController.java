@@ -4,6 +4,7 @@ import com.leadorbit.email.EmailService;
 import com.leadorbit.security.JwtService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.RbacBootstrap;
+import com.leadorbit.security.RoleTemplates;
 import com.leadorbit.security.TokenCrypto;
 import com.leadorbit.security.TotpService;
 import com.leadorbit.security.UserPrincipal;
@@ -754,7 +755,7 @@ public class AuthController {
       invitedRole = row.role();
     } else {
       // Backward compatibility for links issued before first-class invitation records existed.
-      var legacy = tokens.consume(body.token(), "invite")
+      var legacy = tokens.peek(body.token(), "invite")
           .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired invite"));
       orgId = legacy.orgId();
       invitedEmail = legacy.email();
@@ -810,15 +811,15 @@ public class AuthController {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "This account is already a member");
     }
 
-    if (invitation.isPresent()) {
-      var authToken = tokens.consume(body.token(), "invite")
-          .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation token is invalid or expired"));
-      if (!orgId.equals(authToken.orgId())
-          || !invitedEmail.equalsIgnoreCase(authToken.email())
-          || !invitedRole.equals(authToken.role())
-          || !invitations.markAcceptedByTokenHash(tokenHash)) {
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is invalid, expired, or already used");
-      }
+    var authToken = tokens.consume(body.token(), "invite")
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation token is invalid or expired"));
+    if (!orgId.equals(authToken.orgId())
+        || !invitedEmail.equalsIgnoreCase(authToken.email())
+        || !invitedRole.equals(authToken.role())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation token does not match this organization invitation");
+    }
+    if (invitation.isPresent() && !invitations.markAcceptedByTokenHash(tokenHash)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is invalid, expired, or already used");
     }
 
     String legacyRole = RoleTemplates.toLegacyRole(RoleTemplates.fromLegacyRole(invitedRole));
