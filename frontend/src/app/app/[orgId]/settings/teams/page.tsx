@@ -73,6 +73,40 @@ export default function TeamsSettingsPage() {
     }
   }
 
+  async function rename(team: Team, e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const name = String(new FormData(e.currentTarget).get("name") || "").trim();
+    if (name.length < 2) {
+      setError("Team name must contain at least 2 characters.");
+      return;
+    }
+    try {
+      await api(`/api/v1/orgs/${orgId}/teams/${team.id}`, {
+        method: "PUT",
+        token,
+        body: { name },
+      });
+      setNotice("Team renamed.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not rename team");
+    }
+  }
+
+  async function removeTeam(team: Team) {
+    if (!window.confirm(`Delete the team “${team.name}”? Members will remain in the organization.`)) return;
+    try {
+      await api(`/api/v1/orgs/${orgId}/teams/${team.id}`, {
+        method: "DELETE",
+        token,
+      });
+      setNotice("Team deleted. Organization members and their access were not removed.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not delete team");
+    }
+  }
+
   async function setManager(team: Team, managerUserId: string) {
     try {
       await api(`/api/v1/orgs/${orgId}/teams/${team.id}`, {
@@ -111,8 +145,19 @@ export default function TeamsSettingsPage() {
         <div className="space-y-4">
           {items.map((team) => (
             <div key={team.id} className="panel p-5">
-              <p className="font-medium">{team.name}</p>
-              <p className="mb-3 text-sm text-slate-mute">{team.memberIds.length} members</p>
+              <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+                <form onSubmit={(e) => void rename(team, e)} className="flex flex-1 gap-2">
+                  <label className="min-w-0 flex-1">
+                    <span className="label">Team name</span>
+                    <input className="field" name="name" defaultValue={team.name} required minLength={2} maxLength={128} />
+                  </label>
+                  <button className="btn-ghost self-end">Rename</button>
+                </form>
+                <div className="flex items-center justify-between gap-3 md:justify-end">
+                  <span className="text-sm text-slate-mute">{team.memberIds.length} members</span>
+                  <button type="button" className="btn-ghost" onClick={() => void removeTeam(team)}>Delete team</button>
+                </div>
+              </div>
               <div className="mb-4 max-w-md">
                 <label className="label" htmlFor={`manager-${team.id}`}>Team manager</label>
                 <select
