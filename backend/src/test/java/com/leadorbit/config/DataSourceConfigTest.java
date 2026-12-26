@@ -85,6 +85,36 @@ class DataSourceConfigTest {
   }
 
   @Test
+  void failsFastWhenSupabaseUrlOrPoolerUsernameMismatchesProjectRef() {
+    var stagingDb =
+        DataSourceConfig.normalize(
+            "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
+            "postgres.stagingref123",
+            "pw-123");
+    DataSourceConfig.validateTargetConsistency(
+        "https://stagingref123.supabase.co", "stagingref123", stagingDb);
+
+    // Mismatched SUPABASE_URL vs SUPABASE_PROJECT_REF
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            DataSourceConfig.validateTargetConsistency(
+                "https://otherref999.supabase.co", "stagingref123", stagingDb));
+
+    // Mismatched pooler DATABASE_USERNAME vs SUPABASE_PROJECT_REF (split-brain protection)
+    var wrongDb =
+        DataSourceConfig.normalize(
+            "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
+            "postgres.otherref999",
+            "pw-123");
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            DataSourceConfig.validateTargetConsistency(
+                "https://stagingref123.supabase.co", "stagingref123", wrongDb));
+  }
+
+  @Test
   void applicationYamlContainsNoHardcodedProductionSupabaseFallback() throws Exception {
     try (var in = getClass().getClassLoader().getResourceAsStream("application.yml")) {
       assertTrue(in != null, "application.yml must be on classpath");

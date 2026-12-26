@@ -28,6 +28,8 @@ public class DataSourceConfig {
       Pattern.compile(
           "(?:jdbc:)?postgresql://db\\.([a-z0-9]+)\\.supabase\\.co(?::\\d+)?(/[^?]*)?",
           Pattern.CASE_INSENSITIVE);
+  private static final Pattern SUPABASE_HOST_REF =
+      Pattern.compile("^([a-z0-9]+)\\.supabase\\.co$", Pattern.CASE_INSENSITIVE);
 
   @Bean
   DataSource dataSource(
@@ -38,6 +40,7 @@ public class DataSourceConfig {
       @Value("${leadorbit.supabase.project-ref:}") String supabaseProjectRef) {
     validateSupabaseEnvironment(supabaseUrl, supabaseProjectRef);
     Normalized n = normalize(rawUrl, username, password);
+    validateTargetConsistency(supabaseUrl, supabaseProjectRef, n);
     log.info(
         "Supabase JDBC host={} user={} passwordSet={}. Fix Render → Environment if JDBC fails.",
         hostOf(n.jdbcUrl()),
@@ -71,6 +74,34 @@ public class DataSourceConfig {
     if (supabaseProjectRef == null || supabaseProjectRef.isBlank()) {
       throw new IllegalStateException(
           "SUPABASE_PROJECT_REF is empty under the 'supabase' profile. Set SUPABASE_PROJECT_REF explicitly for this environment.");
+    }
+  }
+
+  static void validateTargetConsistency(
+      String supabaseUrl, String supabaseProjectRef, Normalized normalized) {
+    String ref = supabaseProjectRef.trim().toLowerCase();
+    try {
+      String host = URI.create(supabaseUrl.trim()).getHost();
+      if (host != null) {
+        Matcher m = SUPABASE_HOST_REF.matcher(host);
+        if (m.matches() && !m.group(1).equalsIgnoreCase(ref)) {
+          throw new IllegalStateException(
+              "SUPABASE_URL project ref does not match SUPABASE_PROJECT_REF. Refusing to boot with split-brain Supabase configuration.");
+        }
+      }
+    } catch (IllegalArgumentException e) {
+      throw new IllegalStateException("Invalid SUPABASE_URL: " + e.getMessage(), e);
+    }
+
+    if (normalized.jdbcUrl().contains("pooler.supabase.com")) {
+      int dot = normalized.username().indexOf('.');
+      if (dot > 0 && dot < normalized.username().length() - 1) {
+        String dbRef = normalized.username().substring(dot + 1).trim();
+        if (!dbRef.equalsIgnoreCase(ref)) {
+          throw new IllegalStateException(
+              "DATABASE_USERNAME project ref does not match SUPABASE_PROJECT_REF. Refusing to boot with split-brain database configuration.");
+        }
+      }
     }
   }
 
