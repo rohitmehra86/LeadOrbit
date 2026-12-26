@@ -10,6 +10,7 @@ import com.leadorbit.store.UserStore;
 import jakarta.validation.constraints.NotBlank;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,7 +39,7 @@ public class RbacApiController {
 
   public record MemberPatchRequest(String roleId, String status) {}
 
-  public record TeamWriteRequest(@NotBlank String name, List<String> memberIds) {}
+  public record TeamWriteRequest(@NotBlank String name, List<String> memberIds, String managerUserId) {}
 
   public record ApprovalDecisionRequest(@NotBlank String decision, String note) {}
 
@@ -307,10 +308,25 @@ public class RbacApiController {
   public Map<String, Object> createTeam(
       @PathVariable String orgId, @RequestBody TeamWriteRequest body) {
     var actor = authz.requirePermission(orgId, "teams.create");
-    String id = rbac.createTeam(orgId, body.name());
-    if (body.memberIds() != null) {
-      rbac.setTeamMembers(orgId, id, body.memberIds());
+    List<String> members = body.memberIds() == null
+        ? new ArrayList<>()
+        : new ArrayList<>(new LinkedHashSet<>(body.memberIds()));
+    String managerId = normalizeManager(body.managerUserId());
+    if (body.memberIds() != null && members.size() != body.memberIds().size()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Duplicate team members are not allowed");
     }
+    if (!members.isEmpty() || managerId != null) {
+      authz.requirePermission(orgId, "teams.assign_members");
+    }
+    if (managerId != null && !members.contains(managerId)) {
+      members.add(managerId);
+    }
+    validateTeamMembers(orgId, members);
+    String id = rbac.createTeam(orgId, body.name());
+    if (!members.isEmpty()) {
+      rbac.setTeamMembers(orgId, id, members);
+    }
+    rbac.setTeamManager(orgId, id, managerId);
     rbac.audit(orgId, actor.userId(), "teams.create", "team", id, body.name());
     authz.invalidateOrg(orgId);
     return Map.of("id", id);
@@ -322,14 +338,56 @@ public class RbacApiController {
       @PathVariable String teamId,
       @RequestBody TeamWriteRequest body) {
     var actor = authz.requirePermission(orgId, "teams.edit");
+    Map<String, Object> current = rbac.listTeams(orgId).stream()
+        .filter(team -> teamId.equals(team.get("id")))
+        .findFirst()
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team not found"));
     rbac.renameTeam(orgId, teamId, body.name());
-    if (body.memberIds() != null) {
+
+    if (body.memberIds() != null || body.managerUserId() != null) {
       authz.requirePermission(orgId, "teams.assign_members");
-      rbac.setTeamMembers(orgId, teamId, body.memberIds());
+      @SuppressWarnings("unchecked")
+      List<String> existingMembers = (List<String>) current.get("memberIds");
+      List<String> members = body.memberIds() == null
+          ? new ArrayList<>(existingMembers)
+          : new ArrayList<>(new LinkedHashSet<>(body.memberIds()));
+      if (body.memberIds() != null && members.size() != body.memberIds().size()) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Duplicate team members are not allowed");
+      }
+
+      String currentManager = (String) current.get("managerUserId");
+      String managerId = body.managerUserId() == null
+          ? currentManager
+          : normalizeManager(body.managerUserId());
+      if (managerId != null && !members.contains(managerId)) {
+        members.add(managerId);
+      }
+      // A removed team member cannot remain the team's manager.
+      if (managerId != null && body.managerUserId() == null
+          && body.memberIds() != null && !body.memberIds().contains(managerId)) {
+        managerId = null;
+      }
+      validateTeamMembers(orgId, members);
+      rbac.setTeamMembers(orgId, teamId, members);
+      rbac.setTeamManager(orgId, teamId, managerId);
     }
+
     rbac.audit(orgId, actor.userId(), "teams.edit", "team", teamId, body.name());
     authz.invalidateOrg(orgId);
     return Map.of("ok", true);
+  }
+
+  private String normalizeManager(String managerUserId) {
+    return managerUserId == null || managerUserId.isBlank() ? null : managerUserId.trim();
+  }
+
+  private void validateTeamMembers(String orgId, List<String> memberIds) {
+    for (String userId : memberIds) {
+      if (userId == null || userId.isBlank() || !users.isActiveMember(orgId, userId)) {
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST, "Team members must be active members of this organization");
+      }
+    }
   }
 
   @DeleteMapping("/api/v1/orgs/{orgId}/teams/{teamId}")
