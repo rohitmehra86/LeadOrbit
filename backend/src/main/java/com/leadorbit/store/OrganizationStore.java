@@ -41,10 +41,22 @@ public class OrganizationStore {
   }
 
   public boolean softDelete(String orgId, String actorId) {
-    return jdbc.update("""
+    int updated = jdbc.update("""
       UPDATE lo_orgs SET deleted_at = CURRENT_TIMESTAMP, deleted_by = ?
       WHERE id = ? AND deleted_at IS NULL
-      """, actorId, orgId) == 1;
+      """, actorId, orgId);
+    if (updated == 1) {
+      jdbc.update("""
+        UPDATE lo_org_invitations
+        SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ? AND status = 'pending'
+        """, orgId);
+      jdbc.update("""
+        UPDATE lo_auth_tokens SET consumed_at = CURRENT_TIMESTAMP
+        WHERE org_id = ? AND purpose = 'invite' AND consumed_at IS NULL
+        """, orgId);
+    }
+    return updated == 1;
   }
 
   public String slugify(String value) {
