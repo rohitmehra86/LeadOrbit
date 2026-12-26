@@ -28,6 +28,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -833,13 +835,25 @@ public class AuthController {
     users.audit(orgId, user.id(), "auth.invite_accepted", invitedEmail);
     if (invitation.isPresent()) {
       var acceptedInvitation = invitation.get();
-      users.findById(acceptedInvitation.inviterId()).ifPresent(inviter ->
-          email.send(
-              inviter.email(),
-              "Your LeadOrbit invitation was accepted",
-              "<p>" + invitedEmail + " accepted your invitation to organization <strong>"
-                  + orgId + "</strong>.</p>",
-              invitedEmail + " accepted your LeadOrbit organization invitation."));
+      users.findById(acceptedInvitation.inviterId()).ifPresent(inviter -> {
+        String inviterEmail = inviter.email();
+        Runnable notification = () -> email.send(
+            inviterEmail,
+            "Your LeadOrbit invitation was accepted",
+            "<p>" + invitedEmail + " accepted your invitation to organization <strong>"
+                + orgId + "</strong>.</p>",
+            invitedEmail + " accepted your LeadOrbit organization invitation.");
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+          TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              notification.run();
+            }
+          });
+        } else {
+          notification.run();
+        }
+      });
     }
     String jwtToken = jwt.issue(user.id(), user.email(), user.fullName());
     return Map.of(
