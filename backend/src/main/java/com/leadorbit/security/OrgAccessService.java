@@ -37,6 +37,15 @@ public class OrgAccessService {
     throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
   }
 
+  /** Always requires a real authenticated principal — never falls back to legacy-local. */
+  public UserPrincipal requireAuthenticatedUser() {
+    Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+    if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal) {
+      return principal;
+    }
+    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+  }
+
   public String requireMembership(String orgId) {
     return requireOrgAccess(orgId).userId();
   }

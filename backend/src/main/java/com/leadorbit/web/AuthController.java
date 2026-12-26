@@ -1,6 +1,7 @@
 package com.leadorbit.web;
 
 import com.leadorbit.email.EmailService;
+import com.leadorbit.security.AuthCookieService;
 import com.leadorbit.security.JwtService;
 import com.leadorbit.security.OrgAccessService;
 import com.leadorbit.security.RbacBootstrap;
@@ -16,6 +17,7 @@ import com.leadorbit.store.OrganizationStore;
 import com.leadorbit.store.UserStore;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -86,6 +88,7 @@ public class AuthController {
   private final com.leadorbit.security.SupabaseIdentityService supabaseIdentity;
   private final com.leadorbit.security.RecoveryCodeService recoveryCodes;
   private final com.leadorbit.security.MfaPolicyService mfaPolicy;
+  private final AuthCookieService authCookies;
   private final String frontendUrl;
   private final String googleClientId;
   private final String googleClientSecret;
@@ -110,6 +113,7 @@ public class AuthController {
       com.leadorbit.security.SupabaseIdentityService supabaseIdentity,
       com.leadorbit.security.RecoveryCodeService recoveryCodes,
       com.leadorbit.security.MfaPolicyService mfaPolicy,
+      AuthCookieService authCookies,
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl,
       @Value("${leadorbit.google.client-id:}") String googleClientId,
       @Value("${leadorbit.google.client-secret:}") String googleClientSecret,
@@ -132,6 +136,7 @@ public class AuthController {
     this.supabaseIdentity = supabaseIdentity;
     this.recoveryCodes = recoveryCodes;
     this.mfaPolicy = mfaPolicy;
+    this.authCookies = authCookies;
     this.frontendUrl =
         frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
     this.googleClientId = googleClientId;
@@ -145,7 +150,10 @@ public class AuthController {
   public record PrepareLoginRequest(@Email @NotBlank String email, @NotBlank String password) {}
 
   @PostMapping("/api/v1/auth/register")
-  public Map<String, Object> register(@Valid @RequestBody RegisterRequest body) {
+  public Map<String, Object> register(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      @Valid @RequestBody RegisterRequest body) {
     if (supabaseAuth.configured()) {
       throw new ResponseStatusException(
           HttpStatus.BAD_REQUEST, "Create the account with Supabase Auth");
@@ -191,6 +199,7 @@ public class AuthController {
 
     users.audit(orgId, user.id(), "auth.register", "Created org " + body.organizationName());
     String token = jwt.issue(user.id(), user.email(), user.fullName());
+    authCookies.setSessionCookie(request, response, token);
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("token", token);
     out.put(
@@ -202,7 +211,10 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/login")
-  public Map<String, Object> login(@Valid @RequestBody LoginRequest body) {
+  public Map<String, Object> login(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      @Valid @RequestBody LoginRequest body) {
     if (supabaseAuth.configured()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sign in with Supabase Auth");
     }
@@ -225,11 +237,14 @@ public class AuthController {
       pending.put("challengeId", challenge);
       return pending;
     }
-    return issueSession(user);
+    return issueSession(user, request, response);
   }
 
   @PostMapping("/api/v1/auth/mfa/verify")
-  public Map<String, Object> verifyMfa(@Valid @RequestBody MfaVerifyRequest body) {
+  public Map<String, Object> verifyMfa(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      @Valid @RequestBody MfaVerifyRequest body) {
     String userId =
         mfaChallenges
             .peek(body.challengeId())
@@ -255,7 +270,7 @@ public class AuthController {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid MFA challenge");
     }
     users.audit(null, userId, recoveryOk ? "auth.mfa_recovery_used" : "auth.mfa_verified", "login");
-    return issueSession(user);
+    return issueSession(user, request, response);
   }
 
   @GetMapping("/api/v1/auth/providers")
@@ -291,15 +306,16 @@ public class AuthController {
 
   @PostMapping("/api/v1/auth/session")
   public Map<String, Object> linkSession(
-      HttpServletRequest request, @RequestBody(required = false) SessionLinkRequest body) {
+      HttpServletRequest request,
+      HttpServletResponse response,
+      @RequestBody(required = false) SessionLinkRequest body) {
     if (!supabaseAuth.configured()) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Supabase Auth is not configured");
     }
-    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-    if (header == null || !header.startsWith("Bearer ")) {
+    String accessToken = authCookies.extractToken(request);
+    if (accessToken == null || accessToken.isBlank()) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
-    String accessToken = header.substring(7).trim();
     var authUser =
         supabaseAuth
             .userFromAccessToken(accessToken)
@@ -339,6 +355,7 @@ public class AuthController {
     }
     users.touchLastLogin(user.id());
     users.audit(null, user.id(), "auth.login", "session linked");
+    authCookies.setSessionCookie(request, response, accessToken, 3600L);
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("token", accessToken);
     out.put("user", Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()));
@@ -384,7 +401,10 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/google/callback")
-  public Map<String, Object> googleCallback(@RequestBody Map<String, String> body) {
+  public Map<String, Object> googleCallback(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      @RequestBody Map<String, String> body) {
     if (supabaseAuth.configured()
         || googleClientId == null
         || googleClientId.isBlank()
@@ -463,7 +483,7 @@ public class AuthController {
         String challenge = mfaChallenges.issue(user.id(), Instant.now().plus(5, ChronoUnit.MINUTES));
         return Map.of("mfaRequired", true, "challengeId", challenge);
       }
-      return issueSession(user);
+      return issueSession(user, request, response);
     } catch (ResponseStatusException e) {
       throw e;
     } catch (Exception e) {
@@ -522,20 +542,22 @@ public class AuthController {
 
   @PostMapping("/api/v1/auth/mfa/recovery")
   public Map<String, Object> recoverMfa(
-      HttpServletRequest request, @Valid @RequestBody MfaRecoveryRequest body) {
+      HttpServletRequest request,
+      HttpServletResponse response,
+      @Valid @RequestBody MfaRecoveryRequest body) {
     if (body.challengeId() != null && !body.challengeId().isBlank() && !"supabase".equals(body.challengeId())) {
-      return verifyMfa(new MfaVerifyRequest(body.challengeId(), null, body.recoveryCode()));
+      return verifyMfa(request, response, new MfaVerifyRequest(body.challengeId(), null, body.recoveryCode()));
     }
     if (!supabaseAuth.configured()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Recovery code is required with the MFA challenge");
     }
-    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-    if (header == null || !header.startsWith("Bearer ")) {
+    String token = authCookies.extractToken(request);
+    if (token == null || token.isBlank()) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
     var authUser =
         supabaseAuth
-            .userFromAccessToken(header.substring(7).trim())
+            .userFromAccessToken(token)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
     var user =
         users
@@ -591,21 +613,25 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/sessions/revoke-all")
-  public Map<String, Object> revokeAllSessions(HttpServletRequest request) {
+  public Map<String, Object> revokeAllSessions(
+      HttpServletRequest request, HttpServletResponse response) {
     UserPrincipal principal = access.requireUser();
     jwt.revokeAll(principal.id());
     users.authUserId(principal.id()).ifPresent(supabaseAuth::logoutAllSessions);
-    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-    if (header != null && header.startsWith("Bearer ")) {
-      supabaseAuth.logoutAccessToken(header.substring(7).trim(), true);
+    String token = authCookies.extractToken(request);
+    if (token != null && !token.isBlank()) {
+      supabaseAuth.logoutAccessToken(token, true);
     }
+    authCookies.clearSessionCookie(request, response);
     users.audit(null, principal.id(), "auth.sessions_revoked", "all");
     return Map.of("ok", true);
   }
 
-  private Map<String, Object> issueSession(UserStore.User user) {
+  private Map<String, Object> issueSession(
+      UserStore.User user, HttpServletRequest request, HttpServletResponse response) {
     users.touchLastLogin(user.id());
     String token = jwt.issue(user.id(), user.email(), user.fullName());
+    authCookies.setSessionCookie(request, response, token);
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("token", token);
     out.put(
@@ -624,7 +650,7 @@ public class AuthController {
 
   @GetMapping("/api/v1/auth/me")
   public Map<String, Object> me() {
-    UserPrincipal principal = access.requireUser();
+    UserPrincipal principal = access.requireAuthenticatedUser();
     return Map.of(
         "user",
         Map.of("id", principal.id(), "email", principal.email(), "fullName", principal.fullName()),
@@ -635,10 +661,9 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/logout")
-  public Map<String, Object> logout(HttpServletRequest request) {
-    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-    if (header != null && header.startsWith("Bearer ")) {
-      String token = header.substring(7).trim();
+  public Map<String, Object> logout(HttpServletRequest request, HttpServletResponse response) {
+    String token = authCookies.extractToken(request);
+    if (token != null && !token.isBlank()) {
       try {
         Claims claims = jwt.parse(token);
         jwt.revoke(claims);
@@ -646,6 +671,7 @@ public class AuthController {
         supabaseAuth.logoutAccessToken(token, false);
       }
     }
+    authCookies.clearSessionCookie(request, response);
     return Map.of("ok", true);
   }
 
@@ -731,8 +757,8 @@ public class AuthController {
     if (!currentOk) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Current password is incorrect");
     }
-    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-    String access = header != null && header.startsWith("Bearer ") ? header.substring(7).trim() : "";
+    String access = authCookies.extractToken(request);
+    if (access == null) access = "";
     if (supabaseAuth.configured()) {
       if (!supabaseAuth.updatePasswordWithAccessToken(access, body.newPassword())) {
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Could not update password");
@@ -750,12 +776,12 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/password/revoke-after-reset")
-  public Map<String, Object> revokeAfterReset(HttpServletRequest request) {
-    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-    if (header == null || !header.startsWith("Bearer ")) {
+  public Map<String, Object> revokeAfterReset(
+      HttpServletRequest request, HttpServletResponse response) {
+    String access = authCookies.extractToken(request);
+    if (access == null || access.isBlank()) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
     }
-    String access = header.substring(7).trim();
     if (supabaseAuth.configured()) {
       var authUser =
           supabaseAuth
@@ -772,6 +798,7 @@ public class AuthController {
               });
       supabaseAuth.logoutAccessToken(access, true);
     }
+    authCookies.clearSessionCookie(request, response);
     return Map.of("ok", true);
   }
 
@@ -796,7 +823,9 @@ public class AuthController {
   @Transactional
   @PostMapping("/api/v1/auth/invite/accept")
   public Map<String, Object> acceptInvite(
-      HttpServletRequest request, @Valid @RequestBody AcceptInviteRequest body) {
+      HttpServletRequest request,
+      HttpServletResponse response,
+      @Valid @RequestBody AcceptInviteRequest body) {
     String tokenHash = AuthTokenStore.hash(body.token());
     var invitation = invitations.findByTokenHash(tokenHash);
     String orgId;
@@ -936,6 +965,11 @@ public class AuthController {
         supabaseAuth.configured()
             ? supabaseAccessToken
             : jwt.issue(user.id(), user.email(), user.fullName());
+    if (supabaseAuth.configured()) {
+      authCookies.setSessionCookie(request, response, sessionToken, 3600L);
+    } else {
+      authCookies.setSessionCookie(request, response, sessionToken);
+    }
     return Map.of(
         "token", sessionToken,
         "orgId", orgId,

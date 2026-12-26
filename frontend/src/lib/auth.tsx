@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, ApiError } from "./api";
+import { resolveWorkspacePath } from "./safeRedirect";
 import { getSupabaseBrowserClient, loadAuthProviders } from "./supabaseAuth";
 import type { AuthResponse, Membership, User } from "./types";
 
@@ -19,8 +20,10 @@ const ORG_KEY = "lo_org";
 type AuthState = {
   token: string | null;
   user: User | null;
+  authenticated: boolean;
   organizations: Membership[];
   orgId: string | null;
+  workspacePath: string;
   loading: boolean;
   sessionError: string | null;
   login: (email: string, password: string) => Promise<AuthResponse>;
@@ -32,7 +35,7 @@ type AuthState = {
     fullName: string;
     organizationName: string;
   }) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   setSession: (token: string, user: User, organizations: Membership[]) => void;
   setOrgId: (orgId: string) => void;
   refresh: () => Promise<void>;
@@ -40,11 +43,52 @@ type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
-function applySession(data: AuthResponse, preferOrg?: string | null) {
-  localStorage.setItem(TOKEN_KEY, data.token);
-  const first = preferOrg || localStorage.getItem(ORG_KEY) || data.organizations[0]?.orgId || null;
-  if (first) localStorage.setItem(ORG_KEY, first);
+function safeStorageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota / privacy-mode errors; HttpOnly cookie still backs the session.
+  }
+}
+
+function safeStorageRemove(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function pickValidOrg(organizations: Membership[], preferOrg?: string | null): string | null {
+  if (!organizations || organizations.length === 0) {
+    safeStorageRemove(ORG_KEY);
+    return null;
+  }
+  const candidates = [preferOrg, safeStorageGet(ORG_KEY)];
+  for (const candidate of candidates) {
+    if (candidate && organizations.some((o) => o.orgId === candidate)) {
+      safeStorageSet(ORG_KEY, candidate);
+      return candidate;
+    }
+  }
+  const first = organizations[0]?.orgId ?? null;
+  if (first) safeStorageSet(ORG_KEY, first);
   return first;
+}
+
+function applySession(data: AuthResponse, preferOrg?: string | null) {
+  if (data.token) {
+    safeStorageSet(TOKEN_KEY, data.token);
+  }
+  return pickValidOrg(data.organizations || [], preferOrg);
 }
 
 type MeResponse = {
@@ -62,43 +106,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false);
 
+  const clearClientState = useCallback(() => {
+    safeStorageRemove(TOKEN_KEY);
+    safeStorageRemove(ORG_KEY);
+    setToken(null);
+    setUser(null);
+    setOrganizations([]);
+    setOrgIdState(null);
+    setMfaEnrollmentRequired(false);
+  }, []);
+
   const hydrate = useCallback(async () => {
     setSessionError(null);
     try {
       const supabase = await getSupabaseBrowserClient();
       if (supabase) {
-        const { data } = await supabase.auth.getSession();
-        const access = data.session?.access_token;
-        if (!access) {
-          localStorage.removeItem(TOKEN_KEY);
-          setToken(null);
-          setUser(null);
-          setOrganizations([]);
-          setOrgIdState(null);
-          setMfaEnrollmentRequired(false);
-          setLoading(false);
-          return;
-        }
-        const linked = await api<AuthResponse>("/api/v1/auth/session", {
-          method: "POST",
-          token: access,
-          body: {},
-        });
-        if (linked.mfaRequired) {
-          if (!window.location.pathname.startsWith("/mfa")) {
-            window.location.assign("/mfa?challengeId=supabase");
+        let { data } = await supabase.auth.getSession();
+        let access = data.session?.access_token;
+
+        // If the cached session is missing or near expiry, attempt one refresh before giving up.
+        const expiresAt = data.session?.expires_at ?? 0;
+        const nearExpiry = expiresAt > 0 && expiresAt * 1000 - Date.now() < 60_000;
+        if (!access || nearExpiry) {
+          const refreshed = await supabase.auth.refreshSession().catch(() => null);
+          if (refreshed?.data?.session?.access_token) {
+            data = { session: refreshed.data.session };
+            access = refreshed.data.session.access_token;
           }
+        }
+
+        if (access) {
+          const linked = await api<AuthResponse>("/api/v1/auth/session", {
+            method: "POST",
+            token: access,
+            body: {},
+          });
+          if (linked.mfaRequired) {
+            if (!window.location.pathname.startsWith("/mfa")) {
+              window.location.assign("/mfa?challengeId=supabase");
+            }
+            setLoading(false);
+            return;
+          }
+          const selected = applySession(linked);
+          setToken(linked.token);
+          setUser(linked.user);
+          setOrganizations(linked.organizations || []);
+          setOrgIdState(selected);
+          setMfaEnrollmentRequired(Boolean(linked.mfaEnrollmentRequired));
           setLoading(false);
           return;
         }
-        const selected = applySession(linked);
-        setToken(linked.token);
-        setUser(linked.user);
-        setOrganizations(linked.organizations || []);
-        setOrgIdState(selected);
-        setMfaEnrollmentRequired(Boolean(linked.mfaEnrollmentRequired));
-        setLoading(false);
-        return;
       }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 0 || err.status === 408)) {
@@ -108,40 +166,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    let saved: string | null = null;
+    // Fall back to saved token or HttpOnly lo_session cookie (same-origin credentials).
+    const saved = safeStorageGet(TOKEN_KEY);
     try {
-      saved = localStorage.getItem(TOKEN_KEY);
-    } catch {
-      setSessionError("Browser blocked local storage for this session.");
-      setLoading(false);
-      return;
-    }
-    if (!saved) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const me = await api<MeResponse>("/api/v1/auth/me", { token: saved });
+      const me = await api<MeResponse>("/api/v1/auth/me", { token: saved || undefined });
+      const selected = pickValidOrg(me.organizations || []);
       setToken(saved);
       setUser(me.user);
       setOrganizations(me.organizations || []);
-      const selected = localStorage.getItem(ORG_KEY) || me.organizations?.[0]?.orgId || null;
-      if (selected) localStorage.setItem(ORG_KEY, selected);
       setOrgIdState(selected);
       setMfaEnrollmentRequired(Boolean(me.mfaEnrollmentRequired));
     } catch (err) {
-      localStorage.removeItem(TOKEN_KEY);
-      setToken(null);
-      setUser(null);
-      setOrganizations([]);
-      setOrgIdState(null);
+      clearClientState();
       if (err instanceof ApiError && (err.status === 0 || err.status === 408)) {
         setSessionError(err.message);
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [clearClientState]);
 
   useEffect(() => {
     void hydrate();
@@ -150,11 +193,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!supabase) return;
       const { data } = supabase.auth.onAuthStateChange((event) => {
         if (event === "SIGNED_OUT") {
-          localStorage.removeItem(TOKEN_KEY);
-          setToken(null);
-          setUser(null);
-          setOrganizations([]);
-          setOrgIdState(null);
+          clearClientState();
         }
         if (event === "TOKEN_REFRESHED") {
           void hydrate();
@@ -163,13 +202,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribe = () => data.subscription.unsubscribe();
     });
     return () => unsubscribe?.();
-  }, [hydrate]);
+  }, [hydrate, clearClientState]);
 
   const applyAuth = useCallback((data: AuthResponse) => {
     const selected = applySession(data);
     setToken(data.token);
     setUser(data.user);
-    setOrganizations(data.organizations);
+    setOrganizations(data.organizations || []);
     setOrgIdState(selected);
     setSessionError(null);
     setMfaEnrollmentRequired(Boolean(data.mfaEnrollmentRequired));
@@ -199,11 +238,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }).catch(() => undefined);
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error || !data.session) {
-          throw new ApiError(401, "Unauthorized", "Invalid credentials");
+          throw new ApiError(401, "Unauthorized", "Invalid email or password.");
         }
         const aal = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
         if (aal.data?.nextLevel === "aal2" && aal.data.currentLevel !== "aal2") {
-          return { token: "", user: { id: "", email, fullName: "" }, organizations: [], mfaRequired: true, challengeId: "supabase" };
+          return {
+            token: "",
+            user: { id: "", email, fullName: "" },
+            organizations: [],
+            mfaRequired: true,
+            challengeId: "supabase",
+          };
         }
         return finishSupabaseSession(data.session.access_token);
       }
@@ -240,7 +285,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
         const factors = await supabase.auth.mfa.listFactors();
-        const factor = factors.data?.totp.find((item) => item.status === "verified") || factors.data?.totp[0];
+        const factor =
+          factors.data?.totp.find((item) => item.status === "verified") || factors.data?.totp[0];
         if (!factor) throw new ApiError(401, "Unauthorized", "No authenticator is enrolled");
         const challenge = await supabase.auth.mfa.challenge({ factorId: factor.id });
         if (challenge.error || !challenge.data) {
@@ -267,7 +313,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const register = useCallback(
-    async (input: { email: string; password: string; fullName: string; organizationName: string }) => {
+    async (input: {
+      email: string;
+      password: string;
+      fullName: string;
+      organizationName: string;
+    }) => {
       const supabase = await getSupabaseBrowserClient();
       if (supabase) {
         const { data, error } = await supabase.auth.signUp({
@@ -280,7 +331,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         if (error) throw new ApiError(400, "Bad Request", "Could not create the account");
         if (!data.session) {
-          throw new ApiError(200, "Confirm email", "Check your email to confirm the account before signing in");
+          throw new ApiError(
+            200,
+            "Confirm email",
+            "Check your email to confirm the account before signing in",
+          );
         }
         await finishSupabaseSession(data.session.access_token, {
           fullName: input.fullName,
@@ -293,32 +348,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: input,
         timeoutMs: 60000,
       });
-      const selected = applySession(data);
-      setToken(data.token);
-      setUser(data.user);
-      setOrganizations(data.organizations);
-      setOrgIdState(selected);
-      setSessionError(null);
-      setMfaEnrollmentRequired(Boolean(data.mfaEnrollmentRequired));
+      applyAuth(data);
     },
-    [finishSupabaseSession],
+    [applyAuth, finishSupabaseSession],
   );
 
-  const logout = useCallback(() => {
-    const current = localStorage.getItem(TOKEN_KEY);
-    if (current) {
-      void api("/api/v1/auth/logout", { method: "POST", token: current }).catch(() => undefined);
-    }
-    void getSupabaseBrowserClient().then((supabase) => supabase?.auth.signOut());
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(ORG_KEY);
-    setToken(null);
-    setUser(null);
-    setOrganizations([]);
-    setOrgIdState(null);
+  const logout = useCallback(async () => {
+    const current = safeStorageGet(TOKEN_KEY);
+    clearClientState();
     setSessionError(null);
-    setMfaEnrollmentRequired(false);
-  }, []);
+    await Promise.allSettled([
+      api("/api/v1/auth/logout", { method: "POST", token: current || undefined }),
+      getSupabaseBrowserClient().then((supabase) => supabase?.auth.signOut({ scope: "local" })),
+    ]);
+  }, [clearClientState]);
 
   const setSession = useCallback((nextToken: string, nextUser: User, nextOrgs: Membership[]) => {
     const selected = applySession({ token: nextToken, user: nextUser, organizations: nextOrgs });
@@ -330,16 +373,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setOrgId = useCallback((id: string) => {
-    localStorage.setItem(ORG_KEY, id);
+    safeStorageSet(ORG_KEY, id);
     setOrgIdState(id);
   }, []);
+
+  const authenticated = Boolean(user);
+  const workspacePath = useMemo(
+    () => resolveWorkspacePath(organizations, orgId),
+    [organizations, orgId],
+  );
 
   const value = useMemo(
     () => ({
       token,
       user,
+      authenticated,
       organizations,
       orgId,
+      workspacePath,
       loading,
       sessionError,
       mfaEnrollmentRequired,
@@ -351,7 +402,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setOrgId,
       refresh: hydrate,
     }),
-    [token, user, organizations, orgId, loading, sessionError, mfaEnrollmentRequired, login, completeMfa, register, logout, setSession, setOrgId, hydrate],
+    [
+      token,
+      user,
+      authenticated,
+      organizations,
+      orgId,
+      workspacePath,
+      loading,
+      sessionError,
+      mfaEnrollmentRequired,
+      login,
+      completeMfa,
+      register,
+      logout,
+      setSession,
+      setOrgId,
+      hydrate,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -20,6 +20,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 public class SecurityConfig {
 
   private final JwtAuthFilter jwtAuthFilter;
+  private final CrossSiteWriteProtectionFilter crossSiteWriteProtectionFilter;
 
   @Value("${leadorbit.cors.allowed-origins:http://127.0.0.1:34127,http://localhost:34127}")
   private String allowedOrigins;
@@ -30,8 +31,11 @@ public class SecurityConfig {
   @Value("${leadorbit.api-auth-required:false}")
   private boolean apiAuthRequired;
 
-  public SecurityConfig(JwtAuthFilter jwtAuthFilter) {
+  public SecurityConfig(
+      JwtAuthFilter jwtAuthFilter,
+      CrossSiteWriteProtectionFilter crossSiteWriteProtectionFilter) {
     this.jwtAuthFilter = jwtAuthFilter;
+    this.crossSiteWriteProtectionFilter = crossSiteWriteProtectionFilter;
   }
 
   @Bean
@@ -104,7 +108,8 @@ public class SecurityConfig {
               }
               auth.anyRequest().permitAll();
             })
-        .headers(h -> h.frameOptions(f -> f.sameOrigin()))
+        .headers(h -> h.frameOptions(f -> f.disable()).cacheControl(c -> c.disable()))
+        .addFilterBefore(crossSiteWriteProtectionFilter, UsernamePasswordAuthenticationFilter.class)
         .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
     return http.build();
   }

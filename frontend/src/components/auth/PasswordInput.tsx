@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff } from "lucide-react";
 import { forwardRef, useState } from "react";
 
 export const PasswordInput = forwardRef<
@@ -10,12 +10,12 @@ export const PasswordInput = forwardRef<
   const [visible, setVisible] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <div className="relative">
         <input
           ref={ref}
           type={visible ? "text" : "password"}
-          className={`field pr-10 ${className || ""}`}
+          className={`field pr-11 ${className || ""}`}
           onKeyUp={(e) => {
             setCapsLock(e.getModifierState("CapsLock"));
             onKeyUp?.(e);
@@ -29,7 +29,7 @@ export const PasswordInput = forwardRef<
         <button
           type="button"
           onClick={() => setVisible((v) => !v)}
-          className="absolute inset-y-0 right-0 grid w-10 place-items-center text-slate-mute"
+          className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-r-lg text-slate-mute transition hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-electric/40"
           aria-label={visible ? "Hide password" : "Show password"}
           aria-pressed={visible}
         >
@@ -37,7 +37,8 @@ export const PasswordInput = forwardRef<
         </button>
       </div>
       {capsLock ? (
-        <p className="text-xs text-warn" role="status">
+        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-warn" role="status">
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
           Caps Lock is on.
         </p>
       ) : null}

@@ -6,12 +6,14 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { getSupabaseBrowserClient } from "@/lib/supabaseAuth";
 import { AuthLayout } from "@/components/auth/AuthLayout";
-import { ErrorBanner, LoadingBlock } from "@/components/ui";
+import { ErrorBanner } from "@/components/ui";
+import { SessionCheckScreen } from "@/components/auth/SessionCheckScreen";
+import { resolveWorkspacePath, safeRedirect } from "@/lib/safeRedirect";
 import type { AuthResponse } from "@/lib/types";
 
 export default function AuthCallbackPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="Completing sign-in…" />}>
+    <Suspense fallback={<SessionCheckScreen label="Completing sign-in…" />}>
       <CallbackInner />
     </Suspense>
   );
@@ -22,6 +24,8 @@ function CallbackInner() {
   const router = useRouter();
   const { setSession } = useAuth();
   const [error, setError] = useState("");
+  const rawNext = search.get("next") || search.get("redirect") || search.get("returnTo");
+  const safeNext = rawNext ? safeRedirect(rawNext, "") : "";
 
   useEffect(() => {
     let cancelled = false;
@@ -32,14 +36,14 @@ function CallbackInner() {
         if (code) {
           const exchanged = await supabase.auth.exchangeCodeForSession(code);
           if (exchanged.error) {
-            if (!cancelled) setError("Sign-in failed");
+            if (!cancelled) setError("Sign-in failed.");
             return;
           }
         }
         const session = await supabase.auth.getSession();
         const access = session.data.session?.access_token;
         if (!access) {
-          if (!cancelled) setError("Missing authorization code");
+          if (!cancelled) setError("Missing authorization code.");
           return;
         }
         const linked = await api<AuthResponse>("/api/v1/auth/session", {
@@ -48,7 +52,8 @@ function CallbackInner() {
           body: {},
         });
         if (linked.mfaRequired) {
-          router.replace("/mfa?challengeId=supabase");
+          const nextQuery = safeNext ? `&next=${encodeURIComponent(safeNext)}` : "";
+          router.replace(`/mfa?challengeId=supabase${nextQuery}`);
           return;
         }
         setSession(linked.token, linked.user, linked.organizations);
@@ -57,13 +62,13 @@ function CallbackInner() {
           router.replace(`/app/${org}/settings/security`);
           return;
         }
-        router.replace(org ? `/app/${org}/dashboard` : "/onboarding");
+        router.replace(safeNext || resolveWorkspacePath(linked.organizations, localStorage.getItem("lo_org")));
         return;
       }
 
       const code = search.get("code");
       if (!code) {
-        setError("Missing authorization code");
+        setError("Missing authorization code.");
         return;
       }
       const data = await api<AuthResponse>("/api/v1/auth/google/callback", {
@@ -71,22 +76,32 @@ function CallbackInner() {
         body: { code },
       });
       if (data.mfaRequired && data.challengeId) {
-        router.replace(`/mfa?challengeId=${encodeURIComponent(data.challengeId)}`);
+        const nextQuery = safeNext ? `&next=${encodeURIComponent(safeNext)}` : "";
+        router.replace(`/mfa?challengeId=${encodeURIComponent(data.challengeId)}${nextQuery}`);
         return;
       }
       setSession(data.token, data.user, data.organizations);
-      const org = data.organizations[0]?.orgId;
-      router.replace(org ? `/app/${org}/dashboard` : "/onboarding");
+      router.replace(safeNext || resolveWorkspacePath(data.organizations, localStorage.getItem("lo_org")));
     }
-    finish().catch((e) => setError(e instanceof ApiError ? e.message : "Sign-in failed"));
+    finish().catch((e) => setError(e instanceof ApiError ? e.message : "Sign-in failed."));
     return () => {
       cancelled = true;
     };
-  }, [router, search, setSession]);
+  }, [router, safeNext, search, setSession]);
 
   return (
-    <AuthLayout title="Completing sign-in" subtitle="Finishing the secure redirect.">
-      {error ? <ErrorBanner message={error} /> : <p className="text-sm text-slate-mute">Please wait…</p>}
+    <AuthLayout title="Completing sign-in" subtitle="Finishing your secure workspace redirect.">
+      {error ? (
+        <ErrorBanner message={error} />
+      ) : (
+        <div className="flex items-center gap-2.5 text-sm text-slate-mute" role="status">
+          <span
+            aria-hidden
+            className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-line border-t-electric"
+          />
+          <span>Verifying session…</span>
+        </div>
+      )}
     </AuthLayout>
   );
 }

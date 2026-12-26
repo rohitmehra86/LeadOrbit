@@ -3,13 +3,15 @@
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { CheckCircle2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
-import { ErrorBanner, LoadingBlock } from "@/components/ui";
+import { ErrorBanner } from "@/components/ui";
 import { AuthLayout } from "@/components/auth/AuthLayout";
+import { SessionCheckScreen } from "@/components/auth/SessionCheckScreen";
 
 export default function VerifyEmailPage() {
   return (
-    <Suspense fallback={<LoadingBlock label="Verifying…" />}>
+    <Suspense fallback={<SessionCheckScreen label="Verifying email…" />}>
       <VerifyInner />
     </Suspense>
   );
@@ -30,7 +32,7 @@ function VerifyInner() {
         if (search.get("code")) {
           const exchanged = await supabase.auth.exchangeCodeForSession(search.get("code") || "");
           if (exchanged.error) {
-            setError("Verification failed");
+            setError("Email verification link is invalid or expired.");
             return;
           }
         }
@@ -38,26 +40,41 @@ function VerifyInner() {
         return;
       }
       if (!token) {
-        setError("Missing verification token");
+        setError("Missing verification token.");
         return;
       }
       api("/api/v1/auth/email/verify", { method: "POST", body: { token } })
         .then(() => setOk(true))
-        .catch((e) => setError(e instanceof ApiError ? e.message : "Verification failed"));
+        .catch((e) => setError(e instanceof ApiError ? e.message : "Verification failed."));
     }
     void verify();
   }, [search, token]);
 
   return (
-    <AuthLayout title="Email verification" subtitle="Confirming the address on this account.">
+    <AuthLayout
+      title="Email verification"
+      subtitle="Confirming the work email address associated with this account."
+    >
       {error ? <ErrorBanner message={error} /> : null}
       {ok ? (
-        <p className="text-sm text-success">Email verified. You can continue to the app.</p>
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-lg border border-success/25 bg-success-soft px-3.5 py-3 text-sm text-success"
+        >
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>Your email address is verified. You can now sign in to your workspace.</span>
+        </div>
       ) : !error ? (
-        <p className="text-sm text-slate-mute">Confirming your email…</p>
+        <div className="flex items-center gap-2.5 text-sm text-slate-mute" role="status">
+          <span
+            aria-hidden
+            className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-line border-t-electric"
+          />
+          <span>Confirming your email…</span>
+        </div>
       ) : null}
-      <Link className="btn-signal mt-6 inline-flex" href="/login">
-        Sign in
+      <Link className="btn-signal mt-6 h-11 w-full" href="/login">
+        Continue to sign in
       </Link>
     </AuthLayout>
   );

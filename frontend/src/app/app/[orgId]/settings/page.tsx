@@ -90,8 +90,8 @@ export default function SettingsPage() {
         await refresh();
         router.push(`/app/${next.orgId}/dashboard`);
       } else {
-        logout();
-        router.push("/login");
+        await logout();
+        router.replace("/login");
       }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not delete organization");
