@@ -87,7 +87,7 @@ public class OrganizationManagementController {
 
   @DeleteMapping("/api/v1/orgs/{orgId}")
   public Map<String, Object> deleteOrganization(
-      @PathVariable String orgId, @RequestBody DeleteOrganizationRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody DeleteOrganizationRequest body) {
     var actor = authz.requirePermission(orgId, "organization.delete");
     if (!actor.owner()) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the organization Owner can delete it");
@@ -115,7 +115,7 @@ public class OrganizationManagementController {
 
   @PutMapping("/api/v1/orgs/{orgId}/profile")
   public Map<String, Object> updateProfile(
-      @PathVariable String orgId, @RequestBody ProfileRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody ProfileRequest body) {
     var actor = authz.requirePermission(orgId, "organization.settings.manage");
     String name = body.name().trim();
     String slug = body.slug() == null || body.slug().isBlank()
@@ -164,7 +164,7 @@ public class OrganizationManagementController {
 
   @PostMapping("/api/v1/orgs/{orgId}/invitations")
   public Map<String, Object> createInvitation(
-      @PathVariable String orgId, @RequestBody InvitationRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody InvitationRequest body) {
     var actor = authz.requirePermission(orgId, "users.invite");
     bootstrap.ensureOrg(orgId);
     var role = invitableRole(orgId, actor, body.role());
