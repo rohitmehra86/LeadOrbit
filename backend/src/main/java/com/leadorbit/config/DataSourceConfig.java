@@ -13,10 +13,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
 /**
- * Normalizes DATABASE_URL for Render + Supabase.
+ * Normalizes DATABASE_URL for Render + Supabase and fails fast if target environment
+ * configuration is omitted (never falls back to a hardcoded production project ref).
  *
  * <p>Render free (and many IPv4-only hosts) cannot reach {@code db.&lt;ref&gt;.supabase.co}
- * (IPv6-only). Always prefer the transaction pooler on port 6543.
+ * (IPv6-only). Always prefer the target project's regional transaction pooler on port 6543.
  */
 @Configuration
 @Profile("supabase")
@@ -24,17 +25,18 @@ public class DataSourceConfig {
 
   private static final Logger log = LoggerFactory.getLogger(DataSourceConfig.class);
   private static final Pattern DIRECT_DB =
-      Pattern.compile("(?:jdbc:)?postgresql://db\\.([a-z0-9]+)\\.supabase\\.co(?::\\d+)?(/[^?]*)?", Pattern.CASE_INSENSITIVE);
-  private static final String DEFAULT_POOLER =
-      "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0";
-  private static final String DEFAULT_USER = "postgres.kqmuxocbmtydkxdvmypy";
+      Pattern.compile(
+          "(?:jdbc:)?postgresql://db\\.([a-z0-9]+)\\.supabase\\.co(?::\\d+)?(/[^?]*)?",
+          Pattern.CASE_INSENSITIVE);
 
   @Bean
   DataSource dataSource(
       @Value("${DATABASE_URL:${spring.datasource.url:}}") String rawUrl,
-      @Value("${DATABASE_USERNAME:${spring.datasource.username:postgres.kqmuxocbmtydkxdvmypy}}")
-          String username,
-      @Value("${DATABASE_PASSWORD:${spring.datasource.password:}}") String password) {
+      @Value("${DATABASE_USERNAME:${spring.datasource.username:}}") String username,
+      @Value("${DATABASE_PASSWORD:${spring.datasource.password:}}") String password,
+      @Value("${leadorbit.supabase.url:}") String supabaseUrl,
+      @Value("${leadorbit.supabase.project-ref:}") String supabaseProjectRef) {
+    validateSupabaseEnvironment(supabaseUrl, supabaseProjectRef);
     Normalized n = normalize(rawUrl, username, password);
     log.info(
         "Supabase JDBC host={} user={} passwordSet={}. Fix Render → Environment if JDBC fails.",
@@ -61,28 +63,33 @@ public class DataSourceConfig {
     return ds;
   }
 
+  static void validateSupabaseEnvironment(String supabaseUrl, String supabaseProjectRef) {
+    if (supabaseUrl == null || supabaseUrl.isBlank()) {
+      throw new IllegalStateException(
+          "SUPABASE_URL is empty under the 'supabase' profile. Set SUPABASE_URL explicitly for this environment.");
+    }
+    if (supabaseProjectRef == null || supabaseProjectRef.isBlank()) {
+      throw new IllegalStateException(
+          "SUPABASE_PROJECT_REF is empty under the 'supabase' profile. Set SUPABASE_PROJECT_REF explicitly for this environment.");
+    }
+  }
+
   record Normalized(String jdbcUrl, String username, String password) {}
 
   static Normalized normalize(String rawUrl, String username, String password) {
     if (rawUrl == null || rawUrl.isBlank()) {
       throw new IllegalStateException(
-          "DATABASE_URL is empty. On Render set DATABASE_URL to the Supabase pooler JDBC URL.");
+          "DATABASE_URL is empty. Set DATABASE_URL to the target environment's Supabase pooler JDBC URL.");
     }
     String url = rawUrl.trim();
-    String user = username == null || username.isBlank() ? DEFAULT_USER : username.trim();
+    String user = username == null ? "" : username.trim();
     String pass = password == null ? "" : password;
 
-    // Rewrite IPv6-only direct host → IPv4 pooler (Render free cannot use db.*.supabase.co).
     Matcher direct = DIRECT_DB.matcher(url);
     if (direct.find()) {
-      String ref = direct.group(1);
       log.warn(
-          "DATABASE_URL uses IPv6-only host db.{}.supabase.co — rewriting to session/transaction pooler for Render.",
-          ref);
-      url = DEFAULT_POOLER.replace("kqmuxocbmtydkxdvmypy", ref);
-      if (!user.contains(".")) {
-        user = "postgres." + ref;
-      }
+          "DATABASE_URL uses IPv6-only host db.{}.supabase.co — Render free requires the target project's regional pooler.supabase.com:6543 URL.",
+          direct.group(1));
     }
 
     if (url.startsWith("postgres://") || url.startsWith("postgresql://")) {
@@ -97,6 +104,9 @@ public class DataSourceConfig {
           }
         }
         String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+          throw new IllegalStateException("DATABASE_URL is missing a host.");
+        }
         int port = uri.getPort() > 0 ? uri.getPort() : 5432;
         String path = uri.getPath() == null || uri.getPath().isBlank() ? "/postgres" : uri.getPath();
         String query = uri.getQuery();
@@ -111,6 +121,8 @@ public class DataSourceConfig {
           }
         }
         url = jdbc.toString();
+      } catch (IllegalStateException e) {
+        throw e;
       } catch (Exception e) {
         throw new IllegalStateException("Invalid DATABASE_URL: " + e.getMessage(), e);
       }
@@ -126,14 +138,18 @@ public class DataSourceConfig {
     if (url.contains("pooler.supabase.com") && !url.contains("prepareThreshold=")) {
       url = url + (url.contains("?") ? "&" : "?") + "prepareThreshold=0";
     }
-    // Pooler requires username postgres.<project-ref>, not bare "postgres"
+    if (user.isBlank()) {
+      throw new IllegalStateException(
+          "DATABASE_USERNAME is empty. Set DATABASE_USERNAME=postgres.<project-ref> for the target Supabase project.");
+    }
+    // Pooler requires username postgres.<project-ref>, never bare "postgres" or a hardcoded fallback
     if (url.contains("pooler.supabase.com") && "postgres".equalsIgnoreCase(user)) {
-      user = DEFAULT_USER;
-      log.warn("Pooler username was 'postgres' — using {}", user);
+      throw new IllegalStateException(
+          "DATABASE_USERNAME must be postgres.<project-ref> when using pooler.supabase.com (got bare 'postgres').");
     }
     if (pass.isBlank()) {
       throw new IllegalStateException(
-          "DATABASE_PASSWORD is empty. Set it on Render → Environment from Supabase Database settings.");
+          "DATABASE_PASSWORD is empty. Set it from the target Supabase project's Database settings.");
     }
     return new Normalized(url, user, pass);
   }

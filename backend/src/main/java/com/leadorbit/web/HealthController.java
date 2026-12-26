@@ -41,8 +41,8 @@ public class HealthController {
       body.put("db", "down");
       body.put(
           "dbHint",
-          "Use pooler jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres"
-              + "?sslmode=require&prepareThreshold=0 and user postgres.kqmuxocbmtydkxdvmypy."
+          "Use pooler jdbc:postgresql://aws-0-<region>.pooler.supabase.com:6543/postgres"
+              + "?sslmode=require&prepareThreshold=0 and user postgres.<project-ref>."
               + " Direct db.*.supabase.co is IPv6-only and fails on Render free.");
     }
     return body;

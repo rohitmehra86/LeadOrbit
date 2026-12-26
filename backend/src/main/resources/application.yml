@@ -89,11 +89,11 @@ leadorbit:
       secret-key: ${STRIPE_SECRET_KEY:}
       webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
   supabase:
-    url: ${SUPABASE_URL:https://kqmuxocbmtydkxdvmypy.supabase.co}
+    url: ${SUPABASE_URL:}
     anon-key: ${SUPABASE_ANON_KEY:}
     service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
     storage-bucket: ${SUPABASE_STORAGE_BUCKET:leadorbit-media}
-    project-ref: ${SUPABASE_PROJECT_REF:kqmuxocbmtydkxdvmypy}
+    project-ref: ${SUPABASE_PROJECT_REF:}
     prefer-signed-urls: ${LEADORBIT_SUPABASE_PREFER_SIGNED_URLS:true}
   media:
     # Max ad video size. Keep ≤ the leadorbit-media bucket file_size_limit and the Supabase
@@ -161,8 +161,8 @@ leadorbit:
 
 ---
 # Supabase via pooler (IPv4-friendly for Render free). Prefer:
-# DATABASE_URL=jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0
-# DATABASE_USERNAME=postgres.kqmuxocbmtydkxdvmypy
+# DATABASE_URL=jdbc:postgresql://aws-0-<region>.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0
+# DATABASE_USERNAME=postgres.<project-ref>
 # Production/staging with real Meta: set META_ADS_APP_ID/SECRET (demo auto-disables).
 # Or force-off demo even without secrets: META_ADS_DEMO_MODE=false
 spring:
@@ -174,7 +174,7 @@ spring:
     exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
   datasource:
     url: ${DATABASE_URL:}
-    username: ${DATABASE_USERNAME:postgres.kqmuxocbmtydkxdvmypy}
+    username: ${DATABASE_USERNAME:}
     password: ${DATABASE_PASSWORD:}
   sql:
     init:

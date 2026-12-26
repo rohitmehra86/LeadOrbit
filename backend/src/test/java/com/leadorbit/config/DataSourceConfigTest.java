@@ -1,6 +1,8 @@
 package com.leadorbit.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -8,16 +10,88 @@ import org.junit.jupiter.api.Test;
 class DataSourceConfigTest {
 
   @Test
-  void normalizesPostgresUriAndAddsSsl() {
+  void normalizesPostgresUriAndAddsSslForAnyRegion() {
     var n =
         DataSourceConfig.normalize(
-            "postgresql://postgres.kqmuxocbmtydkxdvmypy:secret@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
+            "postgresql://postgres.stagingref123:secret@aws-0-eu-central-1.pooler.supabase.com:6543/postgres",
             "ignored",
             "ignored");
-    assertTrue(n.jdbcUrl().startsWith("jdbc:postgresql://"));
+    assertTrue(n.jdbcUrl().startsWith("jdbc:postgresql://aws-0-eu-central-1.pooler.supabase.com:6543/postgres"));
     assertTrue(n.jdbcUrl().contains("sslmode=require"));
     assertTrue(n.jdbcUrl().contains("prepareThreshold=0"));
-    assertEquals("postgres.kqmuxocbmtydkxdvmypy", n.username());
+    assertEquals("postgres.stagingref123", n.username());
     assertEquals("secret", n.password());
+  }
+
+  @Test
+  void acceptsExplicitJdbcUrlAndCredentialsWithoutRewritingRegion() {
+    var n =
+        DataSourceConfig.normalize(
+            "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0",
+            "postgres.customref456",
+            "pw-123");
+    assertEquals(
+        "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require&prepareThreshold=0",
+        n.jdbcUrl());
+    assertEquals("postgres.customref456", n.username());
+    assertEquals("pw-123", n.password());
+  }
+
+  @Test
+  void failsFastWhenDatabaseUrlOrUsernameOrPasswordIsMissing() {
+    assertThrows(
+        IllegalStateException.class,
+        () -> DataSourceConfig.normalize("", "postgres.ref123", "secret"));
+
+    var missingUser =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                DataSourceConfig.normalize(
+                    "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
+                    "",
+                    "secret"));
+    assertFalse(missingUser.getMessage().contains("kqmuxocbmtydkxdvmypy"));
+
+    var barePoolerUser =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                DataSourceConfig.normalize(
+                    "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
+                    "postgres",
+                    "secret"));
+    assertFalse(barePoolerUser.getMessage().contains("kqmuxocbmtydkxdvmypy"));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            DataSourceConfig.normalize(
+                "jdbc:postgresql://aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres",
+                "postgres.ref123",
+                ""));
+  }
+
+  @Test
+  void failsFastWhenSupabaseUrlOrProjectRefIsMissingUnderSupabaseProfile() {
+    assertThrows(
+        IllegalStateException.class,
+        () -> DataSourceConfig.validateSupabaseEnvironment("", "stagingref123"));
+    assertThrows(
+        IllegalStateException.class,
+        () -> DataSourceConfig.validateSupabaseEnvironment("https://stagingref123.supabase.co", ""));
+    DataSourceConfig.validateSupabaseEnvironment(
+        "https://stagingref123.supabase.co", "stagingref123");
+  }
+
+  @Test
+  void applicationYamlContainsNoHardcodedProductionSupabaseFallback() throws Exception {
+    try (var in = getClass().getClassLoader().getResourceAsStream("application.yml")) {
+      assertTrue(in != null, "application.yml must be on classpath");
+      String content = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      assertFalse(
+          content.contains("kqmuxocbmtydkxdvmypy"),
+          "application.yml must not hardcode production Supabase project ref");
+    }
   }
 }
