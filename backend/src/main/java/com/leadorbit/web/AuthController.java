@@ -751,12 +751,15 @@ public class AuthController {
 
     if (invitation.isPresent()) {
       var row = invitation.get();
-      if (!"pending".equals(row.status()) || !row.expiresAt().isAfter(Instant.now())) {
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is no longer valid");
-      }
       orgId = row.orgId();
       invitedEmail = row.email();
       invitedRole = row.role();
+      if (orgId != null && !users.isOrgActive(orgId)) {
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The invited organization is no longer available");
+      }
+      if (!"pending".equals(row.status()) || !row.expiresAt().isAfter(Instant.now())) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is no longer valid");
+      }
     } else {
       // Backward compatibility for links issued before first-class invitation records existed.
       var legacy = tokens.peek(body.token(), "invite")
