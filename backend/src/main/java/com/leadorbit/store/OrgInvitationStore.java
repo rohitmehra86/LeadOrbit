@@ -59,6 +59,15 @@ public class OrgInvitationStore {
       """, (rs, i) -> map(rs), tokenHash).stream().findFirst();
   }
 
+  public int pendingCount(String orgId) {
+    expirePending(orgId);
+    Integer count = jdbc.queryForObject("""
+      SELECT COUNT(*) FROM lo_org_invitations
+      WHERE org_id = ? AND status = 'pending'
+      """, Integer.class, orgId);
+    return count == null ? 0 : count;
+  }
+
   public boolean hasPending(String orgId, String email) {
     expirePending(orgId);
     Integer count = jdbc.queryForObject("""
