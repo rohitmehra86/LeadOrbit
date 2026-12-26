@@ -42,6 +42,8 @@ public class OrganizationManagementController {
       @Email @NotBlank @Size(max = 254) String email,
       @NotBlank @Size(max = 64) String role) {}
 
+  public record DeleteOrganizationRequest(@NotBlank @Size(max = 120) String confirmation) {}
+
   private final AuthorizationService authz;
   private final OrganizationStore organizations;
   private final OrgInvitationStore invitations;
@@ -68,6 +70,27 @@ public class OrganizationManagementController {
     this.users = users;
     this.rbac = rbac;
     this.bootstrap = bootstrap;
+  }
+
+  @DeleteMapping("/api/v1/orgs/{orgId}")
+  public Map<String, Object> deleteOrganization(
+      @PathVariable String orgId, @RequestBody DeleteOrganizationRequest body) {
+    var actor = authz.requirePermission(orgId, "organization.delete");
+    if (!actor.owner()) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the organization Owner can delete it");
+    }
+    String name = organizations.find(orgId)
+        .map(row -> String.valueOf(row.get("name")))
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found"));
+    if (!name.equals(body.confirmation().trim())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Organization name confirmation does not match");
+    }
+    if (!organizations.softDelete(orgId, actor.userId())) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
+    users.audit(orgId, actor.userId(), "organization.soft_deleted", name);
+    authz.invalidateOrg(orgId);
+    return Map.of("ok", true, "deleted", true, "retention", "soft_deleted");
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/profile")
