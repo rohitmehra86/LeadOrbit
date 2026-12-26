@@ -75,6 +75,8 @@ class OrganizationManagementTest {
         .andExpect(jsonPath("$.status").value("pending"))
         .andReturn();
     JsonNode createBody = mapper.readTree(created.getResponse().getContentAsString());
+    String originalAcceptUrl = createBody.path("acceptUrl").asText();
+    String originalToken = originalAcceptUrl.substring(originalAcceptUrl.indexOf("token=") + 6);
 
     MvcResult listing = mvc.perform(get("/api/v1/orgs/" + orgId + "/invitations")
             .header("Authorization", "Bearer " + token))
@@ -89,6 +91,13 @@ class OrganizationManagementTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content("{}"))
         .andExpect(status().isOk());
+
+    // Resending invalidates the previous link; an outdated link must not fall back to legacy acceptance.
+    mvc.perform(post("/api/v1/auth/invite/accept")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(java.util.Map.of(
+                "token", originalToken, "password", "password123", "fullName", "New Member"))))
+        .andExpect(status().isBadRequest());
 
     mvc.perform(delete("/api/v1/orgs/" + orgId + "/invitations/" + invitationId)
             .header("Authorization", "Bearer " + token))
@@ -135,6 +144,27 @@ class OrganizationManagementTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(java.util.Map.of("email", email, "password", "different-password"))))
         .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void deletingOrganizationHidesItFromAllMembersAndPreservesSoftDeleteState() throws Exception {
+    JsonNode owner = register("delete-org");
+    String token = owner.path("token").asText();
+    String orgId = owner.path("organizations").get(0).path("orgId").asText();
+
+    mvc.perform(delete("/api/v1/orgs/" + orgId)
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"confirmation":"Test Org"}
+                """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.deleted").value(true))
+        .andExpect(jsonPath("$.retention").value("soft_deleted"));
+
+    mvc.perform(get("/api/v1/orgs/" + orgId + "/profile")
+            .header("Authorization", "Bearer " + token))
+        .andExpect(status().isNotFound());
   }
 
   private JsonNode register(String prefix) throws Exception {
