@@ -201,7 +201,6 @@ public class OrganizationManagementController {
     var invitation = invitations.findPending(orgId, invitationId)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pending invitation not found"));
     invitations.revoke(orgId, invitationId);
-    invitations.revokeByTokenHashForInvitation(orgId, invitationId);
     users.audit(orgId, actor.userId(), "org.invite_revoked", invitation.email());
     return Map.of("ok", true);
   }
