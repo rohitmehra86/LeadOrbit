@@ -99,6 +99,9 @@ public class OrgAccessService {
 
   public String requireRole(String orgId, String... roles) {
     UserPrincipal user = requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return user.id();
     }
@@ -131,6 +134,9 @@ public class OrgAccessService {
 
   public String requireMinRole(String orgId, OrgRole min) {
     UserPrincipal user = requireUser();
+    if (!users.isOrgActive(orgId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Organization not found");
+    }
     if ("legacy-local".equals(user.id())) {
       return user.id();
     }
