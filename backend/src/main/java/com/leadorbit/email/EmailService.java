@@ -118,7 +118,7 @@ public class EmailService {
             + role
             + "</strong>.</p><p><a href=\""
             + acceptUrl
-            + "\">Accept invitation</a></p>",
-        "Accept invitation to " + orgName + ": " + acceptUrl);
+            + "\">Accept invitation</a></p><p>This invitation link expires in 7 days.</p>",
+        "Accept invitation to " + orgName + ": " + acceptUrl + " (expires in 7 days).");
   }
 }
