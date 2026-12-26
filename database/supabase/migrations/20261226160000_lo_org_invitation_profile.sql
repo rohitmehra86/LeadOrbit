@@ -4,10 +4,13 @@
 ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS slug TEXT;
 ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS logo_url TEXT;
 ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS business_type TEXT;
+ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE lo_orgs ADD COLUMN IF NOT EXISTS deleted_by TEXT;
 
+DROP INDEX IF EXISTS lo_orgs_slug_uidx;
 CREATE UNIQUE INDEX IF NOT EXISTS lo_orgs_slug_uidx
   ON lo_orgs (lower(slug))
-  WHERE slug IS NOT NULL AND slug <> '';
+  WHERE slug IS NOT NULL AND slug <> '' AND deleted_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS lo_org_invitations (
   id TEXT PRIMARY KEY,
