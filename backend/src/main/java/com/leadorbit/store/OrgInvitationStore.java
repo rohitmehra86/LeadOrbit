@@ -69,6 +69,14 @@ public class OrgInvitationStore {
   }
 
   public void replaceToken(String orgId, String id, String tokenHash, Instant expiresAt) {
+    // Invalidate the previous generic auth token before changing the invitation's active hash.
+    jdbc.update("""
+      UPDATE lo_auth_tokens SET consumed_at = now()
+      WHERE token_hash = (
+        SELECT token_hash FROM lo_org_invitations
+        WHERE org_id = ? AND id = ? AND status IN ('pending', 'expired')
+      ) AND purpose = 'invite' AND consumed_at IS NULL
+      """, orgId, id);
     jdbc.update("""
       UPDATE lo_org_invitations SET token_hash = ?, expires_at = ?, updated_at = now()
       WHERE org_id = ? AND id = ? AND status IN ('pending', 'expired')
@@ -83,6 +91,13 @@ public class OrgInvitationStore {
   }
 
   public void revoke(String orgId, String id) {
+    jdbc.update("""
+      UPDATE lo_auth_tokens SET consumed_at = now()
+      WHERE token_hash = (
+        SELECT token_hash FROM lo_org_invitations
+        WHERE org_id = ? AND id = ? AND status = 'pending'
+      ) AND purpose = 'invite' AND consumed_at IS NULL
+      """, orgId, id);
     jdbc.update("""
       UPDATE lo_org_invitations SET status = 'revoked', revoked_at = now(), updated_at = now()
       WHERE org_id = ? AND id = ? AND status = 'pending'
