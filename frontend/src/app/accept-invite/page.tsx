@@ -51,7 +51,7 @@ function AcceptForm() {
               emailRedirectTo: `${window.location.origin}/accept-invite?token=${encodeURIComponent(inviteToken)}`,
             },
           });
-          if (signUp.error) {
+          if (signUp.error || signUp.data.user?.identities?.length === 0) {
             throw new ApiError(409, "Account exists or signup failed", "This email may already have a LeadOrbit account. Sign in with that account to accept the invitation.");
           }
           accessToken = signUp.data.session?.access_token;
