@@ -164,6 +164,7 @@ public class OrganizationManagementController {
     return Map.of("items", items);
   }
 
+  @Transactional
   @PostMapping("/api/v1/orgs/{orgId}/invitations")
   public Map<String, Object> createInvitation(
       @PathVariable String orgId, @Valid @RequestBody InvitationRequest body) {
@@ -204,12 +205,26 @@ public class OrganizationManagementController {
     return Map.of("items", items, "invitedCount", invited, "requestedCount", body.emails().size());
   }
 
+  @Transactional
   @PostMapping("/api/v1/orgs/{orgId}/invitations/{invitationId}/resend")
   public Map<String, Object> resendInvitation(
       @PathVariable String orgId, @PathVariable String invitationId) {
     var actor = authz.requirePermission(orgId, "users.invite");
+    bootstrap.ensureOrg(orgId);
     var invitation = invitations.findResendable(orgId, invitationId)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Pending invitation not found"));
+    invitableRole(orgId, actor, invitation.role());
+    var existingUser = users.findByEmail(invitation.email());
+    if (existingUser.isPresent() && users.isMember(orgId, existingUser.get().id())) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "This user is already a member");
+    }
+    if ("expired".equals(invitation.status())) {
+      if (invitations.hasPending(orgId, invitation.email())) {
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT, "An active invitation already exists for this email");
+      }
+      quotas.assertCanAddUser(orgId, invitations.pendingCount(orgId));
+    }
     Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
     String rawToken = tokens.issue(actor.userId(), "invite", expiresAt, orgId, invitation.role(), invitation.email());
     String nextHash = AuthTokenStore.hash(rawToken);

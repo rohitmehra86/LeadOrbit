@@ -191,6 +191,7 @@ public class UserStore {
         FROM lo_org_members m
         JOIN lo_orgs o ON o.id = m.org_id
         WHERE m.user_id = ? AND o.deleted_at IS NULL
+          AND COALESCE(m.status, 'active') = 'active'
         ORDER BY o.name
         """,
         (rs, i) ->

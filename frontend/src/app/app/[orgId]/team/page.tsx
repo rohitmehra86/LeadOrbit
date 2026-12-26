@@ -7,7 +7,14 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { EmptyState, ErrorBanner, LoadingBlock, PageHeader } from "@/components/ui";
 
-type Member = { id: string; email: string; fullName: string; role: string };
+type Member = {
+  id: string;
+  email: string;
+  fullName: string;
+  role?: string;
+  roleName?: string;
+  status?: string;
+};
 type Invitation = {
   id: string;
   email: string;
@@ -30,7 +37,9 @@ export default function TeamPage() {
   async function load() {
     if (!token) return;
     const [members, invites] = await Promise.all([
-      api<{ items: Member[] }>(`/api/v1/orgs/${orgId}/members`, { token }),
+      api<{ items: Member[] }>(`/api/v1/orgs/${orgId}/rbac/members`, { token }).catch(() =>
+        api<{ items: Member[] }>(`/api/v1/orgs/${orgId}/members`, { token }),
+      ),
       api<{ items: Invitation[] }>(`/api/v1/orgs/${orgId}/invitations`, { token }),
     ]);
     setItems(members.items);
@@ -174,7 +183,7 @@ export default function TeamPage() {
                     <p className="text-sm text-ink-mute">{m.email}</p>
                   </div>
                   <span className="rounded-full bg-mist px-3 py-1 text-xs font-semibold uppercase tracking-wide">
-                    {m.role}
+                    {m.roleName || m.role || "Member"}
                   </span>
                 </li>
               ))}

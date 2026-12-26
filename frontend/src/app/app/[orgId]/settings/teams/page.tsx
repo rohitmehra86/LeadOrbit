@@ -35,6 +35,8 @@ export default function TeamsSettingsPage() {
 
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
+    setNotice("");
     const form = e.currentTarget;
     const fd = new FormData(form);
     const managerUserId = String(fd.get("managerUserId") || "");
@@ -57,6 +59,8 @@ export default function TeamsSettingsPage() {
   }
 
   async function toggle(team: Team, userId: string) {
+    setError("");
+    setNotice("");
     const next = team.memberIds.includes(userId)
       ? team.memberIds.filter((id) => id !== userId)
       : [...team.memberIds, userId];
@@ -75,6 +79,8 @@ export default function TeamsSettingsPage() {
 
   async function rename(team: Team, e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
+    setNotice("");
     const name = String(new FormData(e.currentTarget).get("name") || "").trim();
     if (name.length < 2) {
       setError("Team name must contain at least 2 characters.");
@@ -95,6 +101,8 @@ export default function TeamsSettingsPage() {
 
   async function removeTeam(team: Team) {
     if (!window.confirm(`Delete the team “${team.name}”? Members will remain in the organization.`)) return;
+    setError("");
+    setNotice("");
     try {
       await api(`/api/v1/orgs/${orgId}/teams/${team.id}`, {
         method: "DELETE",
@@ -108,6 +116,8 @@ export default function TeamsSettingsPage() {
   }
 
   async function setManager(team: Team, managerUserId: string) {
+    setError("");
+    setNotice("");
     try {
       await api(`/api/v1/orgs/${orgId}/teams/${team.id}`, {
         method: "PUT",
@@ -149,7 +159,15 @@ export default function TeamsSettingsPage() {
                 <form onSubmit={(e) => void rename(team, e)} className="flex flex-1 gap-2">
                   <label className="min-w-0 flex-1">
                     <span className="label">Team name</span>
-                    <input className="field" name="name" defaultValue={team.name} required minLength={2} maxLength={128} />
+                    <input
+                      key={`${team.id}-${team.name}`}
+                      className="field"
+                      name="name"
+                      defaultValue={team.name}
+                      required
+                      minLength={2}
+                      maxLength={128}
+                    />
                   </label>
                   <button className="btn-ghost self-end">Rename</button>
                 </form>

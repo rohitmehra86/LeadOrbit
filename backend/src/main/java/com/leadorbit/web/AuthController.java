@@ -12,9 +12,11 @@ import com.leadorbit.store.AuthTokenStore;
 import com.leadorbit.store.BillingStore;
 import com.leadorbit.store.MfaChallengeStore;
 import com.leadorbit.store.OrgInvitationStore;
+import com.leadorbit.store.OrganizationStore;
 import com.leadorbit.store.UserStore;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -73,6 +75,7 @@ public class AuthController {
   private final OrgAccessService access;
   private final AuthTokenStore tokens;
   private final OrgInvitationStore invitations;
+  private final OrganizationStore organizations;
   private final BillingStore billing;
   private final EmailService email;
   private final RbacBootstrap rbac;
@@ -95,6 +98,7 @@ public class AuthController {
       OrgAccessService access,
       AuthTokenStore tokens,
       OrgInvitationStore invitations,
+      OrganizationStore organizations,
       BillingStore billing,
       EmailService email,
       RbacBootstrap rbac,
@@ -115,6 +119,7 @@ public class AuthController {
     this.access = access;
     this.tokens = tokens;
     this.invitations = invitations;
+    this.organizations = organizations;
     this.billing = billing;
     this.email = email;
     this.rbac = rbac;
@@ -535,15 +540,33 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/mfa/disable")
-  public Map<String, Object> disableMfa(@RequestBody MfaCodeRequest body) {
+  public Map<String, Object> disableMfa(
+      HttpServletRequest request, @RequestBody(required = false) MfaCodeRequest body) {
     UserPrincipal principal = access.requireUser();
-    var security = users.security(principal.id());
-    String secret = security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
-    if (!totp.verify(secret, body.code())) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification code");
-    }
     if (mfaPolicy.policyRequiresMfa(principal.id())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "MFA is required for this account");
+    }
+    if (supabaseAuth.configured()) {
+      String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+      if (header == null || !header.startsWith("Bearer ")) {
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+      }
+      var authUser =
+          supabaseAuth
+              .userFromAccessToken(header.substring(7).trim())
+              .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
+      if (authUser.hasVerifiedFactor()) {
+        users.authUserId(principal.id()).ifPresent(supabaseAuth::unenrollAllFactors);
+      }
+    } else {
+      if (body == null || body.code() == null || body.code().isBlank()) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Verification code is required");
+      }
+      var security = users.security(principal.id());
+      String secret = security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
+      if (!totp.verify(secret, body.code())) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification code");
+      }
     }
     users.disableMfa(principal.id());
     recoveryCodes.clear(principal.id());
@@ -647,7 +670,7 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/password/reset")
-  public Map<String, Object> resetPassword(@RequestBody ResetPasswordRequest body) {
+  public Map<String, Object> resetPassword(@Valid @RequestBody ResetPasswordRequest body) {
     var token =
         tokens
             .consume(body.token(), "password_reset")
@@ -662,8 +685,11 @@ public class AuthController {
 
   @PostMapping("/api/v1/auth/password/change")
   public Map<String, Object> changePassword(
-      HttpServletRequest request, @RequestBody ChangePasswordRequest body) {
+      HttpServletRequest request, @Valid @RequestBody ChangePasswordRequest body) {
     UserPrincipal principal = access.requireUser();
+    if (users.isDeactivated(principal.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
     var user =
         users
             .findById(principal.id())
@@ -742,7 +768,7 @@ public class AuthController {
   @Transactional
   @PostMapping("/api/v1/auth/invite/accept")
   public Map<String, Object> acceptInvite(
-      HttpServletRequest request, @RequestBody AcceptInviteRequest body) {
+      HttpServletRequest request, @Valid @RequestBody AcceptInviteRequest body) {
     String tokenHash = AuthTokenStore.hash(body.token());
     var invitation = invitations.findByTokenHash(tokenHash);
     String orgId;
@@ -774,6 +800,11 @@ public class AuthController {
     }
     if (!users.isOrgActive(orgId)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The invited organization is no longer available");
+    }
+    String normalizedRoleCode = RoleTemplates.fromLegacyRole(invitedRole);
+    if (!RoleTemplates.SYSTEM_CODES.contains(normalizedRoleCode)
+        || RoleTemplates.OWNER.equals(normalizedRoleCode)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid invitation role");
     }
 
     UserStore.User user;
@@ -832,23 +863,26 @@ public class AuthController {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is invalid, expired, or already used");
     }
 
-    String legacyRole = RoleTemplates.toLegacyRole(RoleTemplates.fromLegacyRole(invitedRole));
+    String legacyRole = RoleTemplates.toLegacyRole(normalizedRoleCode);
     users.addMember(orgId, user.id(), legacyRole);
-    rbac.onMemberAdded(orgId, user.id(), invitedRole);
-    if (!supabaseAuth.configured()) {
-      users.markEmailVerified(user.id());
-    }
+    rbac.onMemberAdded(orgId, user.id(), normalizedRoleCode);
+    users.markEmailVerified(user.id());
     users.audit(orgId, user.id(), "auth.invite_accepted", invitedEmail);
     if (invitation.isPresent()) {
       var acceptedInvitation = invitation.get();
+      String orgName =
+          organizations
+              .find(orgId)
+              .map(row -> String.valueOf(row.get("name")))
+              .orElse("your organization");
       users.findById(acceptedInvitation.inviterId()).ifPresent(inviter -> {
         String inviterEmail = inviter.email();
         Runnable notification = () -> email.send(
             inviterEmail,
             "Your LeadOrbit invitation was accepted",
-            "<p>" + invitedEmail + " accepted your invitation to organization <strong>"
-                + orgId + "</strong>.</p>",
-            invitedEmail + " accepted your LeadOrbit organization invitation.");
+            "<p>" + escapeHtml(invitedEmail) + " accepted your invitation to <strong>"
+                + escapeHtml(orgName) + "</strong>.</p>",
+            invitedEmail + " accepted your LeadOrbit invitation to " + orgName + ".");
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
           TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -866,5 +900,15 @@ public class AuthController {
         "token", jwtToken,
         "user", Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()),
         "organizations", users.listMemberships(user.id()));
+  }
+
+  private static String escapeHtml(String value) {
+    if (value == null) return "";
+    return value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;");
   }
 }

@@ -269,9 +269,20 @@ public class RbacStore {
   }
 
   public void removeMember(String orgId, String userId) {
+    clearTeamManagerForUser(orgId, userId);
     jdbc.update("DELETE FROM lo_member_roles WHERE org_id = ? AND user_id = ?", orgId, userId);
     jdbc.update("DELETE FROM lo_team_members WHERE org_id = ? AND user_id = ?", orgId, userId);
     jdbc.update("DELETE FROM lo_org_members WHERE org_id = ? AND user_id = ?", orgId, userId);
+  }
+
+  public void clearTeamManagerForUser(String orgId, String userId) {
+    jdbc.update(
+        """
+        UPDATE lo_teams SET manager_user_id = NULL, updated_at = CURRENT_TIMESTAMP
+        WHERE org_id = ? AND manager_user_id = ?
+        """,
+        orgId,
+        userId);
   }
 
   public int ownerCount(String orgId) {
@@ -401,8 +412,9 @@ public class RbacStore {
           row.put(
               "memberIds",
               jdbc.query(
-                  "SELECT user_id FROM lo_team_members WHERE team_id = ?",
+                  "SELECT user_id FROM lo_team_members WHERE org_id = ? AND team_id = ?",
                   (r, n) -> r.getString(1),
+                  orgId,
                   rs.getString("id")));
           return row;
         },
@@ -430,12 +442,16 @@ public class RbacStore {
         teamId);
   }
 
-  public void deleteTeam(String orgId, String teamId) {
+  public boolean deleteTeam(String orgId, String teamId) {
     jdbc.update("DELETE FROM lo_team_members WHERE team_id = ? AND org_id = ?", teamId, orgId);
-    jdbc.update(
-        "UPDATE lo_teams SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ?",
-        orgId,
-        teamId);
+    return jdbc.update(
+            """
+            UPDATE lo_teams SET manager_user_id = NULL, deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            WHERE org_id = ? AND id = ? AND deleted_at IS NULL
+            """,
+            orgId,
+            teamId)
+        > 0;
   }
 
   public void setTeamMembers(String orgId, String teamId, List<String> userIds) {

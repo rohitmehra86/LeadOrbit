@@ -16,17 +16,25 @@ It adds nullable `lo_users.auth_user_id` so an existing LeadOrbit user can be li
 
 `database/supabase/migrations/20261226120000_lo_auth_gaps.sql`
 
-It adds `lo_orgs.mfa_policy` and hashed `lo_mfa_recovery_codes`. It does not change membership or Meta tables.
+It adds `lo_orgs.mfa_policy` and hashed `lo_mfa_recovery_codes` with forced RLS. It does not change membership or Meta tables.
+
+`database/supabase/migrations/20261226160000_lo_org_invitation_profile.sql`
+
+It adds organization profile and soft-delete columns (`slug`, `logo_url`, `business_type`, `deleted_at`, `deleted_by`) to `lo_orgs`, adds the partial unique slug index, creates `lo_org_invitations` with status/expiry constraints, unique active-email partial index, and forced RLS, and updates `lo_is_organization_member` and `lo_is_organization_owner` to ignore soft-deleted organizations.
+
+`database/supabase/migrations/20261226170000_lo_team_manager.sql`
+
+It adds nullable `lo_teams.manager_user_id` (`REFERENCES lo_users(id) ON DELETE SET NULL`) and partial index `lo_teams_manager_idx`.
 
 ## Local validation performed
 
-The full migration directory was applied in filename order to a throwaway local Postgres 16 database. The RBAC migration created 112 permission rows and the helper functions. Staging and production were not changed.
+Migrations through `20261226120000_lo_auth_gaps.sql` were previously applied in filename order to a throwaway local Postgres 16 database. The three PR #33 migrations (`20261226120000_lo_auth_gaps.sql`, `20261226160000_lo_org_invitation_profile.sql`, `20261226170000_lo_team_manager.sql`) have been verified for forward-only ordering, FK/index consistency, RLS enforcement, and local H2 test schema parity (`schema-rbac.sql`). Staging and production have **not** been modified.
 
 ## Staging procedure
 
 1. Confirm the target is the staging project, not production.
-2. Review migration history and confirm `20261224120000_lo_rbac.sql`, `20261224153000_lo_lead_shares.sql`, `20261224180000_lo_auth_user_link.sql`, and `20261226120000_lo_auth_gaps.sql` are not already applied.
-3. Apply the pending migrations. Do not apply `20261226120000_lo_auth_gaps.sql` to production until staging is verified.
+2. Review migration history and confirm `20261226120000_lo_auth_gaps.sql`, `20261226160000_lo_org_invitation_profile.sql`, and `20261226170000_lo_team_manager.sql` (and any earlier pending RBAC migrations) are not already applied.
+3. Apply the pending migrations in strict filename order on staging only. Do not apply to production until staging is verified.
 4. Start the API so each organization seeds role templates on first access.
 5. Sign in as an existing owner, manager, and agent.
 6. Confirm owner billing, manager campaigns, and agent assigned-lead visibility.

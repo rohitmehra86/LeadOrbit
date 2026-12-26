@@ -50,7 +50,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         || path.contains("/creatives/generate")
         || path.contains("/creative-studio/")
         || path.contains("/media/upload")
-        || path.contains("/campaign-wizard/launch"));
+        || path.contains("/campaign-wizard/launch")
+        || path.contains("/invitations"));
   }
 
   @Override
@@ -60,10 +61,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
     String path = request.getRequestURI();
     boolean pub = path != null && path.startsWith("/api/v1/public/");
     boolean auth = path != null && path.startsWith("/api/v1/auth/");
-    int limit = auth ? 12 : pub ? 30 : 60;
+    boolean inviteWrite = path != null && path.contains("/invitations");
+    int limit = auth ? 12 : inviteWrite ? 20 : pub ? 30 : 60;
     long windowMs = 60_000L;
     String key = clientKey(request) + "|" + (pub ? path : bucketGroup(path));
     long now = Instant.now().toEpochMilli();
+    if (buckets.size() > 5_000) {
+      buckets.entrySet().removeIf(entry -> entry.getValue().resetAt() <= now);
+    }
     Window window =
         buckets.compute(
             key,
@@ -129,6 +134,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     if (path.contains("/creative-studio/") || path.contains("/creatives/generate")) return "ai-gen";
     if (path.contains("/media/upload")) return "media";
     if (path.contains("/campaign-wizard/launch")) return "launch";
+    if (path.contains("/invitations")) return "invitations";
     return path;
   }
 }

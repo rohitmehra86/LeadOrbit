@@ -128,10 +128,9 @@ export default function SecuritySettingsPage() {
       setUri("");
       setFactorId("");
       setEnabled(true);
+      setRemaining(10);
       setOk("Authenticator app is now required at sign-in. Store the recovery codes now; they are shown once.");
-      await refresh();
-      await loadActivity();
-      await loadPolicy();
+      await Promise.all([refresh(), refreshStatus(), loadActivity(), loadPolicy()]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not confirm MFA");
     }
@@ -158,15 +157,44 @@ export default function SecuritySettingsPage() {
         if (verified.error) throw new Error("verify failed");
         const removed = await supabase.auth.mfa.unenroll({ factorId: factor.id });
         if (removed.error) throw new Error("unenroll failed");
+        await api("/api/v1/auth/mfa/disable", {
+          method: "POST",
+          token: verified.data.access_token || token,
+          body: { code },
+        }).catch(() => undefined);
       } else {
         await api("/api/v1/auth/mfa/disable", { method: "POST", token, body: { code } });
       }
       setEnabled(false);
       setRecoveryCodes([]);
+      setRemaining(0);
       setOk("Authenticator app is no longer required at sign-in.");
       await refresh();
+      await loadActivity();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not disable MFA");
+    }
+  }
+
+  async function regenerateRecoveryCodes(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const code = String(new FormData(form).get("code") || "");
+    setError("");
+    setOk("");
+    try {
+      const res = await api<{ recoveryCodes: string[] }>("/api/v1/auth/mfa/recovery-codes", {
+        method: "POST",
+        token,
+        body: { code },
+      });
+      setRecoveryCodes(res.recoveryCodes || []);
+      setRemaining(res.recoveryCodes?.length || 0);
+      form.reset();
+      setOk("New recovery codes generated. Previous recovery codes are no longer valid.");
+      await loadActivity();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not regenerate recovery codes");
     }
   }
 
@@ -193,6 +221,8 @@ export default function SecuritySettingsPage() {
 
   async function savePolicy(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
+    setOk("");
     try {
       await api(`/api/v1/orgs/${orgId}/security/mfa-policy`, {
         method: "PUT",
@@ -200,6 +230,7 @@ export default function SecuritySettingsPage() {
         body: { mfaPolicy },
       });
       setOk("Organization MFA policy saved.");
+      await Promise.all([refreshStatus(), refresh(), loadActivity()]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save MFA policy");
     }
@@ -232,6 +263,10 @@ export default function SecuritySettingsPage() {
             <>
               <p className="text-sm text-success">Authenticator app is enabled for this account.</p>
               <p className="text-sm text-slate-mute">{remaining} unused recovery codes remain.</p>
+              <form onSubmit={regenerateRecoveryCodes} className="space-y-2 border-t border-slate-line/70 pt-3">
+                <input className="field" name="code" placeholder="6-digit code to regenerate recovery codes" required />
+                <button className="btn-ghost">Regenerate recovery codes</button>
+              </form>
               {policyRequired ? (
                 <p className="text-sm text-slate-mute">MFA is required for this account and cannot be disabled.</p>
               ) : (

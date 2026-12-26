@@ -122,17 +122,16 @@ The existing RBAC API continues to manage roles, organization members, ownership
 
 ## 9. Database changes in this PR
 
-- `20261226160000_lo_org_invitation_profile.sql`: organization profile and soft-delete fields; first-class invitation table, status, expiry, unique active-invitation constraint and RLS.
+- `20261226120000_lo_auth_gaps.sql`: `lo_orgs.mfa_policy` and hashed `lo_mfa_recovery_codes` with forced RLS.
+- `20261226160000_lo_org_invitation_profile.sql`: organization profile and soft-delete fields; first-class invitation table, status, expiry, unique active-invitation constraint, forced RLS, and soft-delete awareness in `lo_is_organization_member` / `lo_is_organization_owner`.
 - `20261226170000_lo_team_manager.sql`: optional organization-scoped team manager field and index.
-- Local H2 bootstrap schema is extended for the same fields so backend tests can exercise the new behavior.
+- Local H2 bootstrap schema (`backend/src/main/resources/schema-rbac.sql`) is extended for the same fields so backend tests exercise the new behavior.
 
-The migration files are committed to the PR but have **not** been applied to production.
+The migration files are committed to the PR and have **not** been applied to staging or production.
 
 ## 10. Implementation and verification status
 
 The PR builds on the existing implementation rather than replacing it:
-- Existing: global authentication, organization creation and memberships, organization switching, RBAC roles/permissions, custom roles, teams CRUD/member assignment, ownership transfer and last-Owner protection.
-- Added in this PR: organization profile editing, invitation history/lifecycle, secure invitation acceptance for existing users, bulk invites, inviter notification, plan-seat accounting for pending invites, Owner-only soft delete and team manager assignment.
-- Added backend tests cover profile tenant isolation, invitation create/list/resend/revoke, old-link invalidation, existing-account password preservation, soft deletion and team-manager tenant validation.
-
-The new organization tests have been added but still require an executed backend test run and review. No production migration, deployment or release is implied by opening this PR.
+- Existing: global authentication (Supabase Auth), organization creation and memberships, organization switching, RBAC roles/permissions, custom roles, teams CRUD/member assignment, ownership transfer and last-Owner protection.
+- Added and hardened in this PR: MFA recovery codes, org/Super-Admin MFA policy enforcement, password change, session revocation, login activity, Google OAuth provider gating, organization profile editing, invitation history/lifecycle, secure invitation acceptance for existing and new users, bulk invites (up to 50), inviter notification, plan-seat accounting for pending invites and expired-invite resends, legacy `/members` invite hardening, Owner-only soft delete, last-owner deactivation protection, ownership transfer atomicity/validation, and org-scoped team manager assignment with automatic cleanup on member removal/deactivation.
+- Automated verification: backend `mvn test` suite and frontend TypeScript check, lint, Vitest suite, and production `npm run build` have been executed on this branch. No staging or production migration, deployment, or release is implied by opening this PR.

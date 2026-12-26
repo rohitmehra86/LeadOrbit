@@ -107,8 +107,13 @@ public class AuthTokenStore {
     if (t.expiresAt().isBefore(Instant.now())) {
       return Optional.empty();
     }
-    jdbc.update(
-        "UPDATE lo_auth_tokens SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?", t.id());
+    int updated =
+        jdbc.update(
+            "UPDATE lo_auth_tokens SET consumed_at = CURRENT_TIMESTAMP WHERE id = ? AND consumed_at IS NULL",
+            t.id());
+    if (updated != 1) {
+      return Optional.empty();
+    }
     return Optional.of(t);
   }
 }

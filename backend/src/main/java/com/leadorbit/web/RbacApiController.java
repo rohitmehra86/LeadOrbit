@@ -225,6 +225,7 @@ public class RbacApiController {
             .toList());
   }
 
+  @Transactional
   @PutMapping("/api/v1/orgs/{orgId}/rbac/members/{userId}")
   public Map<String, Object> patchMember(
       @PathVariable String orgId,
@@ -234,9 +235,17 @@ public class RbacApiController {
         body.roleId() != null
             ? authz.requirePermission(orgId, "users.assign_roles")
             : authz.requireMembership(orgId);
+    if (!users.isMember(orgId, userId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found");
+    }
     if (actor.userId().equals(userId) && body.roleId() != null) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot change your own role");
     }
+    String current =
+        rbac.memberRoleId(orgId, userId)
+            .flatMap(id -> rbac.findRole(orgId, id))
+            .map(RbacStore.RoleRow::code)
+            .orElse("");
     if (body.roleId() != null) {
       authz.enforceApproval(actor, "users.assign_roles", "user", userId, body.roleId());
       var role =
@@ -246,8 +255,9 @@ public class RbacApiController {
       if (RoleTemplates.OWNER.equals(role.code()) && !actor.owner()) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner can assign owner");
       }
-      String current =
-          rbac.memberRoleId(orgId, userId).flatMap(id -> rbac.findRole(orgId, id)).map(RbacStore.RoleRow::code).orElse("");
+      if (RoleTemplates.OWNER.equals(current) && !actor.owner()) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner can modify an owner");
+      }
       if (RoleTemplates.OWNER.equals(current) && !RoleTemplates.OWNER.equals(role.code())) {
         if (rbac.ownerCount(orgId) <= 1) {
           throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove the last owner");
@@ -255,27 +265,56 @@ public class RbacApiController {
       }
       rbac.assignMemberRole(orgId, userId, role.id());
       rbac.audit(orgId, actor.userId(), "users.assign_roles", "user", userId, role.code());
+      current = role.code();
     }
     if (body.status() != null) {
-      if ("deactivated".equals(body.status())) {
+      String status = body.status().trim().toLowerCase();
+      if (!Set.of("active", "deactivated").contains(status)) {
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST, "status must be active or deactivated");
+      }
+      if ("deactivated".equals(status)) {
         authz.requirePermission(orgId, "users.deactivate");
+        if (RoleTemplates.OWNER.equals(current)) {
+          if (!actor.owner()) {
+            throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN, "Only an owner can deactivate an owner");
+          }
+          if (rbac.ownerCount(orgId) <= 1) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST, "Cannot deactivate the last owner");
+          }
+        }
+        rbac.clearTeamManagerForUser(orgId, userId);
       } else {
         authz.requirePermission(orgId, "users.reactivate");
       }
-      rbac.setMembershipStatus(orgId, userId, body.status());
-      rbac.audit(orgId, actor.userId(), "users.status", "user", userId, body.status());
+      rbac.setMembershipStatus(orgId, userId, status);
+      rbac.audit(orgId, actor.userId(), "users.status", "user", userId, status);
     }
     authz.invalidate(orgId, userId);
     return Map.of("ok", true);
   }
 
+  @Transactional
   @DeleteMapping("/api/v1/orgs/{orgId}/rbac/members/{userId}")
   public Map<String, Object> removeMember(@PathVariable String orgId, @PathVariable String userId) {
     var actor = authz.requirePermission(orgId, "users.remove");
+    if (!users.isMember(orgId, userId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found");
+    }
     String current =
-        rbac.memberRoleId(orgId, userId).flatMap(id -> rbac.findRole(orgId, id)).map(RbacStore.RoleRow::code).orElse("");
-    if (RoleTemplates.OWNER.equals(current) && rbac.ownerCount(orgId) <= 1) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove the last owner");
+        rbac.memberRoleId(orgId, userId)
+            .flatMap(id -> rbac.findRole(orgId, id))
+            .map(RbacStore.RoleRow::code)
+            .orElse("");
+    if (RoleTemplates.OWNER.equals(current)) {
+      if (!actor.owner()) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner can remove an owner");
+      }
+      if (rbac.ownerCount(orgId) <= 1) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove the last owner");
+      }
     }
     rbac.removeMember(orgId, userId);
     rbac.audit(orgId, actor.userId(), "users.remove", "user", userId, "membership removed");
@@ -283,14 +322,22 @@ public class RbacApiController {
     return Map.of("ok", true);
   }
 
+  @Transactional
   @PostMapping("/api/v1/orgs/{orgId}/ownership/transfer")
   public Map<String, Object> transfer(
-      @PathVariable String orgId, @RequestBody TransferRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody TransferRequest body) {
     var actor = authz.requirePermission(orgId, "organization.transfer_ownership");
+    if (!actor.owner()) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner can transfer ownership");
+    }
+    if (actor.userId().equals(body.newOwnerUserId())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot transfer ownership to yourself");
+    }
     authz.enforceApproval(
         actor, "organization.transfer_ownership", "user", body.newOwnerUserId(), "");
-    if (!users.isMember(orgId, body.newOwnerUserId())) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New owner must be a member");
+    if (!users.isActiveMember(orgId, body.newOwnerUserId())
+        || users.isDeactivated(body.newOwnerUserId())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New owner must be an active member");
     }
     var ownerRole = rbac.findRoleByCode(orgId, RoleTemplates.OWNER).orElseThrow();
     var adminRole = rbac.findRoleByCode(orgId, RoleTemplates.ADMIN).orElseThrow();
@@ -400,7 +447,9 @@ public class RbacApiController {
   @DeleteMapping("/api/v1/orgs/{orgId}/teams/{teamId}")
   public Map<String, Object> deleteTeam(@PathVariable String orgId, @PathVariable String teamId) {
     var actor = authz.requirePermission(orgId, "teams.delete");
-    rbac.deleteTeam(orgId, teamId);
+    if (!rbac.deleteTeam(orgId, teamId)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Team not found");
+    }
     rbac.audit(orgId, actor.userId(), "teams.delete", "team", teamId, "");
     authz.invalidateOrg(orgId);
     return Map.of("ok", true);
@@ -416,7 +465,7 @@ public class RbacApiController {
 
   @PutMapping("/api/v1/orgs/{orgId}/security/mfa-policy")
   public Map<String, Object> saveMfaPolicy(
-      @PathVariable String orgId, @RequestBody MfaPolicyRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody MfaPolicyRequest body) {
     var actor = authz.requirePermission(orgId, "organization.security.manage");
     mfaPolicy.savePolicy(orgId, body.mfaPolicy());
     authz.invalidateOrg(orgId);

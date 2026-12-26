@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { api, ApiError, apiBase } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { can, type AccessPayload } from "@/lib/permissions";
 import { ErrorBanner, LoadingBlock, PageHeader } from "@/components/ui";
 import { BrandKitCard } from "@/components/settings/BrandKitCard";
 
@@ -18,10 +19,11 @@ type OrganizationProfile = {
 
 export default function SettingsPage() {
   const { orgId } = useParams<{ orgId: string }>();
-  const { token, user, organizations, setOrgId, logout } = useAuth();
+  const { token, user, organizations, setOrgId, logout, refresh } = useAuth();
   const router = useRouter();
   const [settings, setSettings] = useState<Record<string, unknown> | null>(null);
   const [profile, setProfile] = useState<OrganizationProfile | null>(null);
+  const [access, setAccess] = useState<AccessPayload | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -32,10 +34,12 @@ export default function SettingsPage() {
     Promise.all([
       api<Record<string, unknown>>(`/api/v1/orgs/${orgId}/settings`, { token }),
       api<OrganizationProfile>(`/api/v1/orgs/${orgId}/profile`, { token }),
+      api<AccessPayload>(`/api/v1/orgs/${orgId}/access`, { token }).catch(() => null),
     ])
-      .then(([nextSettings, nextProfile]) => {
+      .then(([nextSettings, nextProfile, nextAccess]) => {
         setSettings(nextSettings);
         setProfile(nextProfile);
+        setAccess(nextAccess);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Failed to load settings"));
   }, [orgId, token]);
@@ -59,6 +63,7 @@ export default function SettingsPage() {
         },
       });
       setProfile(updated);
+      await refresh();
       setNotice("Organization profile updated.");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not update organization profile");
@@ -82,6 +87,7 @@ export default function SettingsPage() {
       const next = organizations.find((org) => org.orgId !== orgId);
       if (next) {
         setOrgId(next.orgId);
+        await refresh();
         router.push(`/app/${next.orgId}/dashboard`);
       } else {
         logout();
@@ -93,6 +99,16 @@ export default function SettingsPage() {
       setDeleting(false);
     }
   }
+
+  const canManageProfile = access
+    ? can(access, "organization.settings.manage")
+    : ["owner", "admin"].includes(String(settings?.role || "").toLowerCase());
+  const canDeleteOrg = access
+    ? Boolean(access.owner)
+    : String(settings?.role || "").toLowerCase() === "owner";
+  const canEditBrand = access
+    ? can(access, "ads.manage_creatives")
+    : ["owner", "admin", "manager"].includes(String(settings?.role || "").toLowerCase());
 
   return (
     <div>
@@ -132,7 +148,11 @@ export default function SettingsPage() {
                 </select>
               </div>
               <div className="md:col-span-2">
-                <button className="btn-primary" disabled={saving}>{saving ? "Saving…" : "Save organization profile"}</button>
+                {canManageProfile ? (
+                  <button className="btn-primary" disabled={saving}>{saving ? "Saving…" : "Save organization profile"}</button>
+                ) : (
+                  <p className="text-xs text-ink-mute">You have read-only access to organization profile settings.</p>
+                )}
               </div>
             </form>
           </div>
@@ -141,17 +161,17 @@ export default function SettingsPage() {
               <BrandKitCard
                 orgId={orgId}
                 token={token}
-                canEdit={["owner", "admin", "manager"].includes(String(settings.role).toLowerCase())}
+                canEdit={canEditBrand}
               />
             </div>
           ) : null}
           <div className="panel space-y-3 p-5 text-sm">
             <p><span className="label">Signed in as</span>{user?.fullName} ({user?.email})</p>
             <p><span className="label">Organization ID</span><code className="text-xs">{orgId}</code></p>
-            <p><span className="label">Your role</span>{String(settings.role)}</p>
+            <p><span className="label">Your role</span>{access?.roleName || String(settings.role)}</p>
             <p><span className="label">API base</span><code className="text-xs">{apiBase()}</code></p>
           </div>
-          {String(settings.role).toLowerCase() === "owner" ? (
+          {canDeleteOrg ? (
             <div className="panel space-y-3 p-5 lg:col-span-2">
               <h2 className="font-display text-xl font-semibold">Danger zone</h2>
               <p className="text-sm text-ink-mute">

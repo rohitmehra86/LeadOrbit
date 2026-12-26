@@ -73,6 +73,10 @@ public class OrgAccessService {
     if ("legacy-local".equals(user.id())) {
       return new OrgAccess(orgId, user.id(), OrgRole.OWNER);
     }
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
+    mfaPolicy.enforce(user.id());
     if (!users.isActiveMember(orgId, userId)) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
@@ -86,6 +90,13 @@ public class OrgAccessService {
     }
     if ("legacy-local".equals(user.id())) {
       return OrgRole.OWNER;
+    }
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
+    mfaPolicy.enforce(user.id());
+    if (!users.isActiveMember(orgId, user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }
     String role =
         users
