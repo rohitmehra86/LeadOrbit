@@ -51,7 +51,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         || path.contains("/creative-studio/")
         || path.contains("/media/upload")
         || path.contains("/campaign-wizard/launch")
-        || path.contains("/invitations"));
+        || path.contains("/invitations")
+        || (path.startsWith("/api/v1/orgs/") && path.endsWith("/members")));
   }
 
   @Override
@@ -61,7 +62,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
     String path = request.getRequestURI();
     boolean pub = path != null && path.startsWith("/api/v1/public/");
     boolean auth = path != null && path.startsWith("/api/v1/auth/");
-    boolean inviteWrite = path != null && path.contains("/invitations");
+    boolean inviteWrite =
+        path != null
+            && (path.contains("/invitations")
+                || (path.startsWith("/api/v1/orgs/") && path.endsWith("/members")));
     int limit = auth ? 12 : inviteWrite ? 20 : pub ? 30 : 60;
     long windowMs = 60_000L;
     String key = clientKey(request) + "|" + (pub ? path : bucketGroup(path));
@@ -95,6 +99,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         || path.startsWith("/api/v1/auth/register")
         || path.startsWith("/api/v1/auth/password/")
         || path.startsWith("/api/v1/auth/mfa/")
+        || path.startsWith("/api/v1/auth/email/verify")
         || path.startsWith("/api/v1/auth/supabase/prepare-login")
         || path.startsWith("/api/v1/auth/session")
         || path.startsWith("/api/v1/auth/invite/accept")
@@ -134,7 +139,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     if (path.contains("/creative-studio/") || path.contains("/creatives/generate")) return "ai-gen";
     if (path.contains("/media/upload")) return "media";
     if (path.contains("/campaign-wizard/launch")) return "launch";
-    if (path.contains("/invitations")) return "invitations";
+    if (path.contains("/invitations")
+        || (path.startsWith("/api/v1/orgs/") && path.endsWith("/members"))) return "invitations";
     return path;
   }
 }

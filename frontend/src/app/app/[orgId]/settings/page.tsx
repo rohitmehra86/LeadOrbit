@@ -107,7 +107,7 @@ export default function SettingsPage() {
     ? Boolean(access.owner)
     : String(settings?.role || "").toLowerCase() === "owner";
   const canEditBrand = access
-    ? can(access, "ads.manage_creatives")
+    ? can(access, "organization.settings.manage") || can(access, "ads.manage_creatives")
     : ["owner", "admin", "manager"].includes(String(settings?.role || "").toLowerCase());
 
   return (

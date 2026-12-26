@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS lo_org_invitations (
 
 CREATE INDEX IF NOT EXISTS lo_org_invitations_org_status_idx
   ON lo_org_invitations (org_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS lo_org_invitations_invited_by_idx
+  ON lo_org_invitations (invited_by);
 CREATE UNIQUE INDEX IF NOT EXISTS lo_org_invitations_active_email_uidx
   ON lo_org_invitations (org_id, lower(email))
   WHERE status = 'pending';
@@ -87,5 +89,30 @@ AS $$
   );
 $$;
 
+CREATE OR REPLACE FUNCTION lo_has_permission(p_org_id TEXT, p_user_id TEXT, p_permission TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT lo_is_organization_owner(p_org_id, p_user_id)
+  OR EXISTS (
+    SELECT 1
+    FROM lo_member_roles mr
+    JOIN lo_roles r ON r.id = mr.role_id
+    JOIN lo_role_permissions rp ON rp.role_id = mr.role_id
+    JOIN lo_org_members m ON m.org_id = mr.org_id AND m.user_id = mr.user_id
+    JOIN lo_orgs o ON o.id = mr.org_id
+    WHERE mr.org_id = p_org_id
+      AND mr.user_id = p_user_id
+      AND rp.permission_code = p_permission
+      AND r.deleted_at IS NULL
+      AND o.deleted_at IS NULL
+      AND COALESCE(m.status, 'active') = 'active'
+  );
+$$;
+
 REVOKE ALL ON FUNCTION lo_is_organization_member(TEXT, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION lo_is_organization_owner(TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION lo_has_permission(TEXT, TEXT, TEXT) FROM PUBLIC;

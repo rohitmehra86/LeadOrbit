@@ -168,7 +168,7 @@ export default function UsersSettingsPage() {
                   <td className="px-4 py-3">
                     <select
                       className="field min-w-[220px]"
-                      defaultValue={roles.find((r) => r.code === m.roleCode)?.id || ""}
+                      value={roles.find((r) => r.code === m.roleCode)?.id || ""}
                       onChange={(e) => void patch(m.id, { roleId: e.target.value })}
                     >
                       {roles.map((r) => (

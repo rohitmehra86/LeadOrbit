@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class RecoveryCodeStore {
@@ -16,6 +17,7 @@ public class RecoveryCodeStore {
     this.jdbc = jdbc;
   }
 
+  @Transactional
   public void replaceAll(String userId, List<String> hashes) {
     jdbc.update("DELETE FROM lo_mfa_recovery_codes WHERE user_id = ?", userId);
     for (String hash : hashes) {

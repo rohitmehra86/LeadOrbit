@@ -61,4 +61,4 @@ The organization owner administers one customer organization. Owner is not a pla
 - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are optional because the browser reads the publishable Auth config from `/api/v1/auth/providers`
 - Supabase Auth redirect URLs must include `/auth/callback`, `/reset-password`, and `/verify-email`
 - Enable the Google provider in the Supabase project before Google sign-in can work
-- Apply `database/supabase/migrations/20261224120000_lo_rbac.sql`, `20261224153000_lo_lead_shares.sql`, `20261224180000_lo_auth_user_link.sql`, and `20261226120000_lo_auth_gaps.sql` on staging before production
+- Apply `database/supabase/migrations/20261224120000_lo_rbac.sql`, `20261224153000_lo_lead_shares.sql`, `20261224180000_lo_auth_user_link.sql`, `20261226120000_lo_auth_gaps.sql`, `20261226160000_lo_org_invitation_profile.sql`, and `20261226170000_lo_team_manager.sql` in filename order on staging before production

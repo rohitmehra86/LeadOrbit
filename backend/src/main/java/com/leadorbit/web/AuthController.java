@@ -90,6 +90,7 @@ public class AuthController {
   private final String googleClientId;
   private final String googleClientSecret;
   private final String googleRedirectUri;
+  private final boolean exposeDevLinks;
 
   public AuthController(
       UserStore users,
@@ -112,7 +113,8 @@ public class AuthController {
       @Value("${leadorbit.frontend-url:http://127.0.0.1:34127}") String frontendUrl,
       @Value("${leadorbit.google.client-id:}") String googleClientId,
       @Value("${leadorbit.google.client-secret:}") String googleClientSecret,
-      @Value("${leadorbit.google.redirect-uri:}") String googleRedirectUri) {
+      @Value("${leadorbit.google.redirect-uri:}") String googleRedirectUri,
+      @Value("${leadorbit.auth.expose-dev-links:false}") boolean exposeDevLinks) {
     this.users = users;
     this.encoder = encoder;
     this.jwt = jwt;
@@ -135,6 +137,7 @@ public class AuthController {
     this.googleClientId = googleClientId;
     this.googleClientSecret = googleClientSecret;
     this.googleRedirectUri = googleRedirectUri;
+    this.exposeDevLinks = exposeDevLinks;
   }
 
   public record SessionLinkRequest(String fullName, String organizationName) {}
@@ -142,7 +145,7 @@ public class AuthController {
   public record PrepareLoginRequest(@Email @NotBlank String email, @NotBlank String password) {}
 
   @PostMapping("/api/v1/auth/register")
-  public Map<String, Object> register(@RequestBody RegisterRequest body) {
+  public Map<String, Object> register(@Valid @RequestBody RegisterRequest body) {
     if (supabaseAuth.configured()) {
       throw new ResponseStatusException(
           HttpStatus.BAD_REQUEST, "Create the account with Supabase Auth");
@@ -169,15 +172,17 @@ public class AuthController {
               "owner",
               user.email());
       String verifyUrl = frontendUrl + "/verify-email?token=" + verifyRaw;
-      emailVerification.put("verifyUrl", verifyUrl);
       var send = email.sendVerifyEmail(user.email(), verifyUrl);
       emailVerification.put("delivered", send.sent());
       emailVerification.put("provider", send.provider());
       if (!send.sent()) {
         emailVerification.put("deliveryError", send.error());
-        emailVerification.put(
-            "note",
-            "Email not delivered — use verifyUrl in development or configure RESEND_API_KEY");
+        if (exposeDevLinks) {
+          emailVerification.put("verifyUrl", verifyUrl);
+          emailVerification.put(
+              "note",
+              "Email not delivered — use verifyUrl in development or configure RESEND_API_KEY");
+        }
       }
     } catch (Exception e) {
       emailVerification.put("issued", false);
@@ -197,7 +202,7 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/login")
-  public Map<String, Object> login(@RequestBody LoginRequest body) {
+  public Map<String, Object> login(@Valid @RequestBody LoginRequest body) {
     if (supabaseAuth.configured()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sign in with Supabase Auth");
     }
@@ -224,12 +229,15 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/mfa/verify")
-  public Map<String, Object> verifyMfa(@RequestBody MfaVerifyRequest body) {
+  public Map<String, Object> verifyMfa(@Valid @RequestBody MfaVerifyRequest body) {
     String userId =
         mfaChallenges
             .peek(body.challengeId())
             .orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid MFA challenge"));
+    if (users.isDeactivated(userId)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
     var user =
         users
             .findById(userId)
@@ -243,7 +251,9 @@ public class AuthController {
     if (!totpOk && !recoveryOk) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid verification code");
     }
-    mfaChallenges.consume(body.challengeId());
+    if (mfaChallenges.consume(body.challengeId()).isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid MFA challenge");
+    }
     users.audit(null, userId, recoveryOk ? "auth.mfa_recovery_used" : "auth.mfa_verified", "login");
     return issueSession(user);
   }
@@ -271,7 +281,7 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/supabase/prepare-login")
-  public Map<String, Object> prepareLogin(@RequestBody PrepareLoginRequest body) {
+  public Map<String, Object> prepareLogin(@Valid @RequestBody PrepareLoginRequest body) {
     if (!supabaseAuth.configured()) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Supabase Auth is not configured");
     }
@@ -357,7 +367,7 @@ public class AuthController {
 
   @GetMapping("/api/v1/auth/google/start")
   public Map<String, Object> googleStart() {
-    if (googleClientId == null || googleClientId.isBlank()) {
+    if (supabaseAuth.configured() || googleClientId == null || googleClientId.isBlank()) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Google sign-in is not configured");
     }
     String redirect =
@@ -375,7 +385,8 @@ public class AuthController {
 
   @PostMapping("/api/v1/auth/google/callback")
   public Map<String, Object> googleCallback(@RequestBody Map<String, String> body) {
-    if (googleClientId == null
+    if (supabaseAuth.configured()
+        || googleClientId == null
         || googleClientId.isBlank()
         || googleClientSecret == null
         || googleClientSecret.isBlank()) {
@@ -425,8 +436,9 @@ public class AuthController {
       var profile = mapper.readTree(profileRes.body());
       String sub = profile.path("sub").asText("");
       String emailAddr = profile.path("email").asText("").toLowerCase();
+      boolean emailVerified = profile.path("email_verified").asBoolean(false);
       String name = profile.path("name").asText(emailAddr);
-      if (sub.isBlank() || emailAddr.isBlank()) {
+      if (sub.isBlank() || emailAddr.isBlank() || !emailVerified) {
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google sign-in failed");
       }
       var existing = users.findByGoogleSub(sub).or(() -> users.findByEmail(emailAddr));
@@ -468,7 +480,7 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/mfa/confirm")
-  public Map<String, Object> confirmMfa(@RequestBody MfaCodeRequest body) {
+  public Map<String, Object> confirmMfa(@Valid @RequestBody MfaCodeRequest body) {
     UserPrincipal principal = access.requireUser();
     var security = users.security(principal.id());
     String secret = security.mfaSecretEnc() == null ? "" : crypto.decrypt(security.mfaSecretEnc());
@@ -509,7 +521,8 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/mfa/recovery")
-  public Map<String, Object> recoverMfa(HttpServletRequest request, @RequestBody MfaRecoveryRequest body) {
+  public Map<String, Object> recoverMfa(
+      HttpServletRequest request, @Valid @RequestBody MfaRecoveryRequest body) {
     if (body.challengeId() != null && !body.challengeId().isBlank() && !"supabase".equals(body.challengeId())) {
       return verifyMfa(new MfaVerifyRequest(body.challengeId(), null, body.recoveryCode()));
     }
@@ -529,6 +542,9 @@ public class AuthController {
             .findByAuthUserId(authUser.id())
             .or(() -> users.findByEmail(authUser.email()))
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid session"));
+    if (users.isDeactivated(user.id())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+    }
     if (!recoveryCodes.consume(user.id(), body.recoveryCode())) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid verification code");
     }
@@ -634,7 +650,11 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/password/forgot")
-  public Map<String, Object> forgotPassword(@RequestBody EmailRequest body) {
+  public Map<String, Object> forgotPassword(@Valid @RequestBody EmailRequest body) {
+    if (supabaseAuth.configured()) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Reset your password with Supabase Auth");
+    }
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("ok", true);
     out.put("message", "If an account exists, a reset email was attempted");
@@ -652,17 +672,21 @@ public class AuthController {
                 user.get().email());
         String resetUrl = frontendUrl + "/reset-password?token=" + raw;
         var send = email.sendPasswordReset(user.get().email(), resetUrl);
-        out.put("delivered", send.sent());
-        out.put("provider", send.provider());
-        if (!send.sent()) {
-          out.put("deliveryError", send.error());
-          out.put("resetUrl", resetUrl);
-          out.put(
-              "note",
-              "Email not delivered — configure RESEND_API_KEY or use resetUrl in development");
+        if (exposeDevLinks) {
+          out.put("delivered", send.sent());
+          out.put("provider", send.provider());
+          if (!send.sent()) {
+            out.put("deliveryError", send.error());
+            out.put("resetUrl", resetUrl);
+            out.put(
+                "note",
+                "Email not delivered — configure RESEND_API_KEY or use resetUrl in development");
+          }
         }
       } catch (Exception e) {
-        out.put("note", "Password reset token storage unavailable on this database");
+        if (exposeDevLinks) {
+          out.put("note", "Password reset token storage unavailable on this database");
+        }
       }
       users.audit(null, user.get().id(), "auth.password_forgot", user.get().email());
     }
@@ -671,6 +695,10 @@ public class AuthController {
 
   @PostMapping("/api/v1/auth/password/reset")
   public Map<String, Object> resetPassword(@Valid @RequestBody ResetPasswordRequest body) {
+    if (supabaseAuth.configured()) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Reset your password with Supabase Auth");
+    }
     var token =
         tokens
             .consume(body.token(), "password_reset")
@@ -754,7 +782,7 @@ public class AuthController {
   }
 
   @PostMapping("/api/v1/auth/email/verify")
-  public Map<String, Object> verifyEmail(@RequestBody VerifyEmailRequest body) {
+  public Map<String, Object> verifyEmail(@Valid @RequestBody VerifyEmailRequest body) {
     var token =
         tokens
             .consume(body.token(), "email_verify")
@@ -807,14 +835,17 @@ public class AuthController {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid invitation role");
     }
 
-    UserStore.User user;
+    UserStore.User user = null;
+    String supabaseAccessToken = null;
+    boolean createNewLocalUser = false;
     if (supabaseAuth.configured()) {
       String header = request.getHeader(HttpHeaders.AUTHORIZATION);
       if (header == null || !header.startsWith("Bearer ")) {
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
             "Sign in or create a LeadOrbit account with the invited email before accepting");
       }
-      var authUser = supabaseAuth.userFromAccessToken(header.substring(7).trim())
+      supabaseAccessToken = header.substring(7).trim();
+      var authUser = supabaseAuth.userFromAccessToken(supabaseAccessToken)
           .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Supabase session"));
       if (!authUser.emailConfirmed() || authUser.mfaRequired()) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -841,15 +872,17 @@ public class AuthController {
           throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
               "A name and a password of at least 8 characters are required to create an account");
         }
-        user = users.create(invitedEmail, encoder.encode(body.password()), body.fullName().trim());
+        createNewLocalUser = true;
       }
     }
 
-    if (users.isDeactivated(user.id())) {
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
-    }
-    if (users.isMember(orgId, user.id())) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "This account is already a member");
+    if (user != null) {
+      if (users.isDeactivated(user.id())) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
+      }
+      if (users.isMember(orgId, user.id())) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "This account is already a member");
+      }
     }
 
     var authToken = tokens.consume(body.token(), "invite")
@@ -861,6 +894,10 @@ public class AuthController {
     }
     if (invitation.isPresent() && !invitations.markAcceptedByTokenHash(tokenHash)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invitation is invalid, expired, or already used");
+    }
+
+    if (createNewLocalUser) {
+      user = users.create(invitedEmail, encoder.encode(body.password()), body.fullName().trim());
     }
 
     String legacyRole = RoleTemplates.toLegacyRole(normalizedRoleCode);
@@ -895,9 +932,13 @@ public class AuthController {
         }
       });
     }
-    String jwtToken = jwt.issue(user.id(), user.email(), user.fullName());
+    String sessionToken =
+        supabaseAuth.configured()
+            ? supabaseAccessToken
+            : jwt.issue(user.id(), user.email(), user.fullName());
     return Map.of(
-        "token", jwtToken,
+        "token", sessionToken,
+        "orgId", orgId,
         "user", Map.of("id", user.id(), "email", user.email(), "fullName", user.fullName()),
         "organizations", users.listMemberships(user.id()));
   }

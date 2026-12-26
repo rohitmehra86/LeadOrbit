@@ -97,9 +97,12 @@ export default function SecuritySettingsPage() {
 
   async function confirm(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
+    setOk("");
     const fd = new FormData(e.currentTarget);
     const code = String(fd.get("code"));
     try {
+      let generatedCodes: string[] = [];
       const supabase = await getSupabaseBrowserClient();
       if (supabase && factorId) {
         const challenge = await supabase.auth.mfa.challenge({ factorId });
@@ -115,20 +118,22 @@ export default function SecuritySettingsPage() {
           token: verified.data.access_token || token,
           body: { code },
         });
-        setRecoveryCodes(rotated.recoveryCodes || []);
+        generatedCodes = rotated.recoveryCodes || [];
+        setRecoveryCodes(generatedCodes);
       } else {
         const confirmed = await api<{ recoveryCodes?: string[] }>("/api/v1/auth/mfa/confirm", {
           method: "POST",
           token,
           body: { code },
         });
-        setRecoveryCodes(confirmed.recoveryCodes || []);
+        generatedCodes = confirmed.recoveryCodes || [];
+        setRecoveryCodes(generatedCodes);
       }
       setSecret("");
       setUri("");
       setFactorId("");
       setEnabled(true);
-      setRemaining(10);
+      setRemaining(generatedCodes.length);
       setOk("Authenticator app is now required at sign-in. Store the recovery codes now; they are shown once.");
       await Promise.all([refresh(), refreshStatus(), loadActivity(), loadPolicy()]);
     } catch (err) {
@@ -138,6 +143,8 @@ export default function SecuritySettingsPage() {
 
   async function disable(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setError("");
+    setOk("");
     const fd = new FormData(e.currentTarget);
     const code = String(fd.get("code"));
     try {
@@ -202,6 +209,7 @@ export default function SecuritySettingsPage() {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     setError("");
+    setOk("");
     try {
       await api("/api/v1/auth/password/change", {
         method: "POST",
@@ -237,6 +245,8 @@ export default function SecuritySettingsPage() {
   }
 
   async function revokeAll() {
+    setError("");
+    setOk("");
     try {
       await api("/api/v1/auth/sessions/revoke-all", { method: "POST", token });
       logout();

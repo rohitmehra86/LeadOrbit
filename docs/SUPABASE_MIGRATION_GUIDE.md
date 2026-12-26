@@ -20,7 +20,7 @@ It adds `lo_orgs.mfa_policy` and hashed `lo_mfa_recovery_codes` with forced RLS.
 
 `database/supabase/migrations/20261226160000_lo_org_invitation_profile.sql`
 
-It adds organization profile and soft-delete columns (`slug`, `logo_url`, `business_type`, `deleted_at`, `deleted_by`) to `lo_orgs`, adds the partial unique slug index, creates `lo_org_invitations` with status/expiry constraints, unique active-email partial index, and forced RLS, and updates `lo_is_organization_member` and `lo_is_organization_owner` to ignore soft-deleted organizations.
+It adds organization profile and soft-delete columns (`slug`, `logo_url`, `business_type`, `deleted_at`, `deleted_by`) to `lo_orgs`, adds the partial unique slug index, creates `lo_org_invitations` with status/expiry constraints, unique active-email partial index, and forced RLS, and updates `lo_is_organization_member`, `lo_is_organization_owner`, and `lo_has_permission` to ignore soft-deleted organizations and soft-deleted roles.
 
 `database/supabase/migrations/20261226170000_lo_team_manager.sql`
 

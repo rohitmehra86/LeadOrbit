@@ -300,21 +300,13 @@ public class AuthorizationService {
       return fallbackFromLegacy(orgId, userId);
     }
     rbac.ensureOrgRoles(orgId);
-    String status =
-        rbac.membershipStatus(orgId, userId)
-            .orElseThrow(
-                () ->
-                    new ResponseStatusException(
-                        HttpStatus.FORBIDDEN, "Not a member of this organization"));
-    if (!"active".equalsIgnoreCase(status)) {
-      var grant = rbac.activeSupportGrant(orgId, userId);
-      if (grant.isEmpty()) {
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Membership is not active");
-      }
-    }
-    if (!users.isMember(orgId, userId)) {
+    var statusOpt = rbac.membershipStatus(orgId, userId);
+    if (statusOpt.isEmpty() || !"active".equalsIgnoreCase(statusOpt.get()) || !users.isMember(orgId, userId)) {
       if (rbac.activeSupportGrant(orgId, userId).isPresent()) {
         return supportContext(orgId, userId);
+      }
+      if (statusOpt.isPresent() && !"active".equalsIgnoreCase(statusOpt.get())) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Membership is not active");
       }
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not a member of this organization");
     }

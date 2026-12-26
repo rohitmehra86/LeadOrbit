@@ -205,6 +205,20 @@ public class RbacStore {
         roleId);
   }
 
+  public int countMembersWithRole(String orgId, String roleId) {
+    Integer n =
+        jdbc.queryForObject(
+            """
+            SELECT COUNT(*) FROM lo_member_roles mr
+            JOIN lo_org_members m ON m.org_id = mr.org_id AND m.user_id = mr.user_id
+            WHERE mr.org_id = ? AND mr.role_id = ?
+            """,
+            Integer.class,
+            orgId,
+            roleId);
+    return n == null ? 0 : n;
+  }
+
   public void softDeleteRole(String orgId, String roleId) {
     jdbc.update(
         "UPDATE lo_roles SET deleted_at = CURRENT_TIMESTAMP WHERE org_id = ? AND id = ? AND system_role = FALSE",
@@ -302,7 +316,10 @@ public class RbacStore {
     }
     Integer legacy =
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM lo_org_members WHERE org_id = ? AND lower(role) = 'owner'",
+            """
+            SELECT COUNT(*) FROM lo_org_members
+            WHERE org_id = ? AND lower(role) = 'owner' AND COALESCE(status, 'active') = 'active'
+            """,
             Integer.class,
             orgId);
     return legacy == null ? 0 : legacy;

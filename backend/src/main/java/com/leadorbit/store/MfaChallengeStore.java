@@ -44,8 +44,14 @@ public class MfaChallengeStore {
     if (userId.isEmpty()) {
       return Optional.empty();
     }
-    jdbc.update(
-        "UPDATE lo_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?", challengeId);
-    return userId;
+    int updated =
+        jdbc.update(
+            """
+            UPDATE lo_mfa_challenges
+            SET consumed_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+            """,
+            challengeId);
+    return updated == 1 ? userId : Optional.empty();
   }
 }

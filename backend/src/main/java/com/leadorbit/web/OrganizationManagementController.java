@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -143,7 +144,11 @@ public class OrganizationManagementController {
     }
     String businessType = body.businessType() == null || body.businessType().isBlank()
         ? null : body.businessType().trim();
-    organizations.update(orgId, name, slug, logoUrl, businessType);
+    try {
+      organizations.update(orgId, name, slug, logoUrl, businessType);
+    } catch (DataIntegrityViolationException ex) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Organization slug is already in use");
+    }
     users.audit(orgId, actor.userId(), "organization.profile.updated", name);
     return organizations.find(orgId).orElseThrow();
   }
@@ -246,6 +251,7 @@ public class OrganizationManagementController {
     return result;
   }
 
+  @Transactional
   @DeleteMapping("/api/v1/orgs/{orgId}/invitations/{invitationId}")
   public Map<String, Object> revokeInvitation(
       @PathVariable String orgId, @PathVariable String invitationId) {
@@ -285,7 +291,12 @@ public class OrganizationManagementController {
 
     Instant expiresAt = Instant.now().plus(7, ChronoUnit.DAYS);
     String rawToken = tokens.issue(actorId, "invite", expiresAt, orgId, role.code(), emailAddress);
-    invitations.create(orgId, actorId, emailAddress, role.code(), AuthTokenStore.hash(rawToken), expiresAt);
+    try {
+      invitations.create(orgId, actorId, emailAddress, role.code(), AuthTokenStore.hash(rawToken), expiresAt);
+    } catch (DataIntegrityViolationException ex) {
+      tokens.revokeHash(AuthTokenStore.hash(rawToken), "invite");
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "An active invitation already exists for this email");
+    }
     String acceptUrl = email.frontendUrl() + "/accept-invite?token=" + rawToken;
     var delivery = email.sendInvite(emailAddress, organizationName(orgId), role.name(), acceptUrl);
     users.audit(orgId, actorId, "org.invite_pending", emailAddress + " as " + role.code());

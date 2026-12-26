@@ -18,7 +18,7 @@ export default function AcceptInvitePage() {
 function AcceptForm() {
   const search = useSearchParams();
   const router = useRouter();
-  const { token: appToken, user, setSession } = useAuth();
+  const { token: appToken, user, setSession, setOrgId } = useAuth();
   const inviteToken = search.get("token") || "";
   const [error, setError] = useState(inviteToken ? "" : "Missing invite token");
   const [notice, setNotice] = useState("");
@@ -61,7 +61,8 @@ function AcceptForm() {
           }
         }
 
-        await api<{
+        const accepted = await api<{
+          orgId?: string;
           user: { id: string; email: string; fullName: string };
         }>("/api/v1/auth/invite/accept", {
           method: "POST",
@@ -78,13 +79,17 @@ function AcceptForm() {
           body: {},
         });
         setSession(linked.token, linked.user, linked.organizations);
-        const targetOrg = linked.organizations.find((o) => o.orgId) || linked.organizations[0];
+        const targetOrg =
+          (accepted.orgId && linked.organizations.find((o) => o.orgId === accepted.orgId)) ||
+          linked.organizations[0];
+        if (targetOrg) setOrgId(targetOrg.orgId);
         router.push(targetOrg ? `/app/${targetOrg.orgId}/dashboard` : "/onboarding");
         return;
       }
 
       const accepted = await api<{
         token: string;
+        orgId?: string;
         user: { id: string; email: string; fullName: string };
         organizations: { orgId: string; orgName: string; role: string }[];
       }>("/api/v1/auth/invite/accept", {
@@ -93,7 +98,10 @@ function AcceptForm() {
         body: { token: inviteToken, fullName, password },
       });
       setSession(accepted.token, accepted.user, accepted.organizations);
-      const targetOrg = accepted.organizations[0];
+      const targetOrg =
+        (accepted.orgId && accepted.organizations.find((o) => o.orgId === accepted.orgId)) ||
+        accepted.organizations[0];
+      if (targetOrg) setOrgId(targetOrg.orgId);
       router.push(targetOrg ? `/app/${targetOrg.orgId}/dashboard` : "/onboarding");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not accept invitation");

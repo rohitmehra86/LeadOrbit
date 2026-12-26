@@ -38,6 +38,6 @@
 - [ ] `META_ADS_DEMO_MODE=false`, `META_ADS_ALLOW_ENV_FALLBACK=false`
 - [ ] Meta App ID/Secret/Login config + redirect URI set on Render
 - [ ] Apply Supabase migration `20261202120000_lo_meta_oauth_harden.sql`
-- [ ] Apply `20261226120000_lo_auth_gaps.sql` on staging before production
+- [ ] Apply `20261226120000_lo_auth_gaps.sql`, `20261226160000_lo_org_invitation_profile.sql`, and `20261226170000_lo_team_manager.sql` in filename order on staging before production
 - [ ] CORS locked to frontend origin(s)
 - [ ] Staging OAuth + campaign create verified with a real Meta test ad account

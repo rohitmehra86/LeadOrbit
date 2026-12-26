@@ -123,7 +123,7 @@ public class RbacApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/roles")
   public Map<String, Object> createRole(
-      @PathVariable String orgId, @RequestBody RoleWriteRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody RoleWriteRequest body) {
     var actor = authz.requirePermission(orgId, "roles.create");
     Set<String> perms = new LinkedHashSet<>(body.permissions() == null ? List.of() : body.permissions());
     authz.assertCanGrant(actor, perms);
@@ -144,7 +144,7 @@ public class RbacApiController {
   public Map<String, Object> updateRole(
       @PathVariable String orgId,
       @PathVariable String roleId,
-      @RequestBody RoleWriteRequest body) {
+      @Valid @RequestBody RoleWriteRequest body) {
     var actor = authz.requirePermission(orgId, "roles.edit");
     var role =
         rbac.findRole(orgId, roleId)
@@ -192,6 +192,10 @@ public class RbacApiController {
     if (role.systemRole()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "System roles cannot be deleted");
     }
+    if (rbac.countMembersWithRole(orgId, roleId) > 0) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "Reassign members before deleting this role");
+    }
     rbac.softDeleteRole(orgId, roleId);
     rbac.audit(orgId, actor.userId(), "roles.delete", "role", roleId, role.name());
     authz.invalidateOrg(orgId);
@@ -235,6 +239,7 @@ public class RbacApiController {
         body.roleId() != null
             ? authz.requirePermission(orgId, "users.assign_roles")
             : authz.requireMembership(orgId);
+    bootstrap.ensureOrg(orgId);
     if (!users.isMember(orgId, userId)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found");
     }
@@ -245,7 +250,8 @@ public class RbacApiController {
         rbac.memberRoleId(orgId, userId)
             .flatMap(id -> rbac.findRole(orgId, id))
             .map(RbacStore.RoleRow::code)
-            .orElse("");
+            .orElseGet(
+                () -> users.roleInOrg(orgId, userId).map(RoleTemplates::fromLegacyRole).orElse(""));
     if (body.roleId() != null) {
       authz.enforceApproval(actor, "users.assign_roles", "user", userId, body.roleId());
       var role =
@@ -300,6 +306,7 @@ public class RbacApiController {
   @DeleteMapping("/api/v1/orgs/{orgId}/rbac/members/{userId}")
   public Map<String, Object> removeMember(@PathVariable String orgId, @PathVariable String userId) {
     var actor = authz.requirePermission(orgId, "users.remove");
+    bootstrap.ensureOrg(orgId);
     if (!users.isMember(orgId, userId)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found");
     }
@@ -307,7 +314,8 @@ public class RbacApiController {
         rbac.memberRoleId(orgId, userId)
             .flatMap(id -> rbac.findRole(orgId, id))
             .map(RbacStore.RoleRow::code)
-            .orElse("");
+            .orElseGet(
+                () -> users.roleInOrg(orgId, userId).map(RoleTemplates::fromLegacyRole).orElse(""));
     if (RoleTemplates.OWNER.equals(current)) {
       if (!actor.owner()) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner can remove an owner");
@@ -327,6 +335,7 @@ public class RbacApiController {
   public Map<String, Object> transfer(
       @PathVariable String orgId, @Valid @RequestBody TransferRequest body) {
     var actor = authz.requirePermission(orgId, "organization.transfer_ownership");
+    bootstrap.ensureOrg(orgId);
     if (!actor.owner()) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner can transfer ownership");
     }
@@ -487,7 +496,7 @@ public class RbacApiController {
 
   @PutMapping("/api/v1/orgs/{orgId}/approval-policies")
   public Map<String, Object> saveApprovalPolicy(
-      @PathVariable String orgId, @RequestBody ApprovalPolicyRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody ApprovalPolicyRequest body) {
     var actor = authz.requirePermission(orgId, "organization.security.manage");
     rbac.upsertApprovalPolicy(orgId, body.action(), body.enabled(), body.threshold());
     rbac.audit(orgId, actor.userId(), "approval.policy", "policy", body.action(), String.valueOf(body.enabled()));
@@ -504,7 +513,7 @@ public class RbacApiController {
   public Map<String, Object> decide(
       @PathVariable String orgId,
       @PathVariable String approvalId,
-      @RequestBody ApprovalDecisionRequest body) {
+      @Valid @RequestBody ApprovalDecisionRequest body) {
     var actor = authz.requirePermission(orgId, "organization.security.manage");
     String decision = body.decision().toLowerCase();
     if (!Set.of("approved", "rejected").contains(decision)) {
@@ -517,7 +526,7 @@ public class RbacApiController {
 
   @PostMapping("/api/v1/orgs/{orgId}/support-access")
   public Map<String, Object> grantSupport(
-      @PathVariable String orgId, @RequestBody SupportGrantRequest body) {
+      @PathVariable String orgId, @Valid @RequestBody SupportGrantRequest body) {
     var actor = authz.requirePermission(orgId, "organization.security.manage");
     if (!rbac.isPlatformSupport(body.supportUserId())) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "User is not platform support");

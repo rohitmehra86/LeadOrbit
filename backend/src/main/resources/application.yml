@@ -37,6 +37,8 @@ leadorbit:
   jwt:
     secret: ${JWT_SECRET:leadorbit-dev-secret-change-me-32chars!!}
     ttl-seconds: ${JWT_TTL_SECONDS:86400}
+  auth:
+    expose-dev-links: ${LEADORBIT_EXPOSE_DEV_AUTH_LINKS:false}
   google:
     client-id: ${GOOGLE_OAUTH_CLIENT_ID:}
     client-secret: ${GOOGLE_OAUTH_CLIENT_SECRET:}
@@ -149,6 +151,8 @@ spring:
       enabled: true
       path: /h2
 leadorbit:
+  auth:
+    expose-dev-links: ${LEADORBIT_EXPOSE_DEV_AUTH_LINKS:true}
   meta:
     demo-mode: ${META_ADS_DEMO_MODE:true}
   media:
